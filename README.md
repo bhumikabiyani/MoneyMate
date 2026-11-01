@@ -1,27 +1,25 @@
 # MoneyMate 💸
 
 <p align="center">
-  <b>A self-hosted finance tracker & Splitwise-inspired expense manager</b>
+  <b>A self-hosted finance tracker & Splitwise-inspired expense manager for friends, partners, and roommates</b>
 </p>
 
 <p align="center">
-  Track shared expenses • Analyze spending • Build better money habits
+  Track shared expenses • Automate monthly budgets • Settle debts • Build better money habits
 </p>
 
 ---
 
 ## 💡 Why MoneyMate?
 
-I wanted a simple expense-sharing app customized for real-life usage.
+Most expense-sharing and budgeting apps are either locked behind monthly subscriptions, filled with ads, or impose restrictive daily transaction limits.
 
-Existing apps worked well, but I wanted:
+**MoneyMate** is 100% free, open-source, and self-hosted on your own Supabase database:
 
-- 🚫 No daily expense limits
-- 🔓 No premium restrictions
-- 🎨 More personalization
-- 🏠 Shared + personal finance tracking
-
-So I built **MoneyMate** — a Splitwise-inspired tracker with extra personal finance features.
+- 🚫 **No daily expense limits** — log as many transactions as you need
+- 🔓 **No paywalls or premium tiers** — all features are unlocked
+- 🔐 **Total privacy & data ownership** — financial data lives exclusively in your personal Supabase database
+- 🏠 **Unified shared & personal tracking** — manage roommate/couple expenses alongside private personal logs in one place
 
 ---
 
@@ -37,77 +35,81 @@ So I built **MoneyMate** — a Splitwise-inspired tracker with extra personal fi
 
 ---
 
-# ✨ Features
+# ✨ Core Features
 
-## 👥 Smart Expense Splitting
-
-Split group expenses automatically, calculate balances, and settle debts easily.
+### 👥 Smart Expense Splitting & Debt Minimization
+- Split expenses equally or with custom amounts among members.
+- Automatic **Splitwise-inspired debt simplification engine** that calculates the minimum number of transactions needed to settle up.
+- **1-Click Debt Settle**: Record payments instantly to clear balances.
 
 <p align="center">
-<img src="./assets/expensesShare.jpeg" width="260"/>
+  <img src="./assets/expensesShare.jpeg" width="260"/>
 </p>
 
 ---
 
-## 📂 Shared & Personal Groups with Automated Monthly Lifecycle
-
-Create separate spaces for different needs:
-
-- 🏠 Home expenses & trips
-- 👥 Partner / roommate shared expenses
-- 🔒 Automated monthly personal spending logs (`Personal - Month Year`)
-- 📁 Archive & unarchive completed groups to keep your dashboard clean
+### 📂 Shared & Personal Groups with Automated Lifecycle
+- **Shared Groups**: Perfect for roommates, couples, trips, and shared household bills.
+- **Automated Monthly Personal Groups**: Generates a clean `Personal - Month Year` group each month (e.g. `Personal - November 2026`) and automatically archives previous months.
+- **Archive & Unarchive**: Completed groups can be archived to keep your active dashboard clutter-free, while remaining fully accessible in read-only mode for historical reference.
 
 <p align="center">
-<img src="./assets/groupCreation.jpeg" width="260"/>
+  <img src="./assets/groupCreation.jpeg" width="260"/>
 </p>
 
 ---
 
-## 🔔 Real-Time Push Notifications
-
-Keep everyone in sync instantly:
-
-- 💸 **Expense Alerts**: Receive instant push notifications whenever a group member adds an expense.
-- 🤝 **Settlement Receipts**: Get notified immediately when debts are settled or payments are recorded.
-- 📖 See `docs/NOTIFICATIONS_SETUP.md` for full EAS & FCM setup.
+### 🔔 Real-Time Push Notifications
+- **Expense Alerts**: Group members receive instant push notifications whenever someone adds an expense (`💸 New Expense in Goa Trip: Alex added 'Dinner' for ₹1,200`).
+- **Settlement Confirmations**: Instant alert when someone records a payment (`🤝 Debt Settled: Alex paid ₹600 to Taylor`).
+- Includes safe Expo Go fallback guards and Android background notification channels.
 
 ---
 
-## 📊 Spending Analytics
+### 🎯 Monthly Budgets & Spending Limits
+- Set monthly budget limits per category (e.g. ₹5,000 for Food, ₹2,000 for Entertainment).
+- **Live Progress Bars**: Real-time visual meters that change color as you approach or exceed your budget.
+- **Smart Calculation**: Only counts your personal split proportion from shared groups plus 100% of your personal expenses.
 
-Understand where your money goes with category-wise spending insights.
+---
 
-Track:
-
-- Food
-- Shopping
-- Groceries
-- Custom categories
+### 📊 Revamped Spending Analytics
+- Filter analytics by **All Groups** or select a specific shared/personal group.
+- View category-wise spending percentages and top spending categories with custom color tags.
+- Detailed date filtering: **This Month**, **Last Month**, or **Custom Date Ranges**.
 
 <p align="center">
-<img src="./assets/analytics.jpeg" width="260"/>
+  <img src="./assets/analytics.jpeg" width="260"/>
 </p>
 
 ---
 
-## 💰 Saved Instead Tracker
+### 📜 Transaction History & Filtering
+- Chronological list of all expenses and settlements across all groups.
+- Filter transactions by group, date range, or category.
+- Tap any transaction to view details or delete it with 1-tap.
 
-Ever stopped yourself from buying something unnecessary?
+---
 
-Log that amount as "saved instead" and build better spending habits.
+### 💰 "Saved Instead" Impulse Tracker
+- Track instances where you resisted an impulse purchase (e.g., resisted ordering takeout or buying impulsive clothes).
+- Logs how much money you saved and displays celebratory monthly self-control milestones on your dashboard.
 
 <p align="center">
-<img src="./assets/impulseControl.jpeg" width="260"/>
+  <img src="./assets/impulseControl.jpeg" width="260"/>
 </p>
 
 ---
 
-## 📱 Android Native Widgets
+### 🏷️ Custom Expense Categories
+- Pre-loaded with 10 essential categories: *Food, Online Grocery, Offline Grocery, Shopping, Travel, Entertainment, Bills, Health, Home, Other*.
+- Create and save **unlimited custom categories** with any emoji directly from the expense modal.
 
-Quickly view finance insights directly from your Android home screen.
+---
 
-> Note: Widgets require a native Android build and are not supported inside Expo Go.
+### 📱 Android Home Screen Widgets
+- Check shared balances and recent expenses directly from your Android home screen without opening the app.
+- Supports deep linking: tap the widget to immediately open the "Add Expense" dialog (`moneymate://add-expense`).
 
 ---
 
@@ -115,240 +117,160 @@ Quickly view finance insights directly from your Android home screen.
 
 | Area | Technology |
 |---|---|
-| Mobile | React Native + Expo |
-| Language | TypeScript |
-| Styling | NativeWind (TailwindCSS) |
-| Database | Supabase PostgreSQL |
-| Storage / Sync | Supabase Client |
-| Widgets | Native Android Widgets |
+| **Mobile Framework** | React Native (Expo SDK) |
+| **Language** | TypeScript |
+| **Styling** | NativeWind (TailwindCSS) |
+| **Backend & Database** | Supabase (PostgreSQL) |
+| **Push Notifications** | Expo Notifications + Firebase Cloud Messaging |
+| **Widgets** | React Native Android Widget |
+| **Local Security** | Expo SecureStore |
 
 ---
 
-# 🚀 Getting Started
+# 🚀 Getting Started (Step-by-Step Setup)
 
-Follow these steps to run MoneyMate locally.
+Setting up MoneyMate takes less than 10 minutes. Follow these straightforward steps to get it running on your device:
 
 ---
 
-## 1. Clone Repository
+### Step 1: Clone the Repository & Install Dependencies
+
+Ensure you have **Node.js (v18+)** and **npm** installed on your machine.
 
 ```bash
 git clone https://github.com/bhumikabiyani/MoneyMate.git
-
 cd MoneyMate
-```
-
----
-
-## 2. Install Dependencies
-
-```bash
 npm install
 ```
 
 ---
 
-## 3. Setup Supabase
+### Step 2: Set Up Free Supabase Database
 
-Create your own Supabase project.
+MoneyMate uses Supabase as its free, serverless PostgreSQL database.
 
-Then create:
-
-```bash
-.env
-```
-
-Add:
-
-```env
-EXPO_PUBLIC_SUPABASE_URL=your_supabase_project_url
-
-EXPO_PUBLIC_SUPABASE_ANON_KEY=your_supabase_publishable_key
-```
-
-Initialize database tables using:
-
-```text
-src/database/schema.sql
-```
-
-Detailed setup:
-
-📖 See `docs/SUPABASE_SETUP.md`
+1. Go to [supabase.com](https://supabase.com) and create a free account.
+2. Click **New Project**, choose a project name (e.g., `MoneyMate`), set a database password, and choose your preferred region.
+3. Once your project provisions, click **SQL Editor** in the left sidebar.
+4. Click **New query**, then copy and paste the entire contents of [`src/database/schema.sql`](./src/database/schema.sql) into the editor.
+5. Click **Run**. This will create all the required tables (`users`, `groups`, `expenses`, `expense_splits`, `settlements`, `budgets`, `savings`, `categories`) and seed default categories.
 
 ---
 
-## 4. Run App
+### Step 3: Configure Environment Variables
 
-Start Expo:
+1. In your Supabase dashboard, navigate to **Project Settings** (gear icon) ➔ **API**.
+2. Find:
+   - **Project URL**
+   - **anon (public) Key**
+3. Create a `.env` file in the root of your `MoneyMate` folder (see [`.env.example`](./.env.example)):
+
+```env
+EXPO_PUBLIC_SUPABASE_URL=https://your-project-id.supabase.co
+EXPO_PUBLIC_SUPABASE_ANON_KEY=your-supabase-anon-key
+```
+
+> [!NOTE]
+> `.env` is automatically gitignored so your personal database keys will never be accidentally committed to GitHub.
+
+---
+
+### Step 4: Run the App
+
+Start the Expo development server:
 
 ```bash
 npx expo start
 ```
 
-For Android:
+- **On a physical device**: Download the free **Expo Go** app on your iOS or Android phone, and scan the QR code displayed in the terminal.
+- **On Android Emulator**: Press `a` in the terminal to launch the Android emulator.
+- **On iOS Simulator**: Press `i` in the terminal to launch the iOS simulator.
 
-Press:
-
-```text
-a
-```
-
-or scan QR using Expo Go.
+Once launched, follow the quick profile setup screen to choose your name and avatar!
 
 ---
 
-# 📦 Build Android APK
+### Step 5 (Optional): Enabling Push Notifications
 
-For a standalone installable APK:
+MoneyMate includes built-in push notification support for expense alerts and settlements.
 
-Install EAS:
+1. **Install EAS CLI** (if not already installed):
+   ```bash
+   npm install -g eas-cli
+   eas login
+   ```
+2. **Link your EAS project**:
+   ```bash
+   eas init
+   ```
+   This will update `app.json` with your unique `projectId`.
+3. **Android Configuration (FCM)**:
+   - Create a project in [Firebase Console](https://console.firebase.google.com/).
+   - Download your `google-services.json` and place it in the root folder (see [`google-services.json.example`](./google-services.json.example)).
+   - Upload your FCM Server Key to Expo via `eas credentials`.
+4. 📖 **For complete details and troubleshooting**, see [`docs/NOTIFICATIONS_SETUP.md`](./docs/NOTIFICATIONS_SETUP.md).
 
-```bash
-npm install -g eas-cli
-```
+---
 
-Login:
+# 📦 Build Standalone Android APK
 
-```bash
-eas login
-```
+If you want an installable Android `.apk` file that you and your friends/partner can install directly without needing Expo Go:
 
-Configure:
-
-```bash
-eas build:configure
-```
-
-Build APK:
-
-```bash
-eas build --platform android --profile preview
-```
-
-Install generated APK on your device.
+1. Install and login to EAS:
+   ```bash
+   npm install -g eas-cli
+   eas login
+   ```
+2. Run the build command:
+   ```bash
+   eas build --platform android --profile preview
+   ```
+3. When the build completes, download the generated APK link directly to your Android device and install it!
 
 ---
 
 # 🎨 Customization
 
-MoneyMate is designed to be modified.
+MoneyMate is designed to be easily customized for your specific workflow:
 
-You can customize:
-
-### Expense Categories
-
-Edit:
-
-```text
-src/utils/constants.ts
-```
-
-Examples:
-
-- Food
-- Travel
-- Shopping
-- Subscriptions
-
----
-
-### Database Schema
-
-Modify:
-
-```text
-src/database/schema.sql
-```
-
----
-
-### Android Widgets
-
-Widget source:
-
-```text
-android/app/src/main/java/.../widgets
-```
-
----
-
-### Theme
-
-Modify:
-
-```text
-tailwind.config.js
-```
-
-Full guide:
-
-📖 See `docs/CUSTOMIZATION.md`
+- **Categories**: Modify default categories in [`src/utils/constants.ts`](./src/utils/constants.ts).
+- **Theme & Colors**: Customize the primary brand color palette in [`tailwind.config.js`](./tailwind.config.js).
+- **N-Person Groups**: Read the [Code Customization Guide](./docs/CUSTOMIZATION.md) for tips on extending group workflows.
+- **Database Schema**: Add new columns or indexes in [`src/database/schema.sql`](./src/database/schema.sql).
 
 ---
 
 # 🔐 Privacy & Data Ownership
 
-MoneyMate is built as a self-hosted personal finance tracker.
+MoneyMate was built as a self-hosted personal finance solution. Unlike commercial apps where financial transactions and contact lists live on third-party servers:
 
-Unlike traditional finance apps where your data lives on company servers, MoneyMate connects to **your own Supabase database**.
-
-You control:
-
-- Your database
-- Your environment variables
-- Your financial data
-
-Authentication is intentionally not included in the default setup because MoneyMate targets:
-
-- 👤 Personal usage
-- 👫 Couples
-- 🏠 Roommates
-- 👨‍👩‍👧 Family groups
-- 🔒 Private deployments
-
-Every user creates their own Supabase backend.
-
----
-
-# ⚠️ Security Note
-
-MoneyMate is intended for private self-hosted usage.
-
-Do not:
-
-- Commit `.env`
-- Share your Supabase keys publicly
-- Use one database for unknown users
-
-For a public multi-user deployment, add:
-
-- Supabase Auth
-- Row Level Security policies
+- You control your own backend database.
+- No third-party tracking, analytics, or advertising SDKs.
+- Multi-device syncing occurs directly between your app and your private Supabase instance.
 
 ---
 
 # 🗺 Roadmap
 
-Future improvements:
-
-- [ ] Receipt scanning
-- [ ] Budget alerts
-- [ ] Recurring expenses
-- [ ] Export monthly reports
-- [ ] Optional authentication
-- [ ] AI spending insights
+- [x] Group archiving & automated monthly personal lifecycle
+- [x] Push notifications for expense additions and debt settlements
+- [x] Category budget limits & live progress bars
+- [x] Advanced analytics group filtering
+- [ ] Receipt OCR scanning
+- [ ] Automated SMS / email bank notification expense reviewer
+- [ ] Export monthly summary to PDF / CSV
+- [ ] Recurring subscription expense manager
 
 ---
 
 # ⭐ Support
 
-If you like the project:
-
-⭐ Star the repo  
-🍴 Fork and customize it  
-💡 Build your own personal finance workflow
+If you find MoneyMate useful:
+- ⭐ **Star the repository** to support the project
+- 🍴 **Fork the repo** to customize it for your household
+- 💡 Submit feature requests or bug reports via GitHub Issues
 
 ---
 
-Built with ❤️ as a personal finance experiment.
+Built with ❤️ as an open-source personal finance experiment.
