@@ -4,6 +4,7 @@ export interface User {
   name: string;
   avatar: string; // Avatar name or URL
   created_at: string;
+  push_token?: string;
 }
 
 export interface Group {
@@ -12,6 +13,8 @@ export interface Group {
   created_by: string;
   created_at: string;
   member_count?: number;
+  is_archived?: boolean;
+  archived_at?: string | null;
 }
 
 export interface GroupMember {

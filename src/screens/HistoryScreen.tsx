@@ -371,7 +371,7 @@ export const HistoryScreen: React.FC = () => {
               }`}
             >
               <Text className="text-xs font-semibold text-slate-700" numberOfLines={1}>
-                {g.name}
+                {g.name}{g.is_archived ? ' (Archived)' : ''}
               </Text>
             </TouchableOpacity>
           ))}

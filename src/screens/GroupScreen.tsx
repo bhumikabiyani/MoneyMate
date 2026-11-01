@@ -15,6 +15,7 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { DBService } from '../services/db';
 import { useUser } from '../hooks/useUser';
 import { Group, User, Expense, Settlement, Category, BalanceDetail, Debt, ExpenseSplit } from '../types';
+import { notifyGroupMembersAsync } from '../services/notification';
 import { Card } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
@@ -23,8 +24,6 @@ import { Avatar } from '../components/Avatar';
 import { AmountInput } from '../components/AmountInput';
 import { DatePicker } from '../components/DatePicker';
 import { CategorySelector } from '../components/CategorySelector';
-import { WidgetService } from '../services/widgetService';
-
 type GroupScreenRouteProp = RouteProp<RootStackParamList, 'GroupDetails'>;
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
@@ -133,10 +132,6 @@ export const GroupScreen: React.FC = () => {
       setBalances(calculated.balances);
       setDebts(calculated.debts);
 
-      // Update Android widgets
-      if (user?.id) {
-        WidgetService.updateWidgets(user.id);
-      }
     } catch (e) {
       console.error(e);
     }
@@ -178,11 +173,15 @@ export const GroupScreen: React.FC = () => {
     const splitRecords: Omit<ExpenseSplit, 'id' | 'expense_id'>[] = [];
 
     if (splitType === 'equal') {
-      const share = totalAmount / selectedSplitMembers.length;
-      selectedSplitMembers.forEach((memberId) => {
+      const share = Number((totalAmount / selectedSplitMembers.length).toFixed(2));
+      let runningSum = 0;
+      selectedSplitMembers.forEach((memberId, index) => {
+        const isLast = index === selectedSplitMembers.length - 1;
+        const amount_owed = isLast ? Number((totalAmount - runningSum).toFixed(2)) : share;
+        runningSum += amount_owed;
         splitRecords.push({
           user_id: memberId,
-          amount_owed: Number(share.toFixed(2)),
+          amount_owed,
           is_paid: memberId === paidById,
         });
       });
@@ -199,7 +198,7 @@ export const GroupScreen: React.FC = () => {
         });
       });
 
-      if (Math.abs(customSum - totalAmount) > 0.01) {
+      if (Math.abs(customSum - totalAmount) > 0.001) {
         setExpenseError(`Sum of splits (₹${customSum.toFixed(2)}) must equal total (₹${totalAmount.toFixed(2)})`);
         return;
       }
@@ -231,6 +230,18 @@ export const GroupScreen: React.FC = () => {
       // Reload
       await loadTransactions();
       Alert.alert('Success', 'Expense added successfully!');
+
+      if (user) {
+        const payer = members.find((m) => m.id === paidById);
+        const payerName = payer?.name || user.name;
+        notifyGroupMembersAsync(
+          groupId,
+          user.id,
+          `New Expense in ${group?.name || 'Group'}`,
+          `${payerName} added "${title.trim()}" of ₹${totalAmount}`,
+          { groupId }
+        );
+      }
     } catch (e) {
       Alert.alert('Error', 'Failed to add expense');
     }
@@ -271,6 +282,20 @@ export const GroupScreen: React.FC = () => {
       // Reload
       await loadTransactions();
       Alert.alert('Success', 'Settlement recorded!');
+
+      if (user) {
+        const payer = members.find((m) => m.id === settlePaidBy);
+        const recipient = members.find((m) => m.id === settlePaidTo);
+        const payerName = payer?.name || 'Someone';
+        const recipientName = recipient?.name || 'someone';
+        notifyGroupMembersAsync(
+          groupId,
+          user.id,
+          `Debt Settled in ${group?.name || 'Group'} 🤝`,
+          `${payerName} paid ₹${Number(settleAmount)} to ${recipientName}`,
+          { groupId }
+        );
+      }
     } catch (e) {
       Alert.alert('Error', 'Failed to record settlement');
     }
@@ -320,6 +345,56 @@ export const GroupScreen: React.FC = () => {
     .filter(isExpense)
     .reduce((sum, tx) => sum + Number(tx.amount), 0);
 
+  // Compute how much each member has paid in this group
+  const memberPaidAmounts: Record<string, number> = {};
+  members.forEach((m) => {
+    memberPaidAmounts[m.id] = 0;
+  });
+  transactions.filter(isExpense).forEach((tx) => {
+    if (memberPaidAmounts[tx.paid_by] !== undefined) {
+      memberPaidAmounts[tx.paid_by] += Number(tx.amount);
+    }
+  });
+
+  const handleArchiveToggle = () => {
+    if (!group) return;
+    const willArchive = !group.is_archived;
+
+    Alert.alert(
+      willArchive ? 'Archive Group' : 'Unarchive Group',
+      willArchive
+        ? `Are you sure you want to archive "${group.name}"? It will be moved to Archived Groups on your dashboard and set to read-only.`
+        : `Restore "${group.name}" to your active groups?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: willArchive ? 'Archive' : 'Unarchive',
+          style: willArchive ? 'destructive' : 'default',
+          onPress: async () => {
+            try {
+              await DBService.archiveGroup(group.id, willArchive);
+              setGroup((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      is_archived: willArchive,
+                      archived_at: willArchive ? new Date().toISOString() : null,
+                    }
+                  : null
+              );
+              Alert.alert(
+                'Success',
+                willArchive ? 'Group has been archived.' : 'Group has been restored to active.'
+              );
+            } catch (e) {
+              Alert.alert('Error', willArchive ? 'Failed to archive group.' : 'Failed to unarchive group.');
+            }
+          },
+        },
+      ]
+    );
+  };
+
   return (
     <SafeAreaView className="flex-1 bg-slate-50">
       {/* Header */}
@@ -327,16 +402,48 @@ export const GroupScreen: React.FC = () => {
         <TouchableOpacity onPress={() => navigation.goBack()} className="w-10 h-10 items-center justify-center rounded-full bg-slate-50">
           <Text className="text-slate-700 text-lg font-black">←</Text>
         </TouchableOpacity>
-        <View className="align-items-center">
-          <Text className="text-slate-800 text-base font-extrabold text-center">
-            {group?.name || 'Loading...'}
-          </Text>
+        <View className="items-center">
+          <View className="flex-row items-center justify-center">
+            <Text className="text-slate-800 text-base font-extrabold text-center">
+              {group?.name || 'Loading...'}
+            </Text>
+            {group?.is_archived && (
+              <View className="bg-slate-200 rounded-full px-2 py-0.5 ml-2">
+                <Text className="text-[9px] text-slate-700 font-bold uppercase">Archived</Text>
+              </View>
+            )}
+          </View>
           <Text className="text-[10px] text-slate-400 font-bold text-center mt-0.5 uppercase tracking-wider">
             {group?.name.toLowerCase().includes('personal') ? 'Personal Group' : 'Shared Group'}
           </Text>
         </View>
-        <View className="w-10 h-10" />
+        <TouchableOpacity
+          onPress={handleArchiveToggle}
+          className={`w-10 h-10 items-center justify-center rounded-full ${group?.is_archived ? 'bg-amber-100' : 'bg-slate-50'}`}
+          activeOpacity={0.7}
+        >
+          <Text className="text-base">{group?.is_archived ? '📂' : '📁'}</Text>
+        </TouchableOpacity>
       </View>
+
+      {/* Archived Banner */}
+      {group?.is_archived && (
+        <View className="bg-amber-50 border-b border-amber-200/60 px-5 py-3 flex-row items-center justify-between">
+          <View className="flex-row items-center flex-1 mr-3">
+            <Text className="text-lg mr-2">📦</Text>
+            <View className="flex-1">
+              <Text className="text-amber-900 text-xs font-bold">This group is archived</Text>
+              <Text className="text-amber-700 text-[11px] mt-0.5 font-medium">Expenses and settlements are in read-only mode.</Text>
+            </View>
+          </View>
+          <TouchableOpacity
+            onPress={handleArchiveToggle}
+            className="bg-amber-600 px-3 py-1.5 rounded-lg active:bg-amber-700"
+          >
+            <Text className="text-white text-xs font-bold">Unarchive</Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       {loading ? (
         <View className="flex-1 justify-center items-center">
@@ -359,48 +466,76 @@ export const GroupScreen: React.FC = () => {
                     <Text className="text-slate-800 font-black text-2xl mt-0.5">₹{totalSpent.toLocaleString('en-IN')}</Text>
                   </View>
                 </View>
-              ) : debts.length === 0 ? (
-                <View className="items-center py-2 flex-row justify-center">
-                  <Text className="text-3xl mr-3">🎉</Text>
-                  <Text className="text-slate-800 font-black text-base">All settled up!</Text>
-                </View>
               ) : (
-                debts.map((debt, index) => {
-                  const isMeDebtor = debt.from === user?.id;
-                  const isMeCreditor = debt.to === user?.id;
+                <View>
+                  {/* Total spent and individual paid breakdown */}
+                  <View className="flex-row justify-between items-center pb-3 mb-3 border-b border-slate-100">
+                    <View>
+                      <Text className="text-slate-400 text-[9px] font-bold uppercase tracking-wider">Total Spend</Text>
+                      <Text className="text-slate-800 font-black text-lg mt-0.5">₹{totalSpent.toLocaleString('en-IN')}</Text>
+                    </View>
+                    <View className="flex-row">
+                      {members.map((m) => {
+                        const paid = memberPaidAmounts[m.id] || 0;
+                        return (
+                          <View key={m.id} className="items-end ml-4">
+                            <Text className="text-slate-400 text-[9px] font-bold uppercase tracking-wider">
+                              {m.id === user?.id ? 'You Paid' : `${m.name} Paid`}
+                            </Text>
+                            <Text className="text-slate-700 font-extrabold text-sm mt-0.5">
+                              ₹{paid.toLocaleString('en-IN')}
+                            </Text>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  </View>
 
-                  return (
-                    <TouchableOpacity
-                      key={`debt-${index}`}
-                      onPress={() => {
-                        setSettlePaidBy(debt.from);
-                        setSettlePaidTo(debt.to);
-                        setSettleAmount(debt.amount.toString());
-                        setSettleModalVisible(true);
-                      }}
-                      activeOpacity={0.7}
-                      className="flex-row justify-between items-center py-2.5 border-b border-slate-50 last:border-0"
-                    >
-                      <View className="flex-row items-center flex-1 mr-3">
-                        <Text className="text-slate-700 text-sm font-semibold">
-                          <Text className={isMeDebtor ? 'text-brand-rose font-black' : 'font-semibold'}>
-                            {isMeDebtor ? 'You' : debt.from_name}
-                          </Text>
-                          {' owes '}
-                          <Text className={isMeCreditor ? 'text-brand-emerald font-black' : 'font-semibold'}>
-                            {isMeCreditor ? 'You' : debt.to_name}
-                          </Text>
-                        </Text>
-                      </View>
-                      <View className="flex-row items-center">
-                        <Text className="text-slate-800 text-sm font-black mr-2">₹{debt.amount.toLocaleString('en-IN')}</Text>
-                        <View className="bg-primary-50 rounded-full px-2 py-0.5">
-                          <Text className="text-[10px] text-primary-600 font-bold uppercase">Settle</Text>
-                        </View>
-                      </View>
-                    </TouchableOpacity>
-                  );
-                })
+                  {/* Debts settling list */}
+                  {debts.length === 0 ? (
+                    <View className="items-center py-2 flex-row justify-center">
+                      <Text className="text-2xl mr-2">🎉</Text>
+                      <Text className="text-slate-800 font-bold text-sm">All settled up!</Text>
+                    </View>
+                  ) : (
+                    debts.map((debt, index) => {
+                      const isMeDebtor = debt.from === user?.id;
+                      const isMeCreditor = debt.to === user?.id;
+
+                      return (
+                        <TouchableOpacity
+                          key={`debt-${index}`}
+                          onPress={() => {
+                            setSettlePaidBy(debt.from);
+                            setSettlePaidTo(debt.to);
+                            setSettleAmount(debt.amount.toString());
+                            setSettleModalVisible(true);
+                          }}
+                          activeOpacity={0.7}
+                          className="flex-row justify-between items-center py-2 border-b border-slate-50 last:border-0"
+                        >
+                          <View className="flex-row items-center flex-1 mr-3">
+                            <Text className="text-slate-700 text-sm font-semibold">
+                              <Text className={isMeDebtor ? 'text-brand-rose font-black' : 'font-semibold'}>
+                                {isMeDebtor ? 'You' : debt.from_name}
+                              </Text>
+                              {' owes '}
+                              <Text className={isMeCreditor ? 'text-brand-emerald font-black' : 'font-semibold'}>
+                                {isMeCreditor ? 'You' : debt.to_name}
+                              </Text>
+                            </Text>
+                          </View>
+                          <View className="flex-row items-center">
+                            <Text className="text-slate-800 text-sm font-black mr-2">₹{debt.amount.toLocaleString('en-IN')}</Text>
+                            <View className="bg-primary-50 rounded-full px-2 py-0.5">
+                              <Text className="text-[10px] text-primary-600 font-bold uppercase">Settle</Text>
+                            </View>
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })
+                  )}
+                </View>
               )}
             </Card>
 
@@ -497,30 +632,43 @@ export const GroupScreen: React.FC = () => {
 
           {/* Bottom Floating Action Buttons */}
           <View className="absolute bottom-6 left-5 right-5 flex-row justify-between">
-            <Button
-              title="Settle Balance"
-              onPress={() => {
-                setSettlePaidBy(members[0]?.id || '');
-                setSettlePaidTo(members[1]?.id || '');
-                setSettleAmount('');
-                setSettleError('');
-                setSettleModalVisible(true);
-              }}
-              variant="secondary"
-              className="w-[48%] shadow-sm"
-            />
-            <Button
-              title="Add Expense"
-              onPress={() => {
-                setExpenseError('');
-                setAmount('');
-                setTitle('');
-                setNotes('');
-                setExpenseModalVisible(true);
-              }}
-              variant="primary"
-              className="w-[48%] shadow-md shadow-primary-500/25"
-            />
+            {group?.is_archived ? (
+              <Button
+                title="Unarchive Group to Add Expenses"
+                onPress={handleArchiveToggle}
+                variant="primary"
+                className="w-full shadow-md shadow-primary-500/25"
+              />
+            ) : (
+              <>
+                {!isPersonalGroup && (
+                  <Button
+                    title="Settle Balance"
+                    onPress={() => {
+                      setSettlePaidBy(members[0]?.id || '');
+                      setSettlePaidTo(members[1]?.id || '');
+                      setSettleAmount('');
+                      setSettleError('');
+                      setSettleModalVisible(true);
+                    }}
+                    variant="secondary"
+                    className="w-[48%] shadow-sm"
+                  />
+                )}
+                <Button
+                  title="Add Expense"
+                  onPress={() => {
+                    setExpenseError('');
+                    setAmount('');
+                    setTitle('');
+                    setNotes('');
+                    setExpenseModalVisible(true);
+                  }}
+                  variant="primary"
+                  className={isPersonalGroup ? "w-full shadow-md shadow-primary-500/25" : "w-[48%] shadow-md shadow-primary-500/25"}
+                />
+              </>
+            )}
           </View>
         </View>
       )}

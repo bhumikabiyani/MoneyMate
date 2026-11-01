@@ -49,17 +49,28 @@ Split group expenses automatically, calculate balances, and settle debts easily.
 
 ---
 
-## 📂 Shared & Personal Groups
+## 📂 Shared & Personal Groups with Automated Monthly Lifecycle
 
 Create separate spaces for different needs:
 
-- 🏠 Home expenses
-- 👥 Partner / roommate expenses
-- 🔒 Personal spending logs
+- 🏠 Home expenses & trips
+- 👥 Partner / roommate shared expenses
+- 🔒 Automated monthly personal spending logs (`Personal - Month Year`)
+- 📁 Archive & unarchive completed groups to keep your dashboard clean
 
 <p align="center">
 <img src="./assets/groupCreation.jpeg" width="260"/>
 </p>
+
+---
+
+## 🔔 Real-Time Push Notifications
+
+Keep everyone in sync instantly:
+
+- 💸 **Expense Alerts**: Receive instant push notifications whenever a group member adds an expense.
+- 🤝 **Settlement Receipts**: Get notified immediately when debts are settled or payments are recorded.
+- 📖 See `docs/NOTIFICATIONS_SETUP.md` for full EAS & FCM setup.
 
 ---
 

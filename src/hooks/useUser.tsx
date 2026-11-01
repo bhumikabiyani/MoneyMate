@@ -5,6 +5,7 @@ import { Platform } from 'react-native';
 import { DBService } from '../services/db';
 import { User } from '../types';
 import { SECURE_STORE_KEYS } from '../utils/constants';
+import { registerForPushNotificationsAsync } from '../services/notification';
 
 interface UserContextType {
   user: User | null;
@@ -24,6 +25,24 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     loadUserAndDevice();
   }, []);
+
+  const syncPushToken = async (userId: string) => {
+    try {
+      const token = await registerForPushNotificationsAsync();
+      if (token) {
+        await DBService.updateUserPushToken(userId, token);
+        const storedProfile = await SecureStore.getItemAsync(SECURE_STORE_KEYS.USER_PROFILE);
+        if (storedProfile) {
+          const profile = JSON.parse(storedProfile);
+          profile.push_token = token;
+          await SecureStore.setItemAsync(SECURE_STORE_KEYS.USER_PROFILE, JSON.stringify(profile));
+          setUser(profile);
+        }
+      }
+    } catch (error) {
+      console.warn('Failed to sync push token:', error);
+    }
+  };
 
   const loadUserAndDevice = async () => {
     try {
@@ -50,7 +69,10 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // 2. Load stored user profile
       const storedProfile = await SecureStore.getItemAsync(SECURE_STORE_KEYS.USER_PROFILE);
       if (storedProfile) {
-        setUser(JSON.parse(storedProfile));
+        const loadedUser = JSON.parse(storedProfile);
+        setUser(loadedUser);
+        // Register/sync push notifications in the background
+        syncPushToken(loadedUser.id);
       }
     } catch (e) {
       console.error('Failed to load user or device settings', e);
@@ -64,13 +86,16 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setLoading(true);
       const newUser = await DBService.createUser(name, avatarEmoji, deviceId || 'unknown_device');
 
-      // Create the second user profile in the database
-      const finalSecondName = secondPersonName?.trim() || 'User 2';
+      // Create the second user profile in the database if provided
+      const finalSecondName = secondPersonName?.trim() || 'Partner';
       await DBService.createUser(finalSecondName, '👩', 'second_user_device');
 
       // Save locally in SecureStore for quick root checks
       await SecureStore.setItemAsync(SECURE_STORE_KEYS.USER_PROFILE, JSON.stringify(newUser));
       setUser(newUser);
+      
+      // Register/sync push notifications in the background
+      syncPushToken(newUser.id);
       
       return newUser;
     } catch (error) {

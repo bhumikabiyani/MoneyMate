@@ -114,10 +114,12 @@ const NavigationContent = () => {
 
     if (path === 'add-expense') {
       const groups = await DBService.getGroups(user.id);
-      if (groups.length > 0) {
+      const activeGroups = groups.filter((g) => !g.is_archived);
+      const targetGroup = activeGroups.length > 0 ? activeGroups[0] : groups[0];
+      if (targetGroup) {
         navigationRef.navigate('GroupDetails', {
-          groupId: groups[0].id,
-          openExpenseModal: true
+          groupId: targetGroup.id,
+          openExpenseModal: !targetGroup.is_archived,
         } as any);
       } else {
         navigationRef.navigate('MainTabs', { screen: 'Dashboard' } as any);

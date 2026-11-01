@@ -45,6 +45,7 @@ export const AnalyticsScreen: React.FC = () => {
   const [customStart, setCustomStart] = useState(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [customEnd, setCustomEnd] = useState(new Date());
   const [customFilterModalVisible, setCustomFilterModalVisible] = useState(false);
+  const [selectedGroupId, setSelectedGroupId] = useState<string>('all');
 
   // Data states
   const [loading, setLoading] = useState(true);
@@ -53,12 +54,13 @@ export const AnalyticsScreen: React.FC = () => {
   const [highestCategory, setHighestCategory] = useState<{ name: string; amount: number; icon: string } | null>(null);
   const [chartData, setChartData] = useState<{ id: string; name: string; icon: string; amount: number; percentage: number; color: string }[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [userGroups, setUserGroups] = useState<Group[]>([]);
 
   useEffect(() => {
     if (user?.id && isFocused) {
       loadAnalyticsData();
     }
-  }, [user?.id, filterType, customStart, customEnd, isFocused]);
+  }, [user?.id, filterType, customStart, customEnd, selectedGroupId, isFocused]);
 
   const getCategoryColor = (id: string, index: number) => {
     if (CATEGORY_COLORS[id]) return CATEGORY_COLORS[id];
@@ -73,7 +75,8 @@ export const AnalyticsScreen: React.FC = () => {
       const cats = await DBService.getCategories();
       setCategories(cats);
 
-      const userGroups = await DBService.getGroups(user.id);
+      const groups = await DBService.getGroups(user.id);
+      setUserGroups(groups);
       
       // Determine date ranges
       let startDate = new Date();
@@ -91,12 +94,18 @@ export const AnalyticsScreen: React.FC = () => {
         endDate = new Date(customEnd.getFullYear(), customEnd.getMonth(), customEnd.getDate(), 23, 59, 59);
       }
 
-      // 1. Gather all expenses in active groups
+      // 1. Gather all expenses based on selected group
       let allExpenses: Expense[] = [];
-      for (const group of userGroups) {
-        const groupExps = await DBService.getGroupExpenses(group.id);
-        allExpenses.push(...groupExps);
+      for (const group of groups) {
+        if (selectedGroupId === 'all' || selectedGroupId === group.id) {
+          const groupExps = await DBService.getGroupExpenses(group.id);
+          allExpenses.push(...groupExps);
+        }
       }
+
+      // Fetch splits to correctly calculate personal share of shared expenses
+      const expenseIds = allExpenses.map(e => e.id);
+      const allSplits = await DBService.getExpenseSplits(expenseIds);
 
       // Filter by active date range
       const filteredExpenses = allExpenses.filter((exp) => {
@@ -109,10 +118,22 @@ export const AnalyticsScreen: React.FC = () => {
       let total = 0;
 
       filteredExpenses.forEach((exp) => {
-        // Count full expense amount if personal, or count full split amount
-        const amt = Number(exp.amount);
-        categorySum[exp.category_id] = (categorySum[exp.category_id] || 0) + amt;
-        total += amt;
+        const group = groups.find(g => g.id === exp.group_id);
+        const isPersonal = group?.name.toLowerCase().includes('personal');
+
+        if (isPersonal) {
+          const amt = Number(exp.amount);
+          categorySum[exp.category_id] = (categorySum[exp.category_id] || 0) + amt;
+          total += amt;
+        } else {
+          // Shared expense: get the user's explicit portion from splits
+          const mySplit = allSplits.find(s => s.expense_id === exp.id && s.user_id === user.id);
+          if (mySplit) {
+            const amt = Number(mySplit.amount_owed);
+            categorySum[exp.category_id] = (categorySum[exp.category_id] || 0) + amt;
+            total += amt;
+          }
+        }
       });
 
       setTotalSpend(total);
@@ -163,7 +184,17 @@ export const AnalyticsScreen: React.FC = () => {
 
       let prevTotal = 0;
       prevFilteredExpenses.forEach((exp) => {
-        prevTotal += Number(exp.amount);
+        const group = groups.find(g => g.id === exp.group_id);
+        const isPersonal = group?.name.toLowerCase().includes('personal');
+
+        if (isPersonal) {
+          prevTotal += Number(exp.amount);
+        } else {
+          const mySplit = allSplits.find(s => s.expense_id === exp.id && s.user_id === user.id);
+          if (mySplit) {
+            prevTotal += Number(mySplit.amount_owed);
+          }
+        }
       });
       setPrevMonthSpend(prevTotal);
 
@@ -205,10 +236,32 @@ export const AnalyticsScreen: React.FC = () => {
 
   return (
     <SafeAreaView className="flex-1 bg-slate-50">
-      {/* Header */}
-      <View className="px-6 pt-4 pb-3 bg-white border-b border-slate-100">
-        <Text className="text-slate-500 text-xs font-semibold uppercase tracking-wider">Analytics</Text>
-        <Text className="text-2xl font-black text-slate-800 tracking-tight">Category Spending</Text>
+      {/* Header with Group Chips */}
+      <View className="pt-4 pb-3 bg-white border-b border-slate-100">
+        <View className="px-6 mb-3">
+          <Text className="text-slate-500 text-xs font-semibold uppercase tracking-wider">Analytics</Text>
+          <Text className="text-2xl font-black text-slate-800 tracking-tight">Category Spending</Text>
+        </View>
+
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} className="px-6 pb-2" contentContainerStyle={{ paddingRight: 40 }}>
+          <TouchableOpacity
+            onPress={() => setSelectedGroupId('all')}
+            className={`mr-2 px-4 py-1.5 rounded-full border ${selectedGroupId === 'all' ? 'bg-slate-800 border-slate-800' : 'bg-white border-slate-200'}`}
+          >
+            <Text className={`text-xs font-bold ${selectedGroupId === 'all' ? 'text-white' : 'text-slate-600'}`}>All Groups</Text>
+          </TouchableOpacity>
+          {userGroups.map((group) => (
+            <TouchableOpacity
+              key={group.id}
+              onPress={() => setSelectedGroupId(group.id)}
+              className={`mr-2 px-4 py-1.5 rounded-full border ${selectedGroupId === group.id ? 'bg-slate-800 border-slate-800' : 'bg-white border-slate-200'}`}
+            >
+              <Text className={`text-xs font-bold ${selectedGroupId === group.id ? 'text-white' : 'text-slate-600'}`}>
+                {group.name}{group.is_archived ? ' (Archived)' : ''}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
       </View>
 
       {/* Date Filter selector tabs */}

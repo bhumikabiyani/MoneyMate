@@ -62,14 +62,28 @@ export const BudgetsScreen: React.FC = () => {
 
       for (const group of userGroups) {
         const expenses = await DBService.getGroupExpenses(group.id);
-        expenses.forEach((exp) => {
+        const thisMonthExpenses = expenses.filter((exp) => {
           const d = new Date(exp.date);
-          if (d.getMonth() === currentMonth && d.getFullYear() === currentYear) {
-            // Count total spending for this category
-            const amt = Number(exp.amount);
-            spendMap[exp.category_id] = (spendMap[exp.category_id] || 0) + amt;
-          }
+          return d.getMonth() === currentMonth && d.getFullYear() === currentYear;
         });
+
+        if (thisMonthExpenses.length > 0) {
+          const isPersonal = group.name.toLowerCase().includes('personal');
+          if (isPersonal) {
+            thisMonthExpenses.forEach((exp) => {
+              spendMap[exp.category_id] = (spendMap[exp.category_id] || 0) + Number(exp.amount);
+            });
+          } else {
+            const expenseIds = thisMonthExpenses.map((e) => e.id);
+            const splits = await DBService.getExpenseSplits(expenseIds);
+            thisMonthExpenses.forEach((exp) => {
+              const mySplit = splits.find((s) => s.expense_id === exp.id && s.user_id === user.id);
+              if (mySplit) {
+                spendMap[exp.category_id] = (spendMap[exp.category_id] || 0) + Number(mySplit.amount_owed);
+              }
+            });
+          }
+        }
       }
 
       setCategorySpendMap(spendMap);
