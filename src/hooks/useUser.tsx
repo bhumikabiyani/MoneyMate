@@ -109,6 +109,19 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const clearUserProfile = async () => {
     try {
       setLoading(true);
+      // Remove this device's push token from the outgoing profile so it no
+      // longer receives that user's group notifications.
+      const storedProfile = await SecureStore.getItemAsync(SECURE_STORE_KEYS.USER_PROFILE);
+      if (storedProfile) {
+        try {
+          const parsed = JSON.parse(storedProfile);
+          if (parsed?.id) {
+            await DBService.clearUserPushToken(parsed.id);
+          }
+        } catch (e) {
+          console.warn('Failed to clear remote push token:', e);
+        }
+      }
       await SecureStore.deleteItemAsync(SECURE_STORE_KEYS.USER_PROFILE);
       setUser(null);
     } catch (error) {

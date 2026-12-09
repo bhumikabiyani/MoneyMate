@@ -73,6 +73,15 @@ export const DBService = {
     }
   },
 
+  async clearUserPushToken(userId: string): Promise<void> {
+    if (!isSupabaseConfigured || !supabase) return;
+    const { error } = await supabase
+      .from('users')
+      .update({ push_token: null })
+      .eq('id', userId);
+    if (error) throw error;
+  },
+
   async getUsersByIds(userIds: string[]): Promise<User[]> {
     if (!isSupabaseConfigured || !supabase || userIds.length === 0) return [];
     try {

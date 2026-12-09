@@ -6,6 +6,7 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { RootStackParamList, MainTabParamList } from './types';
 import { useUser, UserProvider } from '../hooks/useUser';
 import { DBService } from '../services/db';
+import { addNotificationTapListener, getInitialNotificationData } from '../services/notification';
 
 // Screens
 import { WelcomeScreen } from '../screens/WelcomeScreen';
@@ -96,13 +97,27 @@ const NavigationContent = () => {
       navigateWithUrl(event.url);
     };
 
+    // Tapping a push notification carrying { groupId } opens that group.
+    const navigateFromNotification = (data: Record<string, any>) => {
+      if (data?.groupId && typeof data.groupId === 'string' && navigationRef.isReady()) {
+        navigationRef.navigate('GroupDetails', { groupId: data.groupId } as any);
+      }
+    };
+
     Linking.getInitialURL().then((url) => {
       if (url) navigateWithUrl(url);
     });
 
+    // Handles the app being cold-started by tapping a notification.
+    getInitialNotificationData().then((data) => {
+      if (data) navigateFromNotification(data);
+    });
+
     const subscription = Linking.addEventListener('url', handleDeepLink);
+    const notifSubscription = addNotificationTapListener(navigateFromNotification);
     return () => {
       subscription.remove();
+      notifSubscription.remove();
     };
   }, [user]);
 

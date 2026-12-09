@@ -26,6 +26,18 @@ if (!isExpoGoAndroid) {
   }
 }
 
+// Must match the channel created in registerForPushNotificationsAsync.
+// Messages sent without a channelId fall into Android's fallback channel and
+// lose the MAX importance / sound / vibration configuration.
+const ANDROID_CHANNEL_ID = 'default';
+
+type PushTicket = {
+  status: 'ok' | 'error';
+  id?: string;
+  message?: string;
+  details?: { error?: string };
+};
+
 /**
  * Register for push notifications, retrieve Expo push token, and setup Android channels
  */
@@ -66,11 +78,13 @@ export async function registerForPushNotificationsAsync(): Promise<string | unde
     }
 
     const token = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
-    console.log('Expo Push Token generated successfully:', token);
+    // Log only a prefix — the full token is a send capability for this device.
+    console.log('Expo Push Token generated successfully:', token.slice(0, 24) + '…');
 
     if (Platform.OS === 'android') {
-      Notifications.setNotificationChannelAsync('default', {
-        name: 'default',
+      // Await so the channel definitely exists before any notification can arrive.
+      await Notifications.setNotificationChannelAsync(ANDROID_CHANNEL_ID, {
+        name: 'Default',
         importance: Notifications.AndroidImportance.MAX,
         vibrationPattern: [0, 250, 250, 250],
         lightColor: '#FF231F7C',
@@ -85,17 +99,20 @@ export async function registerForPushNotificationsAsync(): Promise<string | unde
 }
 
 /**
- * Sends a push notification using Expo's Push Notification endpoint
+ * Sends a push notification using Expo's Push Notification endpoint.
+ * Returns the Expo push ticket so callers can react to permanent token errors.
  */
 export async function sendPushNotificationAsync(
   expoPushToken: string,
   title: string,
   body: string,
   data?: Record<string, any>
-): Promise<void> {
+): Promise<PushTicket | null> {
   const message = {
     to: expoPushToken,
     sound: 'default',
+    channelId: ANDROID_CHANNEL_ID,
+    priority: 'high',
     title,
     body,
     data: data || {},
@@ -113,14 +130,25 @@ export async function sendPushNotificationAsync(
     });
 
     const result = await response.json();
-    console.log('Notification send response:', result);
+    const ticket: PushTicket | undefined = result?.data;
+    if (!ticket) {
+      console.warn('Unexpected push response payload:', result);
+      return null;
+    }
+    if (ticket.status !== 'ok') {
+      console.warn('Push ticket error:', ticket.message, JSON.stringify(ticket.details ?? {}));
+    }
+    return ticket;
   } catch (error) {
     console.error('Error sending push notification:', error);
+    return null;
   }
 }
 
 /**
- * Fetches group members and triggers push notification alerts to everyone except the sender
+ * Fetches group members and triggers push notification alerts to everyone except the sender.
+ * - Dedupes tokens (same physical device holding multiple profiles).
+ * - Clears tokens that Expo reports as permanently unregistered.
  */
 export async function notifyGroupMembersAsync(
   groupId: string,
@@ -132,12 +160,62 @@ export async function notifyGroupMembersAsync(
   try {
     const members = await DBService.getGroupMembers(groupId);
 
-    for (const member of members) {
-      if (member.id !== senderId && member.push_token) {
-        await sendPushNotificationAsync(member.push_token, title, body, data);
-      }
-    }
+    // Exclude by id AND by token — a second profile on the sender's device
+    // shares the same Expo token and must not be notified either.
+    const senderToken = members.find((m) => m.id === senderId)?.push_token;
+
+    const queuedTokens = new Set<string>();
+    const targets = members.filter((member) => {
+      if (member.id === senderId) return false;
+      const token = member.push_token;
+      if (!token || token === senderToken) return false;
+      if (queuedTokens.has(token)) return false;
+      queuedTokens.add(token);
+      return true;
+    });
+
+    await Promise.all(
+      targets.map(async (member) => {
+        const ticket = await sendPushNotificationAsync(member.push_token!, title, body, data);
+        if (ticket?.status === 'error' && ticket.details?.error === 'DeviceNotRegistered') {
+          console.log(`Clearing stale push token for user ${member.id}`);
+          await DBService.clearUserPushToken(member.id).catch((e) =>
+            console.warn('Failed to clear stale push token:', e)
+          );
+        }
+      })
+    );
   } catch (error) {
     console.error('Error notifying group members:', error);
+  }
+}
+
+/**
+ * Subscribe to notification taps/cold-starts made visible to the user.
+ * Returns a no-op subscription where notifications aren't supported (Expo Go Android).
+ */
+export function addNotificationTapListener(
+  callback: (data: Record<string, any>) => void
+): { remove: () => void } {
+  if (!Notifications) return { remove: () => undefined };
+  return Notifications.addNotificationResponseReceivedListener((response) => {
+    const data = response?.notification?.request?.content?.data;
+    if (data && typeof data === 'object') {
+      callback(data as Record<string, any>);
+    }
+  });
+}
+
+/**
+ * Data from the notification that cold-launched the app, if any.
+ */
+export async function getInitialNotificationData(): Promise<Record<string, any> | null> {
+  if (!Notifications) return null;
+  try {
+    const response = await Notifications.getLastNotificationResponseAsync();
+    const data = response?.notification?.request?.content?.data;
+    return data && typeof data === 'object' ? (data as Record<string, any>) : null;
+  } catch {
+    return null;
   }
 }
