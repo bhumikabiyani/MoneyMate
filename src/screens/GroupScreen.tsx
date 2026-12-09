@@ -16,6 +16,7 @@ import { DBService } from '../services/db';
 import { useUser } from '../hooks/useUser';
 import { Group, User, Expense, Settlement, Category, BalanceDetail, Debt, ExpenseSplit } from '../types';
 import { notifyGroupMembersAsync } from '../services/notification';
+import { InboxService } from '../services/inbox';
 import { Card } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
@@ -82,6 +83,18 @@ export const GroupScreen: React.FC = () => {
       navigation.setParams({ openExpenseModal: undefined } as any);
     }
   }, [openExpenseModalParam]);
+
+  // Expense Inbox auto-import: prefill the add-expense modal
+  const prefillAmount = (route.params as any)?.prefillAmount;
+  useEffect(() => {
+    if (prefillAmount !== undefined && prefillAmount !== null) {
+      setAmount(String(prefillAmount));
+      const p = route.params as any;
+      if (p?.prefillTitle) setTitle(String(p.prefillTitle));
+      if (p?.prefillDateMs) setExpenseDate(new Date(Number(p.prefillDateMs)));
+      navigation.setParams({ prefillAmount: undefined, prefillTitle: undefined, prefillDateMs: undefined } as any);
+    }
+  }, [prefillAmount]);
 
   const loadGroupDetails = async () => {
     try {
@@ -241,6 +254,13 @@ export const GroupScreen: React.FC = () => {
           `${payerName} added "${title.trim()}" of ₹${totalAmount}`,
           { groupId }
         );
+      }
+
+      // If this expense came from the Expense Inbox, mark it imported
+      const inboxItemId = (route.params as any)?.inboxItemId as string | undefined;
+      if (inboxItemId) {
+        InboxService.markAdded(inboxItemId).catch(() => {});
+        navigation.setParams({ inboxItemId: undefined } as any);
       }
     } catch (e) {
       Alert.alert('Error', 'Failed to add expense');

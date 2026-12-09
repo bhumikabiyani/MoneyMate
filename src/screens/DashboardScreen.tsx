@@ -12,6 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useUser } from '../hooks/useUser';
 import { DBService } from '../services/db';
+import { InboxService } from '../services/inbox';
 import { Group, BalanceDetail } from '../types';
 import { Card } from '../components/Card';
 import { Button } from '../components/Button';
@@ -35,6 +36,7 @@ export const DashboardScreen: React.FC = () => {
   const [netOwed, setNetOwed] = useState(0);
   const [netOwe, setNetOwe] = useState(0);
   const [totalSavedMonth, setTotalSavedMonth] = useState(0);
+  const [inboxCount, setInboxCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -55,6 +57,9 @@ export const DashboardScreen: React.FC = () => {
     if (!user?.id) return;
     try {
       setLoading(true);
+      // Pull any payments captured by the notification listener / Gmail into the inbox queue
+      await InboxService.syncNow().catch(() => 0);
+      InboxService.getPendingCount().then(setInboxCount).catch(() => {});
       await DBService.ensureMonthlyPersonalGroup(user.id);
       const userGroups = await DBService.getGroups(user.id);
       setGroups(userGroups);
@@ -234,6 +239,22 @@ export const DashboardScreen: React.FC = () => {
             </Card>
           </View>
 
+          {/* Expense Inbox nudge */}
+          {inboxCount > 0 && (
+            <TouchableOpacity
+              onPress={() => navigation.navigate('Inbox')}
+              className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 mb-4 flex-row items-center justify-between"
+            >
+              <View className="flex-row items-center flex-1 mr-2">
+                <Text className="text-lg mr-2">📥</Text>
+                <Text className="text-emerald-900 text-xs font-bold flex-1">
+                  {inboxCount} payment{inboxCount > 1 ? 's' : ''} waiting in your Inbox
+                </Text>
+              </View>
+              <Text className="text-emerald-600 text-xs font-black">Review →</Text>
+            </TouchableOpacity>
+          )}
+
           {/* Quick Actions Grid */}
           <Text className="text-slate-500 text-xs font-bold uppercase tracking-wider mb-3">Quick Actions</Text>
           <View className="flex-row flex-wrap justify-between mb-6">
@@ -260,7 +281,7 @@ export const DashboardScreen: React.FC = () => {
 
             <TouchableOpacity
               onPress={() => navigation.navigate('MainTabs', { screen: 'Budgets' } as any)}
-              className="w-[48%] bg-white border border-slate-200/50 rounded-2xl p-4 items-center justify-center shadow-sm shadow-slate-100 flex-row"
+              className="w-[48%] bg-white border border-slate-200/50 rounded-2xl p-4 items-center justify-center mb-3 shadow-sm shadow-slate-100 flex-row"
             >
               <Text className="text-xl mr-2">🎯</Text>
               <Text className="text-sm text-slate-700 font-bold">Budgets</Text>
@@ -268,10 +289,20 @@ export const DashboardScreen: React.FC = () => {
 
             <TouchableOpacity
               onPress={() => navigation.navigate('MainTabs', { screen: 'SavedInstead' } as any)}
-              className="w-[48%] bg-white border border-slate-200/50 rounded-2xl p-4 items-center justify-center shadow-sm shadow-slate-100 flex-row"
+              className="w-[48%] bg-white border border-slate-200/50 rounded-2xl p-4 items-center justify-center mb-3 shadow-sm shadow-slate-100 flex-row"
             >
               <Text className="text-xl mr-2">💡</Text>
               <Text className="text-sm text-slate-700 font-bold">Saved Instead</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => navigation.navigate('Inbox')}
+              className="w-full bg-white border border-slate-200/50 rounded-2xl p-4 items-center justify-center shadow-sm shadow-slate-100 flex-row"
+            >
+              <Text className="text-xl mr-2">📥</Text>
+              <Text className="text-sm text-slate-700 font-bold">
+                Expense Inbox{inboxCount > 0 ? ` (${inboxCount})` : ''}
+              </Text>
             </TouchableOpacity>
           </View>
 

@@ -17,6 +17,7 @@ import { BudgetsScreen } from '../screens/BudgetsScreen';
 import { HistoryScreen } from '../screens/HistoryScreen';
 import { GroupScreen } from '../screens/GroupScreen';
 import { SettleScreen } from '../screens/SettleScreen';
+import { InboxScreen } from '../screens/InboxScreen';
 
 const RootStack = createNativeStackNavigator<RootStackParamList>();
 const Tab = createBottomTabNavigator<MainTabParamList>();
@@ -179,6 +180,11 @@ const NavigationContent = () => {
             <RootStack.Screen 
               name="Settle" 
               component={SettleScreen} 
+              options={{ headerShown: false }} 
+            />
+            <RootStack.Screen 
+              name="Inbox" 
+              component={InboxScreen} 
               options={{ headerShown: false }} 
             />
           </>
