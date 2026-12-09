@@ -1,0 +1,8 @@
+{
+  "name": "expense-inbox",
+  "version": "0.1.0",
+  "description": "Captures payment notifications via a NotificationListenerService and exposes them to JS",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "private": true
+}
