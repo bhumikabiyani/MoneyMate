@@ -1,7 +1,20 @@
 /**
- * Pure parsing for moneymate:// deep links and notification payloads, so the
+ * Pure parsing for MoneyMate deep links and notification payloads, so the
  * routing rules can be unit-tested without React Navigation.
  */
+
+/**
+ * URL scheme registered for this app (must equal `expo.scheme` in app.json;
+ * a test enforces this). Deliberately different from `moneymate://`, which the
+ * private finance-management app uses, so the two apps never intercept each
+ * other's links.
+ */
+export const APP_SCHEME = 'moneymateapp';
+
+/** Builds a deep link for this app, e.g. appLink('group/abc'). */
+export function appLink(path: string): string {
+  return `${APP_SCHEME}://${path.replace(/^\/+/, '')}`;
+}
 
 export type DeepLinkTarget =
   | { type: 'add-expense' }
@@ -9,15 +22,17 @@ export type DeepLinkTarget =
   | { type: 'saved' };
 
 /**
- * moneymate://add-expense   -> first active group with the add-expense modal
- * moneymate://group/<id>    -> that group (subject to the membership check in GroupScreen)
- * moneymate://saved         -> Saved Instead tab with the add modal
- * Anything else             -> null (ignored)
+ * <scheme>://add-expense   -> first active group with the add-expense modal
+ * <scheme>://group/<id>    -> that group (subject to the membership check in GroupScreen)
+ * <scheme>://saved         -> Saved Instead tab with the add modal
+ * Anything else (other schemes included) -> null (ignored)
  */
 export function parseDeepLink(url: string | null | undefined): DeepLinkTarget | null {
   if (!url || typeof url !== 'string') return null;
-  const routeUrl = url.replace('moneymate://', '');
-  const [path] = routeUrl.split('?');
+  const prefix = `${APP_SCHEME}://`;
+  if (!url.toLowerCase().startsWith(prefix)) return null;
+  const routeUrl = url.slice(prefix.length).replace(/^\/+/, ''); // also accepts scheme:///path
+  const [path] = routeUrl.split(/[?#]/);
 
   if (path === 'add-expense') return { type: 'add-expense' };
   if (path === 'saved') return { type: 'saved' };

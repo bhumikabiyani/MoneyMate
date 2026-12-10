@@ -10,6 +10,7 @@ import {
 } from 'react-native-android-widget';
 import { Group, User } from '../types';
 import { DBService } from '../services/db';
+import { appLink } from '../navigation/deepLinks';
 
 // ====================================================
 // 1. WIDGET UI LAYOUT
@@ -159,7 +160,7 @@ export function GroupWidgetConfigScreen({ widgetInfo, renderWidget, setResult }:
           groupName={group.name}
           balanceText={balanceText}
           balanceColor={balanceColor}
-          deepLink={`moneymate://group/${group.id}`}
+          deepLink={appLink(`group/${group.id}`)}
         />
       );
 
@@ -315,7 +316,7 @@ export async function widgetTaskHandler({ widgetInfo, widgetAction, renderWidget
         groupName={group.name}
         balanceText={balanceText}
         balanceColor={balanceColor}
-        deepLink={`moneymate://group/${group.id}`}
+        deepLink={appLink(`group/${group.id}`)}
       />
     );
   } catch (e) {
@@ -411,7 +412,7 @@ export function triggerGroupBalanceWidgetUpdate() {
             groupName={group.name}
             balanceText={balanceText}
             balanceColor={balanceColor}
-            deepLink={`moneymate://group/${group.id}`}
+            deepLink={appLink(`group/${group.id}`)}
           />
         );
       }

@@ -14,7 +14,7 @@ const { DBService } = await import('../src/services/db.ts');
 const screenData = await import('../src/services/screenData.ts');
 const calc = await import('../src/services/screenCalculations.ts');
 const { LatestLoadController, RequestGate, deriveLoadView, describeLoadError, dataForPrefix } = await import('../src/utils/latestLoad.ts');
-const { parseDeepLink, groupIdFromNotification, PendingNavigation } = await import('../src/navigation/deepLinks.ts');
+const { parseDeepLink, groupIdFromNotification, PendingNavigation, APP_SCHEME, appLink } = await import('../src/navigation/deepLinks.ts');
 const { CATEGORY_COLORS, getCategoryColor, legacyAnalytics, legacyBudgets, legacyHistory, legacyApplyFilters, legacyCsv } = await import('./test-support/legacyScreens.mjs');
 
 // ------------------------------------------------------------------
@@ -559,16 +559,26 @@ describe('loadGroupScreenData membership gate', () => {
 // 4. Navigation
 // ==================================================================
 describe('deep links and notification payloads', () => {
-  test('parseDeepLink keeps the existing routes', () => {
-    assert.deepEqual(parseDeepLink('moneymate://add-expense'), { type: 'add-expense' });
-    assert.deepEqual(parseDeepLink('moneymate://add-expense?x=1'), { type: 'add-expense' });
-    assert.deepEqual(parseDeepLink('moneymate://saved'), { type: 'saved' });
-    assert.deepEqual(parseDeepLink('moneymate://group/abc123'), { type: 'group', groupId: 'abc123' });
-    assert.deepEqual(parseDeepLink('moneymate://group/abc123?from=widget'), { type: 'group', groupId: 'abc123' });
+  test('parseDeepLink keeps the existing routes on the app scheme', () => {
+    assert.equal(APP_SCHEME, 'moneymateapp');
+    assert.deepEqual(parseDeepLink('moneymateapp://add-expense'), { type: 'add-expense' });
+    assert.deepEqual(parseDeepLink('moneymateapp://add-expense?x=1'), { type: 'add-expense' });
+    assert.deepEqual(parseDeepLink('moneymateapp://saved'), { type: 'saved' });
+    assert.deepEqual(parseDeepLink('moneymateapp://group/abc123'), { type: 'group', groupId: 'abc123' });
+    assert.deepEqual(parseDeepLink('moneymateapp://group/abc123?from=widget'), { type: 'group', groupId: 'abc123' });
+    assert.deepEqual(parseDeepLink('moneymateapp:///group/abc123'), { type: 'group', groupId: 'abc123' });
+    assert.deepEqual(parseDeepLink(appLink('group/g1')), { type: 'group', groupId: 'g1' }, 'widget links round-trip');
   });
 
-  test('parseDeepLink ignores unknown or malformed links', () => {
-    for (const url of [null, undefined, '', 'moneymate://', 'moneymate://group/', 'moneymate://unknown', 'https://example.com', 42]) {
+  test("the scheme registered in app.json is the one the code uses, and differs from the private app's", async () => {
+    const fs = await import('node:fs');
+    const appJson = JSON.parse(fs.readFileSync(new URL('../app.json', import.meta.url), 'utf8'));
+    assert.equal(appJson.expo.scheme, APP_SCHEME);
+    assert.notEqual(APP_SCHEME, 'moneymate');
+  });
+
+  test('parseDeepLink ignores unknown, malformed and other-scheme links', () => {
+    for (const url of [null, undefined, '', 'moneymateapp://', 'moneymateapp://group/', 'moneymateapp://unknown', 'moneymate://group/abc123', 'moneymate://add-expense', 'https://example.com', 'exp+moneymate://group/x', 42]) {
       assert.equal(parseDeepLink(url), null, String(url));
     }
   });

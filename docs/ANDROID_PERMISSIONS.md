@@ -14,9 +14,14 @@ installable APK (`eas build -p android --profile preview`).
 | CSV export from History | None (file is written to the app cache and shared through the system share sheet) | — | — |
 | Home-screen widget | None (widget host is the launcher) | — | See [Widget status](#widget-status) |
 
-`READ_EXTERNAL_STORAGE` / `WRITE_EXTERNAL_STORAGE` (capped at Android 12) and
-`SYSTEM_ALERT_WINDOW` currently appear in the generated manifest because of Expo
-defaults; MoneyMate does not use them. See [Before publishing](#before-publishing).
+`READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE` and `SYSTEM_ALERT_WINDOW`
+(added by Expo defaults / `expo-file-system`) are **removed** via
+`android.blockedPermissions`: MoneyMate does not use them (CSV export writes to the
+app cache and shares through the system share sheet).
+
+**Backups:** `android:allowBackup` is off and `plugins/withNoBackup.js` adds data
+extraction rules, so app data (including the inbox queue) is excluded from Google
+Drive backups and from Android 12+ device-to-device transfers.
 
 ## Expense Inbox: what is read
 
@@ -53,9 +58,9 @@ These need attention before a Google Play release:
 - **Notification access** is a sensitive capability. Play requires a prominent
   in-app disclosure and consent before sending users to the settings page, and a
   clear description in the Data safety form and privacy policy.
-- **Remove unused permissions** (`SYSTEM_ALERT_WINDOW`, external storage) with
-  `android.blockedPermissions` in `app.json`.
 - **Data safety form**: financial info (expenses), app activity, and notification
   content processed on device must be declared accurately.
-- The **`moneymate://` URL scheme** is not registered yet (`scheme` is missing in
-  `app.json`), so `moneymate://...` links do not open the app in builds.
+- Verify the final merged manifest of a release build (library permissions such as
+  Firebase Messaging's are only visible after a full Gradle build).
+- Deep links use the registered `moneymateapp://` scheme (`moneymate://` is not used,
+  to avoid clashing with other builds of the app).

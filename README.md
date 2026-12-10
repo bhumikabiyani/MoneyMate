@@ -117,7 +117,7 @@ Most expense-sharing and budgeting apps are either locked behind monthly subscri
 
 ### 📱 Android Home Screen Widget (in progress)
 - A group widget with a quick "Add Expense" button is included in the code (`src/widgets/`).
-- It is **not yet registered in builds** (widget config plugin and `moneymate://` URL scheme still need to be configured), so it does not appear in the launcher's widget list yet.
+- It is **not yet registered in builds** (the widget config plugin still needs to be configured), so it does not appear in the launcher's widget list yet. Its button uses the app's `moneymateapp://` link scheme.
 
 ---
 
@@ -196,7 +196,8 @@ in Expo Go**. Use a development build instead:
    cp google-services.json.example google-services.json
    ```
    (Push notifications will not work until you replace it with your own Firebase
-   file; see Step 5.)
+   file; see Step 5. `google-services.json` is gitignored; cloud builds get it from
+   an EAS file variable, see [docs/BUILD_AND_RELEASE.md](./docs/BUILD_AND_RELEASE.md).)
 2. With Android Studio / the Android SDK installed and a device or emulator connected:
    ```bash
    npx expo run:android
@@ -237,6 +238,9 @@ MoneyMate includes built-in push notification support for expense alerts and set
 ---
 
 # 📦 Build Standalone Android APK
+
+> Full build, OTA update, environment and rollback guide: [`docs/BUILD_AND_RELEASE.md`](./docs/BUILD_AND_RELEASE.md).
+> Preview builds produce an installable APK; production builds produce an App Bundle (`.aab`) for Google Play.
 
 If you want an installable Android `.apk` file that you and the people you share finances with can install directly:
 

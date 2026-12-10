@@ -41,3 +41,6 @@ yarn-error.*
 /android
 modules/*/android/build/
 modules/*/android/.gradle/
+
+# Firebase config (per developer / per environment; use an EAS file variable for builds)
+google-services.json
