@@ -13,11 +13,11 @@ import { fileURLToPath } from 'node:url';
 import { store } from './test-support/stubs/asyncStorage.mjs';
 import { native } from './test-support/stubs/expenseInbox.mjs';
 
-const { InboxService } = await import('../src/services/inbox.ts');
+const { InboxService, __resetInboxForTests } = await import('../src/services/inbox.ts');
 const { purgeLegacyGmailData, LEGACY_GMAIL_KEYS, GOOGLE_REVOKE_URL, MAX_ATTEMPTS } = await import('../src/services/legacyGmailCleanup.ts');
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const QUEUE_KEY = 'expense.inbox.v1';
+const LEGACY_QUEUE_KEY = 'expense.inbox.v1';
 const now = Date.now();
 const notif = (packageName, title, text, offsetMs = 0, key = `${packageName}:${offsetMs}`) => ({ key, packageName, title, text, postTime: now - offsetMs });
 
@@ -25,7 +25,9 @@ describe('InboxService after Gmail API removal', () => {
   let fetchCalls;
   beforeEach(() => {
     store.clear();
-    native.queue = [];
+    native.reset();
+    __resetInboxForTests();
+    InboxService.setActiveUser('me');
     fetchCalls = [];
     globalThis.fetch = async (url) => { fetchCalls.push(String(url)); throw new Error('network must not be used'); };
   });
@@ -57,7 +59,8 @@ describe('InboxService after Gmail API removal', () => {
       id: 'legacy1', amount: 774, payee: 'UPI/FLIPKART PAYMENTS', whenMs: now - 3_600_000, source: 'Gmail',
       packageName: 'gmail', rawTitle: 'AU Bank Credit Card Transaction Alert', rawText: 'INR 774.00 were spent ...', status: 'pending',
     };
-    store.set(QUEUE_KEY, JSON.stringify([legacy]));
+    store.set(LEGACY_QUEUE_KEY, JSON.stringify([legacy])); // queue from before per-user queues
+    assert.equal(await InboxService.importLegacyInbox(), 1); // the user confirms the import in the Inbox
     native.queue = [notif('com.google.android.apps.nbu.paisa.user', 'Paid ₹10', 'You paid ₹10 to TEA STALL', 0)];
     await InboxService.syncNow();
     const pending = await InboxService.getPending();

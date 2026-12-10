@@ -16,7 +16,7 @@ import { DBService } from '../services/db';
 import { useUser } from '../hooks/useUser';
 import { Group, User, Expense, Settlement, Category, BalanceDetail, Debt, ExpenseSplit } from '../types';
 import { notifyGroupMembersAsync } from '../services/notification';
-import { InboxService } from '../services/inbox';
+import { createExpenseFromInbox } from '../services/inboxExpense';
 import { Card } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
@@ -84,6 +84,11 @@ export const GroupScreen: React.FC = () => {
   const [customSplits, setCustomSplits] = useState<Record<string, string>>({});
   const [selectedSplitMembers, setSelectedSplitMembers] = useState<string[]>([]);
   const [expenseError, setExpenseError] = useState('');
+  // Double-submit guards: the ref blocks re-entry immediately, the state drives the button
+  const savingExpenseRef = useRef(false);
+  const [savingExpense, setSavingExpense] = useState(false);
+  const savingSettlementRef = useRef(false);
+  const [savingSettlement, setSavingSettlement] = useState(false);
 
   // Add Settlement States
   const [settleModalVisible, setSettleModalVisible] = useState(false);
@@ -210,6 +215,7 @@ export const GroupScreen: React.FC = () => {
 
   // Add Expense Save Action
   const handleAddExpense = async () => {
+    if (savingExpenseRef.current) return;
     if (!amount || Number(amount) <= 0) {
       setExpenseError('Please enter a valid amount.');
       return;
@@ -259,19 +265,43 @@ export const GroupScreen: React.FC = () => {
       }
     }
 
+    savingExpenseRef.current = true;
+    setSavingExpense(true);
     try {
-      await DBService.addExpense(
-        {
-          group_id: groupId,
-          title: title.trim(),
-          amount: totalAmount,
-          paid_by: paidById,
-          category_id: selectedCategoryId,
-          date: expenseDate.toISOString(),
-          notes: notes.trim() || undefined,
-        },
-        splitRecords
+      // If this expense comes from the Expense Inbox, the item is reserved first,
+      // marked added only after the expense exists, and released if creation fails.
+      const inboxItemId = (route.params as any)?.inboxItemId as string | undefined;
+      const result = await createExpenseFromInbox(inboxItemId, () =>
+        DBService.addExpense(
+          {
+            group_id: groupId,
+            title: title.trim(),
+            amount: totalAmount,
+            paid_by: paidById,
+            category_id: selectedCategoryId,
+            date: expenseDate.toISOString(),
+            notes: notes.trim() || undefined,
+          },
+          splitRecords
+        )
       );
+
+      if (result.status === 'duplicate') {
+        Alert.alert(
+          'Already added',
+          result.reason === 'in-progress'
+            ? 'This inbox payment is already being added.'
+            : 'This inbox payment has already been added as an expense.'
+        );
+        setExpenseModalVisible(false);
+        navigation.setParams({ inboxItemId: undefined } as any);
+        return;
+      }
+      if (result.status === 'failed') {
+        Alert.alert('Error', 'Failed to add expense');
+        return;
+      }
+      if (inboxItemId) navigation.setParams({ inboxItemId: undefined } as any);
 
       // Clean up fields
       setExpenseModalVisible(false);
@@ -282,9 +312,14 @@ export const GroupScreen: React.FC = () => {
       setSplitType('equal');
       setCustomSplits({});
 
-      // Reload
+      // Reload (a failed refresh shows the stale-figures banner; the expense is saved)
       await loadTransactions();
-      Alert.alert('Success', 'Expense added successfully!');
+      Alert.alert(
+        'Success',
+        result.inboxMarked
+          ? 'Expense added successfully!'
+          : 'Expense added. It may still show in your Inbox; ignore it there so it is not added twice.'
+      );
 
       if (user) {
         const payer = members.find((m) => m.id === paidById);
@@ -297,20 +332,15 @@ export const GroupScreen: React.FC = () => {
           { groupId }
         );
       }
-
-      // If this expense came from the Expense Inbox, mark it imported
-      const inboxItemId = (route.params as any)?.inboxItemId as string | undefined;
-      if (inboxItemId) {
-        InboxService.markAdded(inboxItemId).catch(() => {});
-        navigation.setParams({ inboxItemId: undefined } as any);
-      }
-    } catch (e) {
-      Alert.alert('Error', 'Failed to add expense');
+    } finally {
+      savingExpenseRef.current = false;
+      setSavingExpense(false);
     }
   };
 
   // Add Settlement Save Action
   const handleAddSettlement = async () => {
+    if (savingSettlementRef.current) return;
     if (!settleAmount || Number(settleAmount) <= 0) {
       setSettleError('Please enter a valid amount.');
       return;
@@ -325,6 +355,8 @@ export const GroupScreen: React.FC = () => {
     }
 
     setSettleError('');
+    savingSettlementRef.current = true;
+    setSavingSettlement(true);
     try {
       await DBService.addSettlement({
         group_id: groupId,
@@ -360,6 +392,9 @@ export const GroupScreen: React.FC = () => {
       }
     } catch (e) {
       Alert.alert('Error', 'Failed to record settlement');
+    } finally {
+      savingSettlementRef.current = false;
+      setSavingSettlement(false);
     }
   };
 
@@ -913,8 +948,9 @@ export const GroupScreen: React.FC = () => {
         )}
 
         <Button
-          title="Save Expense"
+          title={savingExpense ? 'Saving…' : 'Save Expense'}
           onPress={handleAddExpense}
+          disabled={savingExpense}
           variant="primary"
         />
       </Modal>
@@ -1012,8 +1048,9 @@ export const GroupScreen: React.FC = () => {
         />
 
         <Button
-          title="Save Settlement"
+          title={savingSettlement ? 'Saving…' : 'Save Settlement'}
           onPress={handleAddSettlement}
+          disabled={savingSettlement}
           variant="primary"
         />
       </Modal>

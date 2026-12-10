@@ -78,8 +78,7 @@ export async function registerForPushNotificationsAsync(): Promise<string | unde
     }
 
     const token = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
-    // Log only a prefix — the full token is a send capability for this device.
-    console.log('Expo Push Token generated successfully:', token.slice(0, 24) + '…');
+    // The token is a send capability for this device: never log it (not even a prefix).
 
     if (Platform.OS === 'android') {
       // Await so the channel definitely exists before any notification can arrive.
@@ -132,11 +131,13 @@ export async function sendPushNotificationAsync(
     const result = await response.json();
     const ticket: PushTicket | undefined = result?.data;
     if (!ticket) {
-      console.warn('Unexpected push response payload:', result);
+      // Don't log the payload: it can contain recipients' push tokens
+      console.warn('Unexpected push response payload');
       return null;
     }
     if (ticket.status !== 'ok') {
-      console.warn('Push ticket error:', ticket.message, JSON.stringify(ticket.details ?? {}));
+      // Error details can include the recipient's push token: log the error code only
+      console.warn('Push ticket error:', ticket.details?.error ?? 'unknown');
     }
     return ticket;
   } catch (error) {
@@ -178,7 +179,7 @@ export async function notifyGroupMembersAsync(
       targets.map(async (member) => {
         const ticket = await sendPushNotificationAsync(member.push_token!, title, body, data);
         if (ticket?.status === 'error' && ticket.details?.error === 'DeviceNotRegistered') {
-          console.log(`Clearing stale push token for user ${member.id}`);
+          // No user identifiers in logs
           await DBService.clearUserPushToken(member.id).catch((e) =>
             console.warn('Failed to clear stale push token:', e)
           );

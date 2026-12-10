@@ -8,6 +8,7 @@ import { useUser, UserProvider } from '../hooks/useUser';
 import { DBService } from '../services/db';
 import { addNotificationTapListener, getInitialNotificationData } from '../services/notification';
 import { groupIdFromNotification, parseDeepLink, PendingNavigation } from './deepLinks';
+import { InboxService } from '../services/inbox';
 
 // Screens
 import { WelcomeScreen } from '../screens/WelcomeScreen';
@@ -92,6 +93,9 @@ const TabNavigator = () => {
 const NavigationContent = () => {
   const { user, loading } = useUser();
   const userId = user?.id;
+  // Bind the device inbox to the signed-in user before any screen syncs it.
+  // Idempotent; switching users abandons inbox work still running for the old one.
+  InboxService.setActiveUser(userId ?? null);
 
   // The cold-start link / notification must be acted on once per app session,
   // not again whenever the user object changes (e.g. after push-token sync).

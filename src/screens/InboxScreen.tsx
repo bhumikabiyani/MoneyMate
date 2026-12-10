@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -11,7 +11,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types';
-import { InboxService, InboxItem } from '../services/inbox';
+import { InboxService, PendingInboxItem } from '../services/inbox';
 import { DBService } from '../services/db';
 import { useUser } from '../hooks/useUser';
 import { Group } from '../types';
@@ -38,24 +38,45 @@ export const InboxScreen: React.FC = () => {
 
   const [loading, setLoading] = useState(true);
   const [listenerEnabled, setListenerEnabled] = useState(false);
-  const [items, setItems] = useState<InboxItem[]>([]);
+  const [items, setItems] = useState<PendingInboxItem[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
-  const [pickerFor, setPickerFor] = useState<InboxItem | null>(null);
+  const [groupsFailed, setGroupsFailed] = useState(false);
+  const [syncFailed, setSyncFailed] = useState(false);
+  const [legacyCount, setLegacyCount] = useState(0);
+  const [pickerFor, setPickerFor] = useState<PendingInboxItem | null>(null);
+  // A ref, not state: `refresh` is memoized on user id, so state read here would be stale
+  const hasLoadedRef = useRef(false);
+  const navigatingRef = useRef(false);
+  const refreshSeqRef = useRef(0);
 
   const refresh = useCallback(async () => {
-    setLoading(true);
+    const seq = ++refreshSeqRef.current;
+    if (!hasLoadedRef.current) setLoading(true); // spinner only on the first load
     try {
-      await InboxService.syncNow().catch(() => 0);
-      const [enabled, pending, userGroups] = await Promise.all([
+      const [, enabled, groupsResult] = await Promise.all([
+        InboxService.syncNow(), // never throws; shared with any sync already running
         InboxService.isListenerEnabled(),
-        InboxService.getPending(),
-        user?.id ? DBService.getGroups(user.id) : Promise.resolve([]),
+        user?.id
+          ? DBService.getGroups(user.id, { throwOnError: true }).then(
+              (g) => ({ ok: true as const, groups: g }),
+              () => ({ ok: false as const, groups: [] as Group[] })
+            )
+          : Promise.resolve({ ok: true as const, groups: [] as Group[] }),
       ]);
+      const [pending, legacy] = await Promise.all([
+        InboxService.getPending().catch(() => null),
+        InboxService.getLegacyInboxSummary(),
+      ]);
+      if (seq !== refreshSeqRef.current) return; // a newer refresh superseded this one
       setListenerEnabled(enabled);
-      setItems(pending);
-      setGroups(userGroups.filter((g) => !g.is_archived));
+      if (pending) setItems(pending);
+      setLegacyCount(legacy.total);
+      setSyncFailed(InboxService.lastSyncFailed() || pending === null);
+      setGroups(groupsResult.groups.filter((g) => !g.is_archived));
+      setGroupsFailed(!groupsResult.ok);
+      hasLoadedRef.current = true;
     } finally {
-      setLoading(false);
+      if (seq === refreshSeqRef.current) setLoading(false);
     }
   }, [user?.id]);
 
@@ -74,9 +95,35 @@ export const InboxScreen: React.FC = () => {
     );
   };
 
-  const handleIgnore = async (item: InboxItem) => {
-    await InboxService.markIgnored(item.id);
-    setItems((prev) => prev.filter((i) => i.id !== item.id));
+  const handleImportLegacy = () => {
+    Alert.alert(
+      'Import earlier captures?',
+      `${legacyCount} payment notification${legacyCount === 1 ? '' : 's'} captured on this phone before the last update ` +
+        "aren't linked to any profile. Import them only if they are yours: they will appear in this profile's Inbox.",
+      [
+        { text: 'Not now', style: 'cancel' },
+        {
+          text: 'Import',
+          onPress: async () => {
+            try {
+              await InboxService.importLegacyInbox();
+              refresh();
+            } catch {
+              Alert.alert('Error', "Couldn't import. Please try again.");
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleIgnore = async (item: PendingInboxItem) => {
+    try {
+      await InboxService.markIgnored(item.id);
+      setItems((prev) => prev.filter((i) => i.id !== item.id));
+    } catch {
+      Alert.alert('Error', "Couldn't update the inbox. Please try again.");
+    }
   };
 
   const handleIgnoreAll = () => {
@@ -86,8 +133,12 @@ export const InboxScreen: React.FC = () => {
         text: 'Ignore all',
         style: 'destructive',
         onPress: async () => {
-          await InboxService.ignoreAll();
-          setItems([]);
+          try {
+            await InboxService.ignoreAll();
+            setItems([]);
+          } catch {
+            Alert.alert('Error', "Couldn't update the inbox. Please try again.");
+          }
         },
       },
     ]);
@@ -96,7 +147,11 @@ export const InboxScreen: React.FC = () => {
   const handleChooseGroup = (group: Group) => {
     const item = pickerFor;
     setPickerFor(null);
-    if (!item) return;
+    if (!item || navigatingRef.current) return; // ignore a double tap
+    navigatingRef.current = true;
+    setTimeout(() => {
+      navigatingRef.current = false;
+    }, 800);
     navigation.navigate('GroupDetails', {
       groupId: group.id,
       openExpenseModal: true,
@@ -144,6 +199,26 @@ export const InboxScreen: React.FC = () => {
           </Card>
         )}
 
+        {legacyCount > 0 && (
+          <Card variant="flat" className="bg-white border border-slate-200 rounded-2xl p-4 mb-4">
+            <Text className="text-slate-800 text-xs font-extrabold mb-1">
+              {legacyCount} earlier capture{legacyCount === 1 ? '' : 's'} on this phone
+            </Text>
+            <Text className="text-slate-500 text-[11px] mb-3">
+              Captured before the last update and not linked to a profile. They stay on this phone until you import them.
+            </Text>
+            <Button title="Review & import" size="sm" variant="outline" onPress={handleImportLegacy} />
+          </Card>
+        )}
+
+        {syncFailed && (
+          <Card variant="flat" className="bg-amber-50 border border-amber-200 rounded-2xl p-3 mb-4">
+            <Text className="text-amber-800 text-[11px] font-semibold">
+              Couldn't read new payments right now. Captured notifications are kept on this device and will appear on the next refresh.
+            </Text>
+          </Card>
+        )}
+
         {loading ? (
           <View className="py-16 items-center">
             <ActivityIndicator size="large" color="#22c55e" />
@@ -176,6 +251,11 @@ export const InboxScreen: React.FC = () => {
                     <Text className="text-slate-400 text-[11px] font-semibold mt-0.5">
                       {item.source} · {relativeTime(item.whenMs)}
                     </Text>
+                    {item.maybeAdded && (
+                      <Text className="text-amber-600 text-[10px] font-bold mt-0.5">
+                        May already be added. Check the group before adding again.
+                      </Text>
+                    )}
                   </View>
                   <Text className="text-slate-900 text-base font-black">
                     ₹{item.amount.toLocaleString('en-IN')}
@@ -212,7 +292,11 @@ export const InboxScreen: React.FC = () => {
             ₹{pickerFor.amount.toLocaleString('en-IN')} · {pickerFor.payee}
           </Text>
         )}
-        {groups.length === 0 ? (
+        {groupsFailed ? (
+          <Text className="text-slate-400 text-xs py-4 text-center">
+            Couldn't load your groups. Close this and try again.
+          </Text>
+        ) : groups.length === 0 ? (
           <Text className="text-slate-400 text-xs py-4 text-center">
             No active groups. Create one from the Dashboard first.
           </Text>

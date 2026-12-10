@@ -42,10 +42,12 @@
     "ios": "expo run:ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "node scripts/inboxParse.test.mjs && npm run test:data && npm run test:screens && npm run test:gmail",
-    "test:data": "node --import ./scripts/test-support/register.mjs --test scripts/dataLayer.test.mjs",
-    "test:screens": "node --import ./scripts/test-support/register.mjs --test scripts/screenLogic.test.mjs",
-    "test:gmail": "node --import ./scripts/test-support/register.mjs --test scripts/gmailRemoval.test.mjs"
+    "test": "node scripts/inboxParse.test.mjs && npm run test:data && npm run test:screens && npm run test:gmail && npm run test:inbox",
+    "test:data": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/dataLayer.test.mjs",
+    "test:screens": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/screenLogic.test.mjs",
+    "test:gmail": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/gmailRemoval.test.mjs",
+    "test:inbox": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/inboxReliability.test.mjs",
+    "test:native": "scripts/native-inbox-tests.sh"
   },
   "private": true
 }

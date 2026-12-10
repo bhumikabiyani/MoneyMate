@@ -6,18 +6,38 @@ import type { RawInboxEvent } from 'expense-inbox';
  *   node scripts/inboxParse.test.mjs
  */
 
+export type InboxStatus = 'pending' | 'adding' | 'added' | 'ignored';
+
 export type InboxItem = {
   id: string;
   amount: number;
   payee: string;
   source: string; // friendly app name, e.g. "GPay"
+  /** Android package that posted the notification (missing on items from older versions). */
+  sourceKey?: string;
   whenMs: number;
+  /** Shown to the user while pending; dropped once the item is added or ignored. */
   rawTitle?: string;
   rawText?: string;
-  status: 'pending' | 'added' | 'ignored';
+  status: InboxStatus;
+  /** Set while an expense is being created from this item ('adding'). */
+  claimedAt?: number;
+  /** Other source packages already matched to this payment (cross-source de-dupe). */
+  twinSources?: string[];
 };
 
-export type ParsedExpenseDraft = Omit<InboxItem, 'status'>;
+export type ParsedExpenseDraft = Omit<InboxItem, 'status' | 'claimedAt' | 'twinSources'>;
+
+/** Parsing looks at no more than this much text (must match the native capture policy). */
+export const MAX_HAYSTACK_LEN = 2000;
+/** Raw text kept locally for the "Original notification" view of a pending item. */
+export const MAX_RAW_TEXT_LEN = 500;
+export const MAX_RAW_TITLE_LEN = 120;
+
+const clip = (value: string | null | undefined, max: number): string | undefined => {
+  if (value == null) return undefined;
+  return value.length > max ? `${value.slice(0, max)}…` : value;
+};
 
 // ----------------------------------------------
 // Notification source labels
@@ -116,8 +136,10 @@ function fnv1a(input: string): string {
 }
 
 export function parseEventToExpense(evt: RawInboxEvent): ParsedExpenseDraft | null {
-  const haystack = [evt.title ?? '', evt.text ?? ''].join(' ').replace(/\s+/g, ' ').trim();
-  if (!haystack) return null;
+  const raw = [evt.title ?? '', evt.text ?? ''].join(' ').replace(/\s+/g, ' ').trim();
+  if (!raw) return null;
+  // Cap so multi-KB email footers/disclaimers can't slow the regexes or cause false matches
+  const haystack = raw.length > MAX_HAYSTACK_LEN ? raw.slice(0, MAX_HAYSTACK_LEN) : raw;
 
   if (IGNORE_RE.test(haystack)) return null;
   const isDebit = DEBIT_RE.test(haystack);
@@ -136,14 +158,19 @@ export function parseEventToExpense(evt: RawInboxEvent): ParsedExpenseDraft | nu
   if (amount === null) return null;
 
   const payee = parsePayee(haystack);
-  const id = fnv1a(`${evt.packageName}|${Math.round(evt.postTime / 60000)}|${amount}|${payee.toLowerCase()}`);
+  // Identity of this one notification posting: the same event delivered twice
+  // (e.g. re-sent after the app was killed mid-sync) gets the same id, while two
+  // separate identical payments (different notification key or post time) don't.
+  // (v1 ids bucketed by minute and merged identical payments made in one minute.)
+  const id = fnv1a(`v2|${evt.packageName}|${evt.key ?? ''}|${evt.postTime}|${amount}|${payee.toLowerCase()}`);
   return {
     id,
     amount,
     payee,
     source: SOURCE_LABELS[evt.packageName] ?? 'Bank',
+    sourceKey: evt.packageName,
     whenMs: evt.postTime,
-    rawTitle: evt.title ?? undefined,
-    rawText: evt.text ?? undefined,
+    rawTitle: clip(evt.title, MAX_RAW_TITLE_LEN),
+    rawText: clip(evt.text, MAX_RAW_TEXT_LEN),
   };
 }
