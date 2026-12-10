@@ -72,8 +72,8 @@ class InboxListenerService : NotificationListenerService() {
       "com.samsung.android.messaging",
       "com.android.messaging",
       "com.android.mms",
-      // Gmail — bank alert emails surface here as notifications (realtime capture;
-      // the Gmail API sync remains as the full-body backstop)
+      // Gmail — bank alert emails are captured from their notification preview
+      // (there is no direct Gmail API access)
       "com.google.android.gm"
     )
   }

@@ -42,6 +42,7 @@ const SOURCE_LABELS: Record<string, string> = {
   'com.android.messaging': 'SMS',
   'com.android.mms': 'SMS',
   'com.google.android.gm': 'Gmail',
+  // Items imported by the removed Gmail API sync may still be in a user's queue
   'gmail': 'Gmail',
 };
 
@@ -145,59 +146,4 @@ export function parseEventToExpense(evt: RawInboxEvent): ParsedExpenseDraft | nu
     rawTitle: evt.title ?? undefined,
     rawText: evt.text ?? undefined,
   };
-}
-
-// ----------------------------------------------
-// Email body decoding helpers (pure, testable)
-// ----------------------------------------------
-
-/** Decode base64url-encoded bytes to a UTF-8 string (Gmail REST format). */
-export function base64UrlToUtf8(data: string): string {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  const str = data.replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '');
-  const bytes: number[] = [];
-  let bs = 0;
-  let bc = 0;
-  for (let idx = 0; idx < str.length; idx++) {
-    const c = chars.indexOf(str.charAt(idx));
-    if (c === -1) continue;
-    bs = bc % 4 ? bs * 64 + c : c;
-    if (bc++ % 4) bytes.push(255 & (bs >> ((-2 * bc) & 6)));
-  }
-  // UTF-8 decode
-  let out = '';
-  for (let i = 0; i < bytes.length; i++) {
-    const b1 = bytes[i];
-    if (b1 < 0x80) {
-      out += String.fromCharCode(b1);
-    } else if (b1 < 0xe0 && i + 1 < bytes.length) {
-      out += String.fromCharCode(((b1 & 0x1f) << 6) | (bytes[++i] & 0x3f));
-    } else if (b1 < 0xf0 && i + 2 < bytes.length) {
-      out += String.fromCharCode(((b1 & 0x0f) << 12) | ((bytes[++i] & 0x3f) << 6) | (bytes[++i] & 0x3f));
-    } else if (i + 3 < bytes.length) {
-      // 4-byte (emoji etc.) -> surrogate pair
-      const cp = ((b1 & 0x07) << 18) | ((bytes[++i] & 0x3f) << 12) | ((bytes[++i] & 0x3f) << 6) | (bytes[++i] & 0x3f);
-      out += String.fromCharCode(0xd800 + ((cp - 0x10000) >> 10), 0xdc00 + ((cp - 0x10000) & 0x3ff));
-    }
-  }
-  return out;
-}
-
-/** Crude HTML to text: keeps line structure, strips tags, unescapes common entities. */
-export function htmlToText(html: string): string {
-  return html
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|tr|li|h[1-6]|table)>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#8381;|&#x20b9;/gi, '₹')
-    .replace(/[ \t]+/g, ' ')
-    .trim();
 }

@@ -66,7 +66,7 @@ export const DashboardScreen: React.FC = () => {
       if (mountedRef.current) setInboxCount(n);
     };
     InboxService.getPendingCount().then(apply).catch(() => {});
-    // Pull any payments captured by the notification listener / Gmail into the inbox queue
+    // Pull any payments captured by the notification listener into the inbox queue
     InboxService.syncNow()
       .then(() => InboxService.getPendingCount())
       .then(apply)

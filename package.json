@@ -12,7 +12,6 @@
     "expense-inbox": "file:modules/expense-inbox",
     "expo": "~57.0.27",
     "expo-application": "~57.0.3",
-    "expo-auth-session": "~57.0.14",
     "expo-constants": "~57.0.21",
     "expo-device": "~57.0.2",
     "expo-file-system": "~57.0.7",
@@ -20,7 +19,6 @@
     "expo-secure-store": "~57.0.4",
     "expo-sharing": "~57.0.22",
     "expo-status-bar": "~57.0.1",
-    "expo-web-browser": "~57.0.3",
     "nativewind": "^4.2.6",
     "react": "19.2.3",
     "react-native": "0.86.3",
@@ -44,9 +42,10 @@
     "ios": "expo run:ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "node scripts/inboxParse.test.mjs && npm run test:data && npm run test:screens",
+    "test": "node scripts/inboxParse.test.mjs && npm run test:data && npm run test:screens && npm run test:gmail",
     "test:data": "node --import ./scripts/test-support/register.mjs --test scripts/dataLayer.test.mjs",
-    "test:screens": "node --import ./scripts/test-support/register.mjs --test scripts/screenLogic.test.mjs"
+    "test:screens": "node --import ./scripts/test-support/register.mjs --test scripts/screenLogic.test.mjs",
+    "test:gmail": "node --import ./scripts/test-support/register.mjs --test scripts/gmailRemoval.test.mjs"
   },
   "private": true
 }

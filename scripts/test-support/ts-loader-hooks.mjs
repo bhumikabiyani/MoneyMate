@@ -4,14 +4,21 @@
 // - Resolves extensionless relative imports (`../types`) like Metro does.
 // - Replaces `src/services/supabase.ts` with the in-memory fake, so tests never
 //   need network access, credentials or a real Supabase project.
+// - Replaces AsyncStorage and the native expense-inbox module with stubs.
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
 
 const FAKE_SUPABASE_URL = new URL('./fakeSupabase.mjs', import.meta.url).href;
+// React Native / native-module packages replaced by in-memory stubs in tests
+const PACKAGE_STUBS = {
+  '@react-native-async-storage/async-storage': new URL('./stubs/asyncStorage.mjs', import.meta.url).href,
+  'expense-inbox': new URL('./stubs/expenseInbox.mjs', import.meta.url).href,
+};
 const EXTENSIONS = ['.ts', '.tsx', '/index.ts', '/index.tsx'];
 
 export function resolve(specifier, context, nextResolve) {
+  if (PACKAGE_STUBS[specifier]) return { url: PACKAGE_STUBS[specifier], shortCircuit: true };
   const isRelative = specifier.startsWith('./') || specifier.startsWith('../');
   if (isRelative && context.parentURL?.startsWith('file:')) {
     const base = new URL(specifier, context.parentURL);

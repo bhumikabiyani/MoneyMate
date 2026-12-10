@@ -1,14 +1,17 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { drainEvents, isListenerEnabled, openAccessSettings } from 'expense-inbox';
 import { parseEventToExpense, InboxItem, ParsedExpenseDraft } from './inboxParse';
-import { GmailService } from './gmail';
 
 /**
  * Expense Inbox
  * -------------
  * Consumes payment notifications captured natively by the notification-listener
- * module, parses amounts/payees out of them (see inboxParse.ts), dedupes, and
- * keeps a persistent review queue. Statuses: pending -> added | ignored.
+ * module (UPI apps, bank SMS and Gmail alert notifications), parses amounts/payees
+ * out of them (see inboxParse.ts), dedupes, and keeps a persistent review queue
+ * on this device. Statuses: pending -> added | ignored.
+ *
+ * There is no direct Gmail API access: email alerts are captured only from the
+ * notification preview Android shows for the Gmail app.
  */
 
 export type { InboxItem } from './inboxParse';
@@ -38,14 +41,14 @@ export const InboxService = {
   openAccessSettings,
 
   /**
-   * Drain native notification events AND poll connected Gmail (in-app OAuth),
-   * dedupe (exact id + cross-source soft key), prepend to the queue.
+   * Drain native notification events, parse them, dedupe (exact id + cross-source
+   * soft key), and prepend new ones to the queue.
    */
   async syncNow(): Promise<number> {
     const existing = await readAll();
     const known = new Set(existing.map((i) => i.id));
-    // Same payment can arrive via SMS notification AND bank email — collapse by
-    // amount + payee within a 1-hour bucket.
+    // Same payment can arrive from several apps (UPI app, bank SMS, email
+    // notification): collapse by amount + payee within a 1-hour bucket.
     const softKeyOf = (d: { amount: number; payee: string; whenMs: number }) =>
       `${d.amount}|${d.payee.toLowerCase().trim()}|${Math.round(d.whenMs / (60 * 60 * 1000))}`;
     const softKnown = new Set(existing.map(softKeyOf));
@@ -56,13 +59,6 @@ export const InboxService = {
     for (const evt of events) {
       const parsed = parseEventToExpense(evt);
       if (parsed) drafts.push(parsed);
-    }
-
-    try {
-      const gmailDrafts = await GmailService.fetchNewExpenses();
-      drafts.push(...gmailDrafts);
-    } catch (e) {
-      console.warn('Inbox: gmail sync failed (continuing):', e);
     }
 
     const fresh: InboxItem[] = [];

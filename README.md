@@ -62,7 +62,7 @@ Most expense-sharing and budgeting apps are either locked behind monthly subscri
 ### 🔔 Real-Time Push Notifications
 - **Expense Alerts**: Group members receive instant push notifications whenever someone adds an expense (`💸 New Expense in Goa Trip: Alex added 'Dinner' for ₹1,200`).
 - **Settlement Confirmations**: Instant alert when someone records a payment (`🤝 Debt Settled: Alex paid ₹600 to Taylor`).
-- Includes safe Expo Go fallback guards and Android background notification channels.
+- Uses Android notification channels; push delivery needs a development build or APK (not Expo Go).
 
 ---
 
@@ -81,6 +81,14 @@ Most expense-sharing and budgeting apps are either locked behind monthly subscri
 <p align="center">
   <img src="./assets/analytics.jpeg" width="260"/>
 </p>
+
+---
+
+### 📥 Expense Inbox (Android auto-capture)
+- With your permission, reads payment notifications from UPI apps, bank SMS alerts and bank alert emails shown by the Gmail app, and turns them into suggested expenses.
+- Review each suggestion, pick a group and save, or ignore it. Suggestions stay on your device until you save them.
+- Failed, declined and reversed payments are skipped; the same payment reported by two apps is only suggested once.
+- Requires **Notification access** (granted in Android settings) and a development build or APK. MoneyMate does not sign in to your Google account. See [`docs/ANDROID_PERMISSIONS.md`](./docs/ANDROID_PERMISSIONS.md).
 
 ---
 
@@ -107,9 +115,9 @@ Most expense-sharing and budgeting apps are either locked behind monthly subscri
 
 ---
 
-### 📱 Android Home Screen Widgets
-- Check shared balances and recent expenses directly from your Android home screen without opening the app.
-- Supports deep linking: tap the widget to immediately open the "Add Expense" dialog (`moneymate://add-expense`).
+### 📱 Android Home Screen Widget (in progress)
+- A group widget with a quick "Add Expense" button is included in the code (`src/widgets/`).
+- It is **not yet registered in builds** (widget config plugin and `moneymate://` URL scheme still need to be configured), so it does not appear in the launcher's widget list yet.
 
 ---
 
@@ -122,7 +130,8 @@ Most expense-sharing and budgeting apps are either locked behind monthly subscri
 | **Styling** | NativeWind (TailwindCSS) |
 | **Backend & Database** | Supabase (PostgreSQL) |
 | **Push Notifications** | Expo Notifications + Firebase Cloud Messaging |
-| **Widgets** | React Native Android Widget |
+| **Expense Inbox** | Custom Expo native module (Kotlin `NotificationListenerService`) |
+| **Widgets** | React Native Android Widget (not yet registered in builds) |
 | **Local Security** | Expo SecureStore |
 
 ---
@@ -177,15 +186,29 @@ EXPO_PUBLIC_SUPABASE_ANON_KEY=your-supabase-anon-key
 
 ### Step 4: Run the App
 
-Start the Expo development server:
+MoneyMate includes custom native Android code (the Expense Inbox notification
+listener) and native libraries (push notifications, widgets), so it **does not run
+in Expo Go**. Use a development build instead:
 
-```bash
-npx expo start
-```
+1. Android builds need a `google-services.json` in the project root. If you are not
+   setting up push notifications yet, copy the placeholder:
+   ```bash
+   cp google-services.json.example google-services.json
+   ```
+   (Push notifications will not work until you replace it with your own Firebase
+   file; see Step 5.)
+2. With Android Studio / the Android SDK installed and a device or emulator connected:
+   ```bash
+   npx expo run:android
+   ```
+   This builds and installs the app, then starts the development server. Afterwards
+   you can start the server alone with `npx expo start` and reopen the installed app.
 
-- **On a physical device**: Download the free **Expo Go** app on your iOS or Android phone, and scan the QR code displayed in the terminal.
-- **On Android Emulator**: Press `a` in the terminal to launch the Android emulator.
-- **On iOS Simulator**: Press `i` in the terminal to launch the iOS simulator.
+No Android tooling? Build an installable APK in the cloud instead (see
+[Build Standalone Android APK](#-build-standalone-android-apk)).
+
+Android is the supported platform. iOS is not configured (the Expense Inbox and
+widgets are Android-only).
 
 Once launched, follow the quick profile setup screen to choose your name and avatar!
 
@@ -215,7 +238,7 @@ MoneyMate includes built-in push notification support for expense alerts and set
 
 # 📦 Build Standalone Android APK
 
-If you want an installable Android `.apk` file that you and your friends/partner can install directly without needing Expo Go:
+If you want an installable Android `.apk` file that you and the people you share finances with can install directly:
 
 1. Install and login to EAS:
    ```bash
@@ -248,6 +271,9 @@ MoneyMate was built as a self-hosted personal finance solution. Unlike commercia
 - You control your own backend database.
 - No third-party tracking, analytics, or advertising SDKs.
 - Multi-device syncing occurs directly between your app and your private Supabase instance.
+- Expense Inbox suggestions are processed and stored on your device; only expenses you choose to save are sent to your database.
+- Push notifications go through Expo's push service and Firebase Cloud Messaging.
+- Native Android permissions and what each one is used for: [`docs/ANDROID_PERMISSIONS.md`](./docs/ANDROID_PERMISSIONS.md).
 
 ---
 

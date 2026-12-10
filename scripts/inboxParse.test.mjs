@@ -1,10 +1,12 @@
 // Unit tests for the inbox notification parser (pure module, no RN needed).
 // Run: node scripts/inboxParse.test.mjs
-import { parseEventToExpense, base64UrlToUtf8, htmlToText } from '../src/services/inboxParse.ts';
+import { parseEventToExpense } from '../src/services/inboxParse.ts';
 
 const SMS = 'com.google.android.apps.messaging';
 const GPAY = 'com.google.android.apps.nbu.paisa.user';
 const PHONEPE = 'com.phonepe.app';
+const GMAIL_APP = 'com.google.android.gm'; // bank alert emails, captured from the Gmail notification preview
+const LEGACY_GMAIL_API = 'gmail'; // source of items queued by the removed Gmail API sync
 
 let failures = 0;
 
@@ -67,8 +69,9 @@ const cases = [
     expect: { amount: 200, payee: 'RAMESH' },
   },
   {
-    name: 'AU Bank credit card email (sample)',
-    pkg: 'gmail',
+    name: 'AU Bank credit card email via Gmail notification preview',
+    pkg: GMAIL_APP,
+    source: 'Gmail',
     title: 'AU Bank Credit Card Transaction Alert',
     text: 'Dear Customer, Namaskar! INR 774.00 were spent on your AU Bank Credit Card xx1111 at UPI/FLIPKART PAYMENTS on 10-10-2026 at 03:57:54 pm. Click to know the available balance https://app.aubank.in/xxxx If the transaction was not done by you, please call 180012001500',
     expect: { amount: 774, payee: 'UPI/FLIPKART PAYMENTS' },
@@ -79,15 +82,17 @@ const cases = [
     expect: { amount: 500, payee: 'UPI Payment' },
   },
   {
-    name: 'HSBC card "was used for" phrasing',
-    pkg: 'gmail',
+    name: 'HSBC card "was used for" phrasing (legacy Gmail-API queue item)',
+    pkg: LEGACY_GMAIL_API,
+    source: 'Gmail',
     title: 'Transaction Alert - HSBC Credit Card',
     text: 'Dear Customer, your HSBC Visa Credit Card ending with 1234 was used for INR 1,299.00 on 10-10-2026 at AMAZON SELLER SERVICES.',
     expect: { amount: 1299, payee: 'AMAZON SELLER SERVICES' },
   },
   {
     name: 'HSBC email sample (RJ 19 FOODS LLP)',
-    pkg: 'com.google.android.gm',
+    pkg: GMAIL_APP,
+    source: 'Gmail',
     title: 'Credit Card Transaction Alert',
     text: "Dear Customer, We're writing to confirm that your HSBC Credit Card xx2222 was used for a transaction of INR 839.00 at RJ 19 FOODS LLP on 18/10/26. Available limit: INR 74686.58 Amount due: INR 25313.42. If you did not make this transaction, please contact us promptly using the details available at: https://www.hsbc.bank.in/help/contact/ Regards, HSBC India",
     expect: { amount: 839, payee: 'RJ 19 FOODS LLP' },
@@ -99,14 +104,6 @@ const cases = [
   },
 ];
 
-// --- decoding utils ---
-const u1 = base64UrlToUtf8('4oK5'); // U+20B9 rupee sign
-console.log(`${u1 === '₹' ? 'PASS' : (failures++, 'FAIL')}  base64UrlToUtf8 decodes ₹  -> '${u1}'`);
-const u2 = base64UrlToUtf8('SW5jb21lIHRyYW5zZmVy'); // "Income transfer"
-console.log(`${u2 === 'Income transfer' ? 'PASS' : (failures++, 'FAIL')}  base64UrlToUtf8 decodes ascii -> '${u2}'`);
-const h1 = htmlToText('<p>Rs&nbsp;5.00 spent at <b>ZEPTO</b> on 10-10</p>');
-console.log(`${/Rs 5.00 spent at ZEPTO/.test(h1) ? 'PASS' : (failures++, 'FAIL')}  htmlToText strips tags/entities -> '${h1}'`);
-
 for (const c of cases) {
   const got = parseEventToExpense(evt(c.text, c.pkg ?? SMS));
   let ok;
@@ -116,7 +113,8 @@ for (const c of cases) {
     ok =
       got !== null &&
       got.amount === c.expect.amount &&
-      (c.expect.payee === undefined || got.payee === c.expect.payee);
+      (c.expect.payee === undefined || got.payee === c.expect.payee) &&
+      (c.source === undefined || got.source === c.source);
   }
   if (ok) {
     console.log(`PASS  ${c.name}`);

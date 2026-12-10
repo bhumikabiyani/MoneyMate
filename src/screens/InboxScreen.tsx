@@ -12,7 +12,6 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types';
 import { InboxService, InboxItem } from '../services/inbox';
-import { GmailService } from '../services/gmail';
 import { DBService } from '../services/db';
 import { useUser } from '../hooks/useUser';
 import { Group } from '../types';
@@ -39,27 +38,22 @@ export const InboxScreen: React.FC = () => {
 
   const [loading, setLoading] = useState(true);
   const [listenerEnabled, setListenerEnabled] = useState(false);
-  const [gmailConnected, setGmailConnected] = useState(false);
-  const [gmailBusy, setGmailBusy] = useState(false);
   const [items, setItems] = useState<InboxItem[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
   const [pickerFor, setPickerFor] = useState<InboxItem | null>(null);
-  const gmailConfigured = GmailService.isConfigured();
 
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
       await InboxService.syncNow().catch(() => 0);
-      const [enabled, pending, userGroups, gmail] = await Promise.all([
+      const [enabled, pending, userGroups] = await Promise.all([
         InboxService.isListenerEnabled(),
         InboxService.getPending(),
         user?.id ? DBService.getGroups(user.id) : Promise.resolve([]),
-        gmailConfigured ? GmailService.isConnected() : Promise.resolve(false),
       ]);
       setListenerEnabled(enabled);
       setItems(pending);
       setGroups(userGroups.filter((g) => !g.is_archived));
-      setGmailConnected(gmail);
     } finally {
       setLoading(false);
     }
@@ -94,34 +88,6 @@ export const InboxScreen: React.FC = () => {
         onPress: async () => {
           await InboxService.ignoreAll();
           setItems([]);
-        },
-      },
-    ]);
-  };
-
-  const handleConnectGmail = async () => {
-    setGmailBusy(true);
-    try {
-      const ok = await GmailService.connect();
-      setGmailConnected(ok);
-      if (!ok) Alert.alert('Not connected', 'Google sign-in was cancelled or failed.');
-      else refresh();
-    } catch (e: any) {
-      Alert.alert('Gmail error', e?.message || 'Failed to connect Gmail.');
-    } finally {
-      setGmailBusy(false);
-    }
-  };
-
-  const handleDisconnectGmail = () => {
-    Alert.alert('Disconnect Gmail?', 'Bank alert emails will no longer be imported.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Disconnect',
-        style: 'destructive',
-        onPress: async () => {
-          await GmailService.disconnect();
-          setGmailConnected(false);
         },
       },
     ]);
@@ -170,42 +136,11 @@ export const InboxScreen: React.FC = () => {
           <Card variant="flat" className="bg-amber-50 border border-amber-200 rounded-3xl p-5 mb-4">
             <Text className="text-amber-900 text-sm font-extrabold mb-1">Enable auto-capture 🔔</Text>
             <Text className="text-amber-800 text-xs leading-relaxed mb-3">
-              MoneyMate reads payment notifications from GPay, PhonePe, Paytm and your bank SMS alerts,
-              and queues them here — no manual typing. It never reads personal chats.
+              MoneyMate reads payment notifications from GPay, PhonePe, Paytm, your bank SMS alerts
+              and bank alert emails in Gmail, and queues them here on this device — no manual typing.
+              It never reads personal chats.
             </Text>
             <Button title="Enable Notification Access" onPress={handleEnableAccess} size="sm" />
-          </Card>
-        )}
-
-        {/* Gmail source card */}
-        {gmailConfigured && (
-          <Card variant="flat" className="bg-white border border-slate-100 rounded-3xl p-4 mb-4 flex-row items-center justify-between">
-            <View className="flex-row items-center flex-1 mr-2">
-              <Text className="text-xl mr-3">📧</Text>
-              <View className="flex-1">
-                <Text className="text-slate-800 text-xs font-extrabold">
-                  {gmailConnected ? 'Gmail connected' : 'Import from Gmail'}
-                </Text>
-                <Text className="text-slate-400 text-[10px] mt-0.5">
-                  {gmailConnected
-                    ? 'Bank & credit-card alert emails are scanned'
-                    : 'Reads bank alert emails (incl. credit cards)'}
-                </Text>
-              </View>
-            </View>
-            {gmailConnected ? (
-              <TouchableOpacity onPress={handleDisconnectGmail}>
-                <Text className="text-red-400 text-xs font-bold">Disconnect</Text>
-              </TouchableOpacity>
-            ) : (
-              <Button
-                title={gmailBusy ? 'Connecting…' : 'Connect'}
-                variant="outline"
-                size="sm"
-                onPress={handleConnectGmail}
-                disabled={gmailBusy}
-              />
-            )}
           </Card>
         )}
 
