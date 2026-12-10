@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -10,7 +10,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useUser } from '../hooks/useUser';
 import { DBService } from '../services/db';
-import { Budget, Category, Expense } from '../types';
+
 import { Card } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
@@ -18,16 +18,28 @@ import { Modal } from '../components/Modal';
 import { AmountInput } from '../components/AmountInput';
 import { CategorySelector } from '../components/CategorySelector';
 import { useIsFocused } from '@react-navigation/native';
+import { LoadErrorCard, StaleDataBanner } from '../components/LoadError';
+import { useLatestLoad } from '../hooks/useLatestLoad';
+import { dataForPrefix, deriveLoadView } from '../utils/latestLoad';
+import { BudgetsData, fetchBudgetsData } from '../services/screenData';
+
+const EMPTY_BUDGETS: BudgetsData = { budgets: [], categories: [], categorySpend: {} };
 
 export const BudgetsScreen: React.FC = () => {
   const { user } = useUser();
   const isFocused = useIsFocused();
 
-  // Data state
-  const [budgetsList, setBudgetsList] = useState<Budget[]>([]);
-  const [categorySpendMap, setCategorySpendMap] = useState<Record<string, number>>({});
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Data
+  const { state: loadState, run } = useLatestLoad<BudgetsData>();
+  const userId = user?.id;
+  const now = new Date();
+  const loadKey = `budgets:${userId ?? ''}:${now.getFullYear()}-${now.getMonth()}`;
+  const view = deriveLoadView(loadState, loadKey);
+  const data = view.kind === 'content' ? view.data : EMPTY_BUDGETS;
+  const budgetsList = data.budgets;
+  const categorySpendMap = data.categorySpend;
+  // The category picker should work even while (re)loading
+  const categories = dataForPrefix(loadState, `budgets:${userId ?? ''}:`)?.categories ?? data.categories;
 
   // Form State
   const [modalVisible, setModalVisible] = useState(false);
@@ -35,65 +47,19 @@ export const BudgetsScreen: React.FC = () => {
   const [limitAmount, setLimitAmount] = useState('');
   const [formError, setFormError] = useState('');
 
+  const loadBudgetsData = useCallback(
+    (force = false) => {
+      if (!userId) return Promise.resolve();
+      return run(loadKey, () => fetchBudgetsData(userId), { force });
+    },
+    [userId, loadKey, run]
+  );
+
   useEffect(() => {
-    if (user?.id && isFocused) {
+    if (userId && isFocused) {
       loadBudgetsData();
     }
-  }, [user?.id, isFocused]);
-
-  const loadBudgetsData = async () => {
-    if (!user?.id) return;
-    try {
-      setLoading(true);
-
-      const cats = await DBService.getCategories();
-      setCategories(cats);
-
-      // Load Budgets set by user
-      const budgets = await DBService.getBudgets(user.id);
-      setBudgetsList(budgets);
-
-      // Calculate spending for each category in current month
-      const userGroups = await DBService.getGroups(user.id);
-      const currentMonth = new Date().getMonth();
-      const currentYear = new Date().getFullYear();
-
-      const spendMap: Record<string, number> = {};
-
-      for (const group of userGroups) {
-        const expenses = await DBService.getGroupExpenses(group.id);
-        const thisMonthExpenses = expenses.filter((exp) => {
-          const d = new Date(exp.date);
-          return d.getMonth() === currentMonth && d.getFullYear() === currentYear;
-        });
-
-        if (thisMonthExpenses.length > 0) {
-          const isPersonal = group.name.toLowerCase().includes('personal');
-          if (isPersonal) {
-            thisMonthExpenses.forEach((exp) => {
-              spendMap[exp.category_id] = (spendMap[exp.category_id] || 0) + Number(exp.amount);
-            });
-          } else {
-            const expenseIds = thisMonthExpenses.map((e) => e.id);
-            const splits = await DBService.getExpenseSplits(expenseIds);
-            thisMonthExpenses.forEach((exp) => {
-              const mySplit = splits.find((s) => s.expense_id === exp.id && s.user_id === user.id);
-              if (mySplit) {
-                spendMap[exp.category_id] = (spendMap[exp.category_id] || 0) + Number(mySplit.amount_owed);
-              }
-            });
-          }
-        }
-      }
-
-      setCategorySpendMap(spendMap);
-
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
-    }
-  };
+  }, [userId, isFocused, loadBudgetsData]);
 
   const handleSaveBudget = async () => {
     if (!limitAmount || Number(limitAmount) <= 0) {
@@ -113,20 +79,22 @@ export const BudgetsScreen: React.FC = () => {
       setModalVisible(false);
       setLimitAmount('');
 
-      // Reload
-      await loadBudgetsData();
+      // Reload (fresh request so the new budget is reflected)
+      await loadBudgetsData(true);
       Alert.alert('Success', 'Category budget saved! 🎯');
     } catch (e) {
       Alert.alert('Error', 'Failed to save budget.');
     }
   };
 
+  const categoryById = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
+
   const getCategoryName = (catId: string) => {
-    return categories.find((c) => c.id === catId)?.name || 'Custom Category';
+    return categoryById.get(catId)?.name || 'Custom Category';
   };
 
   const getCategoryIcon = (catId: string) => {
-    return categories.find((c) => c.id === catId)?.icon || '🏷️';
+    return categoryById.get(catId)?.icon || '🏷️';
   };
 
   return (
@@ -149,12 +117,21 @@ export const BudgetsScreen: React.FC = () => {
         </TouchableOpacity>
       </View>
 
-      {loading ? (
+      {view.kind === 'loading' ? (
         <View className="flex-1 justify-center items-center">
           <ActivityIndicator size="large" color="#22c55e" />
         </View>
+      ) : view.kind === 'error' ? (
+        <View className="flex-grow px-5 pt-4">
+          <LoadErrorCard
+            title="Couldn't load your budgets"
+            error={view.error}
+            onRetry={() => loadBudgetsData(true)}
+          />
+        </View>
       ) : (
         <ScrollView showsVerticalScrollIndicator={false} className="flex-grow px-5 pt-4">
+          {view.staleError != null && <StaleDataBanner onRetry={() => loadBudgetsData(true)} />}
           {budgetsList.length === 0 ? (
             <Card variant="outline" className="items-center justify-center py-12 bg-white border-slate-200 border-dashed">
               <Text className="text-4xl mb-2">🎯</Text>

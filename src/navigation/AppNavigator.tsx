@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { View, ActivityIndicator, Text, Platform, Linking } from 'react-native';
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -7,6 +7,7 @@ import { RootStackParamList, MainTabParamList } from './types';
 import { useUser, UserProvider } from '../hooks/useUser';
 import { DBService } from '../services/db';
 import { addNotificationTapListener, getInitialNotificationData } from '../services/notification';
+import { groupIdFromNotification, parseDeepLink, PendingNavigation } from './deepLinks';
 
 // Screens
 import { WelcomeScreen } from '../screens/WelcomeScreen';
@@ -90,70 +91,108 @@ const TabNavigator = () => {
 
 const NavigationContent = () => {
   const { user, loading } = useUser();
+  const userId = user?.id;
 
+  // The cold-start link / notification must be acted on once per app session,
+  // not again whenever the user object changes (e.g. after push-token sync).
+  const initialUrlHandledRef = useRef(false);
+  const initialNotificationHandledRef = useRef(false);
+
+  // Navigation requested before the container is ready is queued, not dropped.
+  // Queued entries are tied to the user they were requested for.
+  const pendingNavigationRef = useRef(new PendingNavigation());
+  const currentUserIdRef = useRef<string | undefined>(userId);
+  currentUserIdRef.current = userId;
+  const handleNavigationReady = useCallback(() => {
+    pendingNavigationRef.current.flush(currentUserIdRef.current);
+  }, []);
+
+  // Subscribed once per signed-in user id; removed on sign-out/switch/unmount.
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return;
+    let cancelled = false;
+    const pending = pendingNavigationRef.current;
+    const runWhenReady = (action: () => void) =>
+      pending.request(userId, () => {
+        // Re-check at run time: the user may have changed since this was requested
+        if (!cancelled && currentUserIdRef.current === userId) action();
+      }, navigationRef.isReady());
 
-    const handleDeepLink = (event: { url: string }) => {
-      navigateWithUrl(event.url);
+    const navigateWithUrl = async (url: string) => {
+      const target = parseDeepLink(url);
+      if (!target || cancelled) return;
+
+      if (target.type === 'add-expense') {
+        const groups = await DBService.getGroups(userId);
+        if (cancelled) return;
+        const activeGroups = groups.filter((g) => !g.is_archived);
+        const targetGroup = activeGroups.length > 0 ? activeGroups[0] : groups[0];
+        runWhenReady(() => {
+          if (targetGroup) {
+            navigationRef.navigate('GroupDetails', {
+              groupId: targetGroup.id,
+              openExpenseModal: !targetGroup.is_archived,
+            } as any);
+          } else {
+            navigationRef.navigate('MainTabs', { screen: 'Dashboard' } as any);
+          }
+        });
+      } else if (target.type === 'group') {
+        // GroupScreen checks membership before loading or opening anything
+        runWhenReady(() =>
+          navigationRef.navigate('GroupDetails', { groupId: target.groupId, openExpenseModal: true } as any)
+        );
+      } else if (target.type === 'saved') {
+        runWhenReady(() =>
+          navigationRef.navigate('MainTabs', {
+            screen: 'SavedInsteadTab',
+            params: { openSavedModal: true },
+          } as any)
+        );
+      }
     };
 
     // Tapping a push notification carrying { groupId } opens that group.
     const navigateFromNotification = (data: Record<string, any>) => {
-      if (data?.groupId && typeof data.groupId === 'string' && navigationRef.isReady()) {
-        navigationRef.navigate('GroupDetails', { groupId: data.groupId } as any);
-      }
+      const groupId = groupIdFromNotification(data);
+      if (!groupId || cancelled) return;
+      runWhenReady(() => navigationRef.navigate('GroupDetails', { groupId } as any));
     };
 
-    Linking.getInitialURL().then((url) => {
-      if (url) navigateWithUrl(url);
-    });
+    if (!initialUrlHandledRef.current) {
+      Linking.getInitialURL()
+        .then((url) => {
+          // Mark as handled only when actually consumed (survives StrictMode re-runs)
+          if (cancelled || initialUrlHandledRef.current) return;
+          initialUrlHandledRef.current = true;
+          if (url) navigateWithUrl(url);
+        })
+        .catch(() => {});
+    }
 
     // Handles the app being cold-started by tapping a notification.
-    getInitialNotificationData().then((data) => {
-      if (data) navigateFromNotification(data);
-    });
+    if (!initialNotificationHandledRef.current) {
+      getInitialNotificationData()
+        .then((data) => {
+          if (cancelled || initialNotificationHandledRef.current) return;
+          initialNotificationHandledRef.current = true;
+          if (data) navigateFromNotification(data);
+        })
+        .catch(() => {});
+    }
 
-    const subscription = Linking.addEventListener('url', handleDeepLink);
+    const subscription = Linking.addEventListener('url', (event: { url: string }) => {
+      navigateWithUrl(event.url);
+    });
     const notifSubscription = addNotificationTapListener(navigateFromNotification);
     return () => {
+      cancelled = true;
+      // Sign-out / user switch / unmount: nothing queued for this user may run later
+      pending.clear();
       subscription.remove();
       notifSubscription.remove();
     };
-  }, [user]);
-
-  const navigateWithUrl = async (url: string) => {
-    if (!user) return;
-
-    const routeUrl = url.replace('moneymate://', '');
-    const [path] = routeUrl.split('?');
-
-    if (path === 'add-expense') {
-      const groups = await DBService.getGroups(user.id);
-      const activeGroups = groups.filter((g) => !g.is_archived);
-      const targetGroup = activeGroups.length > 0 ? activeGroups[0] : groups[0];
-      if (targetGroup) {
-        navigationRef.navigate('GroupDetails', {
-          groupId: targetGroup.id,
-          openExpenseModal: !targetGroup.is_archived,
-        } as any);
-      } else {
-        navigationRef.navigate('MainTabs', { screen: 'Dashboard' } as any);
-      }
-    } else if (path.startsWith('group/')) {
-      const parts = path.split('/');
-      const groupId = parts[1];
-      navigationRef.navigate('GroupDetails', {
-        groupId: groupId,
-        openExpenseModal: true
-      } as any);
-    } else if (path === 'saved') {
-      navigationRef.navigate('MainTabs', {
-        screen: 'SavedInsteadTab',
-        params: { openSavedModal: true }
-      } as any);
-    }
-  };
+  }, [userId]);
 
   if (loading) {
     return (
@@ -165,7 +204,7 @@ const NavigationContent = () => {
   }
 
   return (
-    <NavigationContainer ref={navigationRef}>
+    <NavigationContainer ref={navigationRef} onReady={handleNavigationReady}>
       <RootStack.Navigator screenOptions={{ headerShown: false }}>
         {user === null ? (
           <RootStack.Screen name="Welcome" component={WelcomeScreen} />

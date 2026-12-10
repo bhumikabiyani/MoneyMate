@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -20,6 +20,16 @@ import { CategorySelector } from '../components/CategorySelector';
 import { DatePicker } from '../components/DatePicker';
 import { useIsFocused, useRoute, useNavigation } from '@react-navigation/native';
 import { WidgetService } from '../services/widgetService';
+import { LoadErrorCard, StaleDataBanner } from '../components/LoadError';
+import { useLatestLoad } from '../hooks/useLatestLoad';
+import { dataForPrefix, deriveLoadView } from '../utils/latestLoad';
+import { sumSavingsForMonth } from '../services/screenCalculations';
+
+interface SavingsData {
+  savings: Saving[];
+  categories: Category[];
+}
+const EMPTY_SAVINGS: SavingsData = { savings: [], categories: [] };
 
 export const SavedInsteadScreen: React.FC = () => {
   const { user } = useUser();
@@ -27,11 +37,16 @@ export const SavedInsteadScreen: React.FC = () => {
   const route = useRoute<any>();
   const navigation = useNavigation<any>();
 
-  // Data state
-  const [savingsList, setSavingsList] = useState<Saving[]>([]);
-  const [monthTotal, setMonthTotal] = useState(0);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Data
+  const { state: loadState, run } = useLatestLoad<SavingsData>();
+  const userId = user?.id;
+  const loadKey = `savings:${userId ?? ''}:`; // trailing ':' keeps user-id prefixes distinct
+  const view = deriveLoadView(loadState, loadKey);
+  const data = view.kind === 'content' ? view.data : EMPTY_SAVINGS;
+  const savingsList = data.savings;
+  // Picker stays usable while reloading (this user's data only)
+  const categories = dataForPrefix(loadState, loadKey)?.categories ?? data.categories;
+  const monthTotal = useMemo(() => sumSavingsForMonth(savingsList), [savingsList]);
 
   // Form State
   const [modalVisible, setModalVisible] = useState(false);
@@ -42,11 +57,32 @@ export const SavedInsteadScreen: React.FC = () => {
   const [note, setNote] = useState('');
   const [formError, setFormError] = useState('');
 
+  const loadSavingsData = useCallback(
+    (force = false) => {
+      if (!userId) return Promise.resolve();
+      return run(
+        `savings:${userId}:`,
+        async () => {
+          // Independent requests run in parallel
+          const [cats, items] = await Promise.all([
+            DBService.getCategories(),
+            DBService.getSavings(userId, { throwOnError: true }),
+          ]);
+          // Update Android widgets (unchanged behaviour)
+          WidgetService.updateWidgets(userId);
+          return { savings: items, categories: cats };
+        },
+        { force }
+      );
+    },
+    [userId, run]
+  );
+
   useEffect(() => {
-    if (user?.id && isFocused) {
+    if (userId && isFocused) {
       loadSavingsData();
     }
-  }, [user?.id, isFocused]);
+  }, [userId, isFocused, loadSavingsData]);
 
   // Handle deep linked Quick Add Saving action
   const openSavedModalParam = route.params?.openSavedModal;
@@ -56,40 +92,6 @@ export const SavedInsteadScreen: React.FC = () => {
       navigation.setParams({ openSavedModal: undefined });
     }
   }, [openSavedModalParam]);
-
-  const loadSavingsData = async () => {
-    if (!user?.id) return;
-    try {
-      setLoading(true);
-      
-      const cats = await DBService.getCategories();
-      setCategories(cats);
-
-      const items = await DBService.getSavings(user.id);
-      setSavingsList(items);
-
-      // Calculate this month's savings
-      const currentMonth = new Date().getMonth();
-      const currentYear = new Date().getFullYear();
-      let total = 0;
-
-      items.forEach((s) => {
-        const d = new Date(s.date);
-        if (d.getMonth() === currentMonth && d.getFullYear() === currentYear) {
-          total += Number(s.amount_saved);
-        }
-      });
-      setMonthTotal(total);
-
-      // Update Android widgets
-      WidgetService.updateWidgets(user.id);
-
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const handleSave = async () => {
     if (!avoidedItem.trim()) {
@@ -119,16 +121,17 @@ export const SavedInsteadScreen: React.FC = () => {
       setNote('');
       setSavedDate(new Date());
 
-      // Reload
-      await loadSavingsData();
+      // Reload (fresh request so the new entry is included)
+      await loadSavingsData(true);
       Alert.alert('Success', 'Saved Instead entry logged! 💰');
     } catch (e) {
       Alert.alert('Error', 'Failed to save entry.');
     }
   };
 
+  const categoryIconById = useMemo(() => new Map(categories.map((c) => [c.id, c.icon])), [categories]);
   const getCategoryIcon = (catId: string) => {
-    return categories.find((c) => c.id === catId)?.icon || '🛍️';
+    return categoryIconById.get(catId) || '🛍️';
   };
 
   const getMotivationalMessage = (total: number) => {
@@ -160,12 +163,21 @@ export const SavedInsteadScreen: React.FC = () => {
         </TouchableOpacity>
       </View>
 
-      {loading ? (
+      {view.kind === 'loading' ? (
         <View className="flex-1 justify-center items-center">
           <ActivityIndicator size="large" color="#22c55e" />
         </View>
+      ) : view.kind === 'error' ? (
+        <View className="flex-grow px-5 pt-4">
+          <LoadErrorCard
+            title="Couldn't load your savings"
+            error={view.error}
+            onRetry={() => loadSavingsData(true)}
+          />
+        </View>
       ) : (
         <ScrollView showsVerticalScrollIndicator={false} className="flex-grow px-5 pt-4">
+          {view.staleError != null && <StaleDataBanner onRetry={() => loadSavingsData(true)} />}
           
           <View className="bg-emerald-600 mb-6 rounded-3xl p-6 shadow-md shadow-emerald-600/20">
             <Text className="text-emerald-100 text-[10px] font-bold uppercase tracking-wider">Saved This Month</Text>

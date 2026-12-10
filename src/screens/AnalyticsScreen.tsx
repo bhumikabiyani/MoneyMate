@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -11,12 +11,16 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
 import { useUser } from '../hooks/useUser';
 import { DBService } from '../services/db';
-import { Expense, Group, Category } from '../types';
+import { Group } from '../types';
 import { Card } from '../components/Card';
 import { DatePicker } from '../components/DatePicker';
 import { Modal } from '../components/Modal';
 import { Button } from '../components/Button';
 import { useIsFocused } from '@react-navigation/native';
+import { LoadErrorCard, StaleDataBanner } from '../components/LoadError';
+import { useLatestLoad } from '../hooks/useLatestLoad';
+import { dataForPrefix, deriveLoadView } from '../utils/latestLoad';
+import { AnalyticsData, fetchAnalyticsData } from '../services/screenData';
 
 const CATEGORY_COLORS: Record<string, string> = {
   food: '#F59E0B',           // Amber
@@ -36,6 +40,11 @@ const HASHED_COLORS = [
   '#06B6D4', '#8B5CF6', '#84CC16', '#EC4899', '#3B82F6'
 ];
 
+const getCategoryColor = (id: string, index: number) => {
+  if (CATEGORY_COLORS[id]) return CATEGORY_COLORS[id];
+  return HASHED_COLORS[index % HASHED_COLORS.length];
+};
+
 export const AnalyticsScreen: React.FC = () => {
   const { user } = useUser();
   const isFocused = useIsFocused();
@@ -47,163 +56,52 @@ export const AnalyticsScreen: React.FC = () => {
   const [customFilterModalVisible, setCustomFilterModalVisible] = useState(false);
   const [selectedGroupId, setSelectedGroupId] = useState<string>('all');
 
-  // Data states
-  const [loading, setLoading] = useState(true);
-  const [totalSpend, setTotalSpend] = useState(0);
-  const [prevMonthSpend, setPrevMonthSpend] = useState(0);
-  const [highestCategory, setHighestCategory] = useState<{ name: string; amount: number; icon: string } | null>(null);
-  const [chartData, setChartData] = useState<{ id: string; name: string; icon: string; amount: number; percentage: number; color: string }[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [userGroups, setUserGroups] = useState<Group[]>([]);
+  // Data
+  const { state: loadState, run } = useLatestLoad<AnalyticsData>();
+  const userId = user?.id;
+  const today = new Date();
+  const periodKey =
+    filterType === 'custom'
+      ? `${customStart.toDateString()}..${customEnd.toDateString()}`
+      : `${today.getFullYear()}-${today.getMonth()}`; // re-keys when the month rolls over
+  const loadKey = `analytics:${userId ?? ''}:${filterType}:${periodKey}:${selectedGroupId}`;
+
+  const loadAnalyticsData = useCallback(
+    (force = false) => {
+      if (!userId) return Promise.resolve();
+      return run(
+        loadKey,
+        () =>
+          fetchAnalyticsData({
+            userId,
+            filterType,
+            customStart,
+            customEnd,
+            selectedGroupId,
+            colorFor: getCategoryColor,
+          }),
+        { force }
+      );
+    },
+    // loadKey captures every input of the fetch
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [loadKey, run]
+  );
 
   useEffect(() => {
-    if (user?.id && isFocused) {
+    if (userId && isFocused) {
       loadAnalyticsData();
     }
-  }, [user?.id, filterType, customStart, customEnd, selectedGroupId, isFocused]);
+  }, [userId, isFocused, loadAnalyticsData]);
 
-  const getCategoryColor = (id: string, index: number) => {
-    if (CATEGORY_COLORS[id]) return CATEGORY_COLORS[id];
-    return HASHED_COLORS[index % HASHED_COLORS.length];
-  };
-
-  const loadAnalyticsData = async () => {
-    if (!user?.id) return;
-    try {
-      setLoading(true);
-
-      const cats = await DBService.getCategories();
-      setCategories(cats);
-
-      const groups = await DBService.getGroups(user.id);
-      setUserGroups(groups);
-      
-      // Determine date ranges
-      let startDate = new Date();
-      let endDate = new Date();
-
-      const today = new Date();
-      if (filterType === 'this_month') {
-        startDate = new Date(today.getFullYear(), today.getMonth(), 1);
-        endDate = new Date(today.getFullYear(), today.getMonth() + 1, 0, 23, 59, 59);
-      } else if (filterType === 'last_month') {
-        startDate = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-        endDate = new Date(today.getFullYear(), today.getMonth(), 0, 23, 59, 59);
-      } else {
-        startDate = new Date(customStart.getFullYear(), customStart.getMonth(), customStart.getDate(), 0, 0, 0);
-        endDate = new Date(customEnd.getFullYear(), customEnd.getMonth(), customEnd.getDate(), 23, 59, 59);
-      }
-
-      // 1. Gather all expenses based on selected group
-      let allExpenses: Expense[] = [];
-      for (const group of groups) {
-        if (selectedGroupId === 'all' || selectedGroupId === group.id) {
-          const groupExps = await DBService.getGroupExpenses(group.id);
-          allExpenses.push(...groupExps);
-        }
-      }
-
-      // Fetch splits to correctly calculate personal share of shared expenses
-      const expenseIds = allExpenses.map(e => e.id);
-      const allSplits = await DBService.getExpenseSplits(expenseIds);
-
-      // Filter by active date range
-      const filteredExpenses = allExpenses.filter((exp) => {
-        const expDate = new Date(exp.date);
-        return expDate >= startDate && expDate <= endDate;
-      });
-
-      // 2. Sum up totals by category
-      const categorySum: Record<string, number> = {};
-      let total = 0;
-
-      filteredExpenses.forEach((exp) => {
-        const group = groups.find(g => g.id === exp.group_id);
-        const isPersonal = group?.name.toLowerCase().includes('personal');
-
-        if (isPersonal) {
-          const amt = Number(exp.amount);
-          categorySum[exp.category_id] = (categorySum[exp.category_id] || 0) + amt;
-          total += amt;
-        } else {
-          // Shared expense: get the user's explicit portion from splits
-          const mySplit = allSplits.find(s => s.expense_id === exp.id && s.user_id === user.id);
-          if (mySplit) {
-            const amt = Number(mySplit.amount_owed);
-            categorySum[exp.category_id] = (categorySum[exp.category_id] || 0) + amt;
-            total += amt;
-          }
-        }
-      });
-
-      setTotalSpend(total);
-
-      // Compute percentages and details
-      const structuredChartData = Object.keys(categorySum).map((catId, index) => {
-        const catInfo = cats.find((c) => c.id === catId);
-        const amt = categorySum[catId];
-        const percentage = total > 0 ? (amt / total) * 100 : 0;
-        
-        return {
-          id: catId,
-          name: catInfo?.name || 'Custom Category',
-          icon: catInfo?.icon || '🏷️',
-          amount: amt,
-          percentage: Number(percentage.toFixed(1)),
-          color: getCategoryColor(catId, index),
-        };
-      }).sort((a, b) => b.amount - a.amount);
-
-      setChartData(structuredChartData);
-
-      // 3. Highest spending category
-      if (structuredChartData.length > 0) {
-        setHighestCategory({
-          name: structuredChartData[0].name,
-          amount: structuredChartData[0].amount,
-          icon: structuredChartData[0].icon,
-        });
-      } else {
-        setHighestCategory(null);
-      }
-
-      // 4. Compute previous month spending for comparison
-      let prevStartDate = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-      let prevEndDate = new Date(today.getFullYear(), today.getMonth(), 0, 23, 59, 59);
-
-      if (filterType === 'last_month') {
-        // If filtering last month, compare against month before last
-        prevStartDate = new Date(today.getFullYear(), today.getMonth() - 2, 1);
-        prevEndDate = new Date(today.getFullYear(), today.getMonth() - 1, 0, 23, 59, 59);
-      }
-
-      const prevFilteredExpenses = allExpenses.filter((exp) => {
-        const expDate = new Date(exp.date);
-        return expDate >= prevStartDate && expDate <= prevEndDate;
-      });
-
-      let prevTotal = 0;
-      prevFilteredExpenses.forEach((exp) => {
-        const group = groups.find(g => g.id === exp.group_id);
-        const isPersonal = group?.name.toLowerCase().includes('personal');
-
-        if (isPersonal) {
-          prevTotal += Number(exp.amount);
-        } else {
-          const mySplit = allSplits.find(s => s.expense_id === exp.id && s.user_id === user.id);
-          if (mySplit) {
-            prevTotal += Number(mySplit.amount_owed);
-          }
-        }
-      });
-      setPrevMonthSpend(prevTotal);
-
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const view = deriveLoadView(loadState, loadKey);
+  const summary = view.kind === 'content' ? view.data.summary : null;
+  const totalSpend = summary?.totalSpend ?? 0;
+  const prevMonthSpend = summary?.prevMonthSpend ?? 0;
+  const highestCategory = summary?.highestCategory ?? null;
+  const chartData = summary?.chartData ?? [];
+  // Group chips keep showing this user's last loaded groups while another filter loads
+  const userGroups: Group[] = dataForPrefix(loadState, `analytics:${userId ?? ''}:`)?.groups ?? [];
 
   const getMonthlyComparisonText = () => {
     if (totalSpend === 0 && prevMonthSpend === 0) return 'No spending data available';
@@ -303,13 +201,22 @@ export const AnalyticsScreen: React.FC = () => {
         </TouchableOpacity>
       </View>
 
-      {loading ? (
+      {view.kind === 'loading' ? (
         <View className="flex-1 justify-center items-center">
           <ActivityIndicator size="large" color="#22c55e" />
         </View>
+      ) : view.kind === 'error' ? (
+        <View className="flex-grow px-5 pt-4">
+          <LoadErrorCard
+            title="Couldn't load your analytics"
+            error={view.error}
+            onRetry={() => loadAnalyticsData(true)}
+          />
+        </View>
       ) : (
         <ScrollView showsVerticalScrollIndicator={false} className="flex-grow px-5 pt-4">
-          
+          {view.staleError != null && <StaleDataBanner onRetry={() => loadAnalyticsData(true)} />}
+
           {/* SVG Donut Chart */}
           {chartData.length === 0 ? (
             <Card variant="outline" className="items-center justify-center py-12 bg-white border-slate-200/50 mb-4">

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -25,8 +25,20 @@ import { Avatar } from '../components/Avatar';
 import { AmountInput } from '../components/AmountInput';
 import { DatePicker } from '../components/DatePicker';
 import { CategorySelector } from '../components/CategorySelector';
+import { LoadErrorCard, StaleDataBanner } from '../components/LoadError';
+import { RequestGate } from '../utils/latestLoad';
+import { loadGroupScreenData, resolveGroupParamAction } from '../services/screenData';
 type GroupScreenRouteProp = RouteProp<RootStackParamList, 'GroupDetails'>;
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
+
+/**
+ * checking:    membership/group not confirmed yet (nothing is shown or editable)
+ * granted:     the user is a member and the group exists
+ * unavailable: not a member, or the group does not exist (one state for both,
+ *              so the screen does not reveal whether someone else's group exists)
+ * error:       the check or the load failed (retryable; NOT shown as an empty group)
+ */
+type GroupAccess = 'checking' | 'granted' | 'unavailable' | 'error';
 
 export const GroupScreen: React.FC = () => {
   const route = useRoute<GroupScreenRouteProp>();
@@ -41,7 +53,17 @@ export const GroupScreen: React.FC = () => {
   const [balances, setBalances] = useState<BalanceDetail[]>([]);
   const [debts, setDebts] = useState<Debt[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [access, setAccess] = useState<GroupAccess>('checking');
+  const [loadError, setLoadError] = useState<unknown>(null);
+  // A post-change refresh failed: balances on screen are the last loaded ones
+  const [refreshError, setRefreshError] = useState<unknown>(null);
+  const loading = access === 'checking';
+
+  // Separate gates: the initial load and post-change refreshes must each drop
+  // responses that arrive after a newer request (or after a groupId change).
+  const detailsGate = useRef(new RequestGate());
+  const txGate = useRef(new RequestGate());
+  const userId = user?.id;
 
   // Add Expense States
   const [expenseModalVisible, setExpenseModalVisible] = useState(false);
@@ -71,86 +93,106 @@ export const GroupScreen: React.FC = () => {
   const [settleDate, setSettleDate] = useState(new Date());
   const [settleError, setSettleError] = useState('');
 
+  const loadGroupDetails = useCallback(async () => {
+    const ticket = detailsGate.current.begin(`details:${groupId}`);
+    txGate.current.invalidate();
+    const isCurrent = () => detailsGate.current.isCurrent(ticket);
+
+    // Never show the previous group's data under a new groupId
+    setAccess('checking');
+    setLoadError(null);
+    setRefreshError(null);
+    setGroup(null);
+    setMembers([]);
+    setTransactions([]);
+    setBalances([]);
+    setDebts([]);
+
+    try {
+      const result = await loadGroupScreenData(groupId, userId);
+      if (!isCurrent()) return;
+      setCategories(result.categories);
+      if (result.status === 'unavailable') {
+        setAccess('unavailable');
+        return;
+      }
+
+      const { group: currentGroup, ...details } = result;
+      setGroup(currentGroup);
+      setMembers(details.members);
+      if (userId) setPaidById(userId); // default payer
+      // Initialize split members (all members checked by default)
+      setSelectedSplitMembers(details.members.map((m) => m.id));
+      setTransactions(details.transactions);
+      setBalances(details.balances);
+      setDebts(details.debts);
+      setAccess('granted');
+    } catch (e) {
+      if (!isCurrent()) return;
+      console.error('Failed to load group:', e);
+      setLoadError(e);
+      setAccess('error');
+    }
+  }, [groupId, userId]);
+
   useEffect(() => {
     loadGroupDetails();
-  }, [groupId]);
+    const details = detailsGate.current;
+    const tx = txGate.current;
+    return () => {
+      // Unmount or groupId change: drop any response still in flight
+      details.invalidate();
+      tx.invalidate();
+    };
+  }, [loadGroupDetails]);
+
+  // Deep-link / inbox params act only once access is confirmed, and never on an
+  // archived (read-only) group. For an unavailable group they are discarded.
+  const paramAction = resolveGroupParamAction(access, group);
+  const canAddToGroup = paramAction === 'apply';
+  const paramsResolved = paramAction !== 'wait';
 
   // Handle deep linked Quick Add Expense action
   const openExpenseModalParam = (route.params as any)?.openExpenseModal;
   useEffect(() => {
-    if (openExpenseModalParam) {
-      setExpenseModalVisible(true);
-      navigation.setParams({ openExpenseModal: undefined } as any);
-    }
-  }, [openExpenseModalParam]);
+    if (!openExpenseModalParam || !paramsResolved) return;
+    if (canAddToGroup) setExpenseModalVisible(true);
+    navigation.setParams({ openExpenseModal: undefined } as any);
+  }, [openExpenseModalParam, paramsResolved, canAddToGroup]);
 
   // Expense Inbox auto-import: prefill the add-expense modal
   const prefillAmount = (route.params as any)?.prefillAmount;
   useEffect(() => {
-    if (prefillAmount !== undefined && prefillAmount !== null) {
+    if (prefillAmount === undefined || prefillAmount === null || !paramsResolved) return;
+    if (canAddToGroup) {
       setAmount(String(prefillAmount));
       const p = route.params as any;
       if (p?.prefillTitle) setTitle(String(p.prefillTitle));
       if (p?.prefillDateMs) setExpenseDate(new Date(Number(p.prefillDateMs)));
-      navigation.setParams({ prefillAmount: undefined, prefillTitle: undefined, prefillDateMs: undefined } as any);
     }
-  }, [prefillAmount]);
+    navigation.setParams({ prefillAmount: undefined, prefillTitle: undefined, prefillDateMs: undefined } as any);
+  }, [prefillAmount, paramsResolved, canAddToGroup]);
 
-  const loadGroupDetails = async () => {
+  /** Re-reads transactions and balances after a change. Returns false if the refresh failed. */
+  const loadTransactions = useCallback(async (): Promise<boolean> => {
+    const ticket = txGate.current.begin(`tx:${groupId}`);
     try {
-      setLoading(true);
-      // Fetch Group Name, members, categories
-      const allGroups = await DBService.getGroups(user?.id || '');
-      const currentGroup = allGroups.find((g) => g.id === groupId) || null;
-      setGroup(currentGroup);
-
-      if (currentGroup) {
-        const groupMembers = await DBService.getGroupMembers(groupId);
-        setMembers(groupMembers);
-
-        if (user?.id) {
-          setPaidById(user.id); // default payer
-        }
-
-        // Initialize split members (all members checked by default)
-        setSelectedSplitMembers(groupMembers.map((m) => m.id));
-
-        // Load Categories
-        const cats = await DBService.getCategories();
-        setCategories(cats);
-
-        // Fetch Transactions (merged expenses & settlements)
-        await loadTransactions();
-      }
+      const details = await DBService.getGroupTransactionsAndBalances(groupId);
+      if (!txGate.current.isCurrent(ticket)) return true;
+      setMembers(details.members);
+      setTransactions(details.transactions);
+      setBalances(details.balances);
+      setDebts(details.debts);
+      setRefreshError(null);
+      return true;
     } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
+      if (!txGate.current.isCurrent(ticket)) return true;
+      console.error('Failed to refresh group:', e);
+      // Keep the last loaded figures and say so; never replace them with zeros
+      setRefreshError(e);
+      return false;
     }
-  };
-
-  const loadTransactions = async () => {
-    try {
-      const expenses = await DBService.getGroupExpenses(groupId);
-      const settlements = await DBService.getGroupSettlements(groupId);
-
-      // Merge and sort by date descending
-      const merged = [...expenses, ...settlements].sort(
-        (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
-      );
-      setTransactions(merged);
-
-      // Compute Balances
-      const calculated = await DBService.calculateBalances(groupId);
-      setBalances(calculated.balances);
-      setDebts(calculated.debts);
-
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-
+  }, [groupId]);
 
   // Handle Add Custom Category from selector grid
   const handleAddCustomCategory = async () => {
@@ -348,12 +390,15 @@ export const GroupScreen: React.FC = () => {
     );
   };
 
+  const memberNameById = useMemo(() => new Map(members.map((m) => [m.id, m.name])), [members]);
+  const categoryIconById = useMemo(() => new Map(categories.map((c) => [c.id, c.icon])), [categories]);
+
   const getMemberName = (id: string) => {
-    return members.find((m) => m.id === id)?.name || 'Unknown';
+    return memberNameById.get(id) || 'Unknown';
   };
 
   const getCategoryIcon = (catId: string) => {
-    return categories.find((c) => c.id === catId)?.icon || '🏷️';
+    return categoryIconById.get(catId) || '🏷️';
   };
 
   const isExpense = (tx: Expense | Settlement): tx is Expense => {
@@ -361,20 +406,21 @@ export const GroupScreen: React.FC = () => {
   };
 
   const isPersonalGroup = group?.name.toLowerCase().includes('personal');
-  const totalSpent = transactions
-    .filter(isExpense)
-    .reduce((sum, tx) => sum + Number(tx.amount), 0);
-
-  // Compute how much each member has paid in this group
-  const memberPaidAmounts: Record<string, number> = {};
-  members.forEach((m) => {
-    memberPaidAmounts[m.id] = 0;
-  });
-  transactions.filter(isExpense).forEach((tx) => {
-    if (memberPaidAmounts[tx.paid_by] !== undefined) {
-      memberPaidAmounts[tx.paid_by] += Number(tx.amount);
-    }
-  });
+  const { totalSpent, memberPaidAmounts } = useMemo(() => {
+    const expenseTxs = transactions.filter(isExpense);
+    const total = expenseTxs.reduce((sum, tx) => sum + Number(tx.amount), 0);
+    // How much each member has paid in this group
+    const paid: Record<string, number> = {};
+    members.forEach((m) => {
+      paid[m.id] = 0;
+    });
+    expenseTxs.forEach((tx) => {
+      if (paid[tx.paid_by] !== undefined) {
+        paid[tx.paid_by] += Number(tx.amount);
+      }
+    });
+    return { totalSpent: total, memberPaidAmounts: paid };
+  }, [transactions, members]);
 
   const handleArchiveToggle = () => {
     if (!group) return;
@@ -425,7 +471,7 @@ export const GroupScreen: React.FC = () => {
         <View className="items-center">
           <View className="flex-row items-center justify-center">
             <Text className="text-slate-800 text-base font-extrabold text-center">
-              {group?.name || 'Loading...'}
+              {group?.name || (access === 'unavailable' ? 'Group unavailable' : access === 'error' ? 'Group' : 'Loading...')}
             </Text>
             {group?.is_archived && (
               <View className="bg-slate-200 rounded-full px-2 py-0.5 ml-2">
@@ -433,13 +479,16 @@ export const GroupScreen: React.FC = () => {
               </View>
             )}
           </View>
-          <Text className="text-[10px] text-slate-400 font-bold text-center mt-0.5 uppercase tracking-wider">
-            {group?.name.toLowerCase().includes('personal') ? 'Personal Group' : 'Shared Group'}
-          </Text>
+          {group && (
+            <Text className="text-[10px] text-slate-400 font-bold text-center mt-0.5 uppercase tracking-wider">
+              {group.name.toLowerCase().includes('personal') ? 'Personal Group' : 'Shared Group'}
+            </Text>
+          )}
         </View>
         <TouchableOpacity
           onPress={handleArchiveToggle}
-          className={`w-10 h-10 items-center justify-center rounded-full ${group?.is_archived ? 'bg-amber-100' : 'bg-slate-50'}`}
+          disabled={!group}
+          className={`w-10 h-10 items-center justify-center rounded-full ${group?.is_archived ? 'bg-amber-100' : 'bg-slate-50'} ${group ? '' : 'opacity-0'}`}
           activeOpacity={0.7}
         >
           <Text className="text-base">{group?.is_archived ? '📂' : '📁'}</Text>
@@ -469,9 +518,25 @@ export const GroupScreen: React.FC = () => {
         <View className="flex-1 justify-center items-center">
           <ActivityIndicator size="large" color="#22c55e" />
         </View>
+      ) : access === 'error' ? (
+        <View className="flex-1 px-5 pt-4">
+          <LoadErrorCard title="Couldn't load this group" error={loadError} onRetry={loadGroupDetails} />
+        </View>
+      ) : access === 'unavailable' || !group ? (
+        <View className="flex-1 px-5 pt-4">
+          <Card variant="outline" className="items-center justify-center py-10 bg-white border-slate-200">
+            <Text className="text-3xl mb-2">🔒</Text>
+            <Text className="text-slate-700 font-bold text-sm text-center">This group isn't available</Text>
+            <Text className="text-slate-400 text-xs text-center mt-1 px-6 mb-4">
+              It may have been deleted, or you're not a member of it.
+            </Text>
+            <Button title="Go Back" variant="outline" size="sm" onPress={() => navigation.goBack()} />
+          </Card>
+        </View>
       ) : (
         <View className="flex-1">
           <ScrollView showsVerticalScrollIndicator={false} className="flex-grow px-5 pt-4">
+            {refreshError != null && <StaleDataBanner onRetry={loadTransactions} />}
             {/* Balance simplification card or Personal Spending summary */}
             <Card variant="flat" className="bg-white border border-slate-200/50 rounded-3xl p-5 mb-5">
               <Text className="text-slate-500 text-xs font-bold uppercase tracking-wider mb-3">

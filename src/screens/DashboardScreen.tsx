@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   View,
   Text,
@@ -13,12 +13,15 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useUser } from '../hooks/useUser';
 import { DBService } from '../services/db';
 import { InboxService } from '../services/inbox';
-import { Group, BalanceDetail } from '../types';
+import type { DashboardSummary } from '../services/dataLayerCore';
 import { Card } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { Modal } from '../components/Modal';
 import { Avatar } from '../components/Avatar';
+import { LoadErrorCard, StaleDataBanner } from '../components/LoadError';
+import { useLatestLoad } from '../hooks/useLatestLoad';
+import { deriveLoadView, RunOptions } from '../utils/latestLoad';
 import { useNavigation, useIsFocused } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types';
@@ -29,16 +32,9 @@ export const DashboardScreen: React.FC = () => {
   const navigation = useNavigation<NavigationProp>();
   const isFocused = useIsFocused();
 
-  // State
-  const [groups, setGroups] = useState<Group[]>([]);
-  const [groupBalances, setGroupBalances] = useState<Record<string, { owed: number; owe: number; net: number }>>({});
-  const [totalMonthSpend, setTotalMonthSpend] = useState(0);
-  const [netOwed, setNetOwed] = useState(0);
-  const [netOwe, setNetOwe] = useState(0);
-  const [totalSavedMonth, setTotalSavedMonth] = useState(0);
+  // Dashboard figures: one batched load (see DBService.getDashboardData)
+  const { state: loadState, run } = useLatestLoad<DashboardSummary>();
   const [inboxCount, setInboxCount] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
 
   // Group creation state
   const [createModalVisible, setCreateModalVisible] = useState(false);
@@ -46,106 +42,65 @@ export const DashboardScreen: React.FC = () => {
   const [isPersonal, setIsPersonal] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
 
-  // Load dashboard data
+  const userId = user?.id;
+  const loadKey = `dashboard:${userId ?? ''}`;
+
+  const loadDashboardData = useCallback(
+    (opts?: RunOptions) => {
+      if (!userId) return Promise.resolve();
+      return run(`dashboard:${userId}`, () => DBService.getDashboardData(userId), opts);
+    },
+    [userId, run]
+  );
+
+  // Inbox: refreshed in the background so it never delays the financial figures.
+  const mountedRef = useRef(true);
   useEffect(() => {
-    if (user?.id && isFocused) {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const refreshInboxCount = useCallback(() => {
+    const apply = (n: number) => {
+      if (mountedRef.current) setInboxCount(n);
+    };
+    InboxService.getPendingCount().then(apply).catch(() => {});
+    // Pull any payments captured by the notification listener / Gmail into the inbox queue
+    InboxService.syncNow()
+      .then(() => InboxService.getPendingCount())
+      .then(apply)
+      .catch(() => {});
+  }, []);
+
+  // Load dashboard data when the tab gains focus (an in-flight load is reused)
+  useEffect(() => {
+    if (userId && isFocused) {
       loadDashboardData();
+      refreshInboxCount();
     }
-  }, [user?.id, isFocused]);
+  }, [userId, isFocused, loadDashboardData, refreshInboxCount]);
 
-  const loadDashboardData = async () => {
-    if (!user?.id) return;
-    try {
-      setLoading(true);
-      // Pull any payments captured by the notification listener / Gmail into the inbox queue
-      await InboxService.syncNow().catch(() => 0);
-      InboxService.getPendingCount().then(setInboxCount).catch(() => {});
-      await DBService.ensureMonthlyPersonalGroup(user.id);
-      const userGroups = await DBService.getGroups(user.id);
-      setGroups(userGroups);
-
-      // Compute group balances and total month spending
-      const balancesMap: Record<string, { owed: number; owe: number; net: number }> = {};
-      let totalSpend = 0;
-      let totalOwed = 0;
-      let totalOwe = 0;
-
-      const currentMonth = new Date().getMonth();
-      const currentYear = new Date().getFullYear();
-
-      for (const group of userGroups) {
-        // Calculate balance details
-        const { balances, debts } = await DBService.calculateBalances(group.id);
-        const myBal = balances.find((b) => b.user_id === user.id);
-        const net = myBal ? myBal.net_balance : 0;
-        
-        let owed = 0;
-        let owe = 0;
-
-        debts.forEach((debt) => {
-          if (debt.to === user.id) owed += debt.amount;
-          if (debt.from === user.id) owe += debt.amount;
-        });
-
-        balancesMap[group.id] = { owed, owe, net };
-        totalOwed += owed;
-        totalOwe += owe;
-
-        // Fetch expenses to compute total month spend
-        const expenses = await DBService.getGroupExpenses(group.id);
-        const thisMonthExpenses = expenses.filter((exp) => {
-          const expDate = new Date(exp.date);
-          return expDate.getMonth() === currentMonth && expDate.getFullYear() === currentYear;
-        });
-
-        if (thisMonthExpenses.length > 0) {
-          if (group.name.toLowerCase().includes('personal')) {
-            // For personal groups, the entire expense amount is your spend
-            thisMonthExpenses.forEach((exp) => {
-              totalSpend += Number(exp.amount);
-            });
-          } else {
-            // For shared groups, your spend is your portion of the split
-            const expenseIds = thisMonthExpenses.map(e => e.id);
-            const splits = await DBService.getExpenseSplits(expenseIds);
-            
-            thisMonthExpenses.forEach((exp) => {
-              const mySplit = splits.find(s => s.expense_id === exp.id && s.user_id === user.id);
-              if (mySplit) {
-                totalSpend += Number(mySplit.amount_owed);
-              }
-            });
-          }
-        }
-      }
-
-      // Compute savings
-      const savings = await DBService.getSavings(user.id);
-      let totalSaved = 0;
-      savings.forEach((s) => {
-        const d = new Date(s.date);
-        if (d.getMonth() === currentMonth && d.getFullYear() === currentYear) {
-          totalSaved += Number(s.amount_saved);
-        }
-      });
-
-      setGroupBalances(balancesMap);
-      setTotalMonthSpend(totalSpend);
-      setNetOwed(totalOwed);
-      setNetOwe(totalOwe);
-      setTotalSavedMonth(totalSaved);
-      
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
+  const view = deriveLoadView(loadState, loadKey);
+  const summary = view.kind === 'content' ? view.data : null;
+  const groups = summary?.groups ?? [];
+  const groupBalances = summary?.groupBalances ?? {};
+  const totalMonthSpend = summary?.totalMonthSpend ?? 0;
+  const netOwed = summary?.netOwed ?? 0;
+  const netOwe = summary?.netOwe ?? 0;
+  const totalSavedMonth = summary?.totalSavedMonth ?? 0;
+  const refreshing = loadState.refreshing;
+  const { activeGroups, archivedGroups } = useMemo(
+    () => ({
+      activeGroups: groups.filter((g) => !g.is_archived),
+      archivedGroups: groups.filter((g) => !!g.is_archived),
+    }),
+    [groups]
+  );
 
   const handleRefresh = () => {
-    setRefreshing(true);
-    loadDashboardData();
+    loadDashboardData({ force: true, refreshing: true });
+    refreshInboxCount();
   };
 
   // Create Group Action
@@ -157,7 +112,7 @@ export const DashboardScreen: React.FC = () => {
       setCreateModalVisible(false);
       setNewGroupName('');
       setIsPersonal(false);
-      loadDashboardData();
+      loadDashboardData({ force: true });
     } catch (e) {
       Alert.alert('Error', 'Failed to create group');
     }
@@ -197,10 +152,24 @@ export const DashboardScreen: React.FC = () => {
         </TouchableOpacity>
       </View>
 
-      {loading && !refreshing ? (
+      {view.kind === 'loading' ? (
         <View className="flex-1 justify-center items-center">
           <ActivityIndicator size="large" color="#22c55e" />
         </View>
+      ) : view.kind === 'error' ? (
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          className="flex-grow px-5 pt-4"
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} colors={['#22c55e']} />
+          }
+        >
+          <LoadErrorCard
+            title="Couldn't load your dashboard"
+            error={view.error}
+            onRetry={() => loadDashboardData({ force: true })}
+          />
+        </ScrollView>
       ) : (
         <ScrollView
           showsVerticalScrollIndicator={false}
@@ -209,6 +178,10 @@ export const DashboardScreen: React.FC = () => {
             <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} colors={['#22c55e']} />
           }
         >
+          {view.staleError != null && (
+            <StaleDataBanner onRetry={() => loadDashboardData({ force: true })} />
+          )}
+
           <View className="bg-emerald-600 mb-4 rounded-3xl p-6 shadow-md shadow-emerald-600/20">
             <Text className="text-emerald-100 text-xs font-bold uppercase tracking-wider">Total Month Spending</Text>
             <Text className="text-white text-4xl font-black mt-1">₹{totalMonthSpend.toLocaleString('en-IN')}</Text>
@@ -260,8 +233,6 @@ export const DashboardScreen: React.FC = () => {
           <View className="flex-row flex-wrap justify-between mb-6">
             <TouchableOpacity
               onPress={() => {
-                const activeGroups = groups.filter((g) => !g.is_archived);
-                const archivedGroups = groups.filter((g) => !!g.is_archived);
                 if (activeGroups.length === 0) {
                   Alert.alert(
                     'No Active Groups',
@@ -288,7 +259,7 @@ export const DashboardScreen: React.FC = () => {
             </TouchableOpacity>
 
             <TouchableOpacity
-              onPress={() => navigation.navigate('MainTabs', { screen: 'SavedInstead' } as any)}
+              onPress={() => navigation.navigate('MainTabs', { screen: 'SavedInsteadTab' } as any)}
               className="w-[48%] bg-white border border-slate-200/50 rounded-2xl p-4 items-center justify-center mb-3 shadow-sm shadow-slate-100 flex-row"
             >
               <Text className="text-xl mr-2">💡</Text>
@@ -308,9 +279,6 @@ export const DashboardScreen: React.FC = () => {
 
           {/* Groups Section */}
           {(() => {
-            const activeGroups = groups.filter((g) => !g.is_archived);
-            const archivedGroups = groups.filter((g) => !!g.is_archived);
-
             return (
               <View className="mb-6">
                 <View className="flex-row justify-between items-center mb-3">
@@ -442,7 +410,7 @@ export const DashboardScreen: React.FC = () => {
                                   onPress={async () => {
                                     try {
                                       await DBService.archiveGroup(group.id, false);
-                                      loadDashboardData();
+                                      loadDashboardData({ force: true });
                                       Alert.alert('Restored', `"${group.name}" has been restored to active.`);
                                     } catch (e) {
                                       Alert.alert('Error', 'Failed to unarchive group.');

@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
-  ScrollView,
+  FlatList,
   TouchableOpacity,
   ActivityIndicator,
   Alert
@@ -12,25 +12,34 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { useUser } from '../hooks/useUser';
 import { DBService } from '../services/db';
-import { Expense, Group, Category, User, Settlement, Saving } from '../types';
+import { Expense } from '../types';
 import { Card } from '../components/Card';
 import { Input } from '../components/Input';
 import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
 import { useIsFocused } from '@react-navigation/native';
+import { LoadErrorCard, StaleDataBanner } from '../components/LoadError';
+import { useLatestLoad } from '../hooks/useLatestLoad';
+import { deriveLoadView } from '../utils/latestLoad';
+import { buildHistoryCsv, filterHistoryExpenses, hasActiveHistoryFilters } from '../services/screenCalculations';
+import { EMPTY_HISTORY, fetchHistoryData, HistoryData } from '../services/screenData';
+
+// Created once: constructing Intl formatters per row is expensive on Hermes.
+const ROW_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+const CSV_DATE_FMT = new Intl.DateTimeFormat('en-IN');
+const formatCsvDate = (d: Date) => CSV_DATE_FMT.format(d);
 
 export const HistoryScreen: React.FC = () => {
   const { user } = useUser();
   const isFocused = useIsFocused();
 
-  // Data states
-  const [expenses, setExpenses] = useState<Expense[]>([]);
-  const [settlements, setSettlements] = useState<Settlement[]>([]);
-  const [savings, setSavings] = useState<Saving[]>([]);
-  const [groups, setGroups] = useState<Group[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [members, setMembers] = useState<User[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Data
+  const { state: loadState, run } = useLatestLoad<HistoryData>();
+  const userId = user?.id;
+  const loadKey = `history:${userId ?? ''}`;
+  const view = deriveLoadView(loadState, loadKey);
+  const data = view.kind === 'content' ? view.data : EMPTY_HISTORY;
+  const { expenses, settlements, savings, groups, categories, members } = data;
 
   // Search & Filter states
   const [searchQuery, setSearchQuery] = useState('');
@@ -43,101 +52,33 @@ export const HistoryScreen: React.FC = () => {
   const [minAmount, setMinAmount] = useState('');
   const [maxAmount, setMaxAmount] = useState('');
 
-  // Loaded & filtered display list
-  const [filteredExpenses, setFilteredExpenses] = useState<Expense[]>([]);
+  const loadHistoryData = useCallback(
+    (force = false) => {
+      if (!userId) return Promise.resolve();
+      return run(`history:${userId}`, () => fetchHistoryData(userId), { force });
+    },
+    [userId, run]
+  );
 
   useEffect(() => {
-    if (user?.id && isFocused) {
+    if (userId && isFocused) {
       loadHistoryData();
     }
-  }, [user?.id, isFocused]);
+  }, [userId, isFocused, loadHistoryData]);
 
-  useEffect(() => {
-    applyFilters();
-  }, [searchQuery, expenses, selectedGroupId, selectedCategoryId, selectedPayerId, minAmount, maxAmount]);
+  const filters = { searchQuery, groupId: selectedGroupId, categoryId: selectedCategoryId, payerId: selectedPayerId, minAmount, maxAmount };
+  const filtersActive = hasActiveHistoryFilters(filters);
 
-  const loadHistoryData = async () => {
-    if (!user?.id) return;
-    try {
-      setLoading(true);
+  const filteredExpenses = useMemo(
+    () => filterHistoryExpenses(expenses, filters),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [expenses, searchQuery, selectedGroupId, selectedCategoryId, selectedPayerId, minAmount, maxAmount]
+  );
 
-      const cats = await DBService.getCategories();
-      setCategories(cats);
-
-      const userGroups = await DBService.getGroups(user.id);
-      setGroups(userGroups);
-
-      // Collect all expenses, settlements, savings
-      const allExpenses: Expense[] = [];
-      const allSettlements: Settlement[] = [];
-      const memberIds = new Set<string>();
-
-      for (const gp of userGroups) {
-        const gpExps = await DBService.getGroupExpenses(gp.id);
-        allExpenses.push(...gpExps);
-
-        const gpSets = await DBService.getGroupSettlements(gp.id);
-        allSettlements.push(...gpSets);
-
-        const gpMems = await DBService.getGroupMembers(gp.id);
-        gpMems.forEach(m => memberIds.add(m.id));
-      }
-
-      setExpenses(allExpenses.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()));
-      setSettlements(allSettlements);
-
-      const allSavings = await DBService.getSavings(user.id);
-      setSavings(allSavings);
-
-      // Resolve member details
-      const resolvedMembers = await DBService.getUsersByIds(Array.from(memberIds));
-      setMembers(resolvedMembers);
-
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const applyFilters = () => {
-    let result = [...expenses];
-
-    // 1. Search Query
-    if (searchQuery.trim() !== '') {
-      const q = searchQuery.toLowerCase();
-      result = result.filter(
-        (e) =>
-          e.title.toLowerCase().includes(q) ||
-          (e.notes && e.notes.toLowerCase().includes(q))
-      );
-    }
-
-    // 2. Group Filter
-    if (selectedGroupId !== 'all') {
-      result = result.filter((e) => e.group_id === selectedGroupId);
-    }
-
-    // 3. Category Filter
-    if (selectedCategoryId !== 'all') {
-      result = result.filter((e) => e.category_id === selectedCategoryId);
-    }
-
-    // 4. Payer Filter
-    if (selectedPayerId !== 'all') {
-      result = result.filter((e) => e.paid_by === selectedPayerId);
-    }
-
-    // 5. Amount range Filter
-    if (minAmount.trim() !== '') {
-      result = result.filter((e) => e.amount >= Number(minAmount));
-    }
-    if (maxAmount.trim() !== '') {
-      result = result.filter((e) => e.amount <= Number(maxAmount));
-    }
-
-    setFilteredExpenses(result);
-  };
+  // O(1) lookups instead of Array.find per rendered row
+  const groupNameById = useMemo(() => new Map(groups.map((g) => [g.id, g.name])), [groups]);
+  const categoryIconById = useMemo(() => new Map(categories.map((c) => [c.id, c.icon])), [categories]);
+  const memberNameById = useMemo(() => new Map(members.map((m) => [m.id, m.name])), [members]);
 
   const resetFilters = () => {
     setSelectedGroupId('all');
@@ -152,52 +93,25 @@ export const HistoryScreen: React.FC = () => {
   // EXPORT TO CSV ENGINE (MILESTONE 13)
   // ==========================================
   const handleExportCSV = async () => {
+    if (view.kind !== 'content') {
+      // Never export an empty/partial file because the data failed to load
+      Alert.alert('Not Loaded Yet', 'Your transactions have not loaded. Please try again in a moment.');
+      return;
+    }
     if (expenses.length === 0 && settlements.length === 0 && savings.length === 0) {
       Alert.alert('No Data', 'There is no tracking data to export.');
       return;
     }
 
     try {
-      let csvContent = '';
-
-      // 1. Write EXPENSES Section
-      csvContent += '--- EXPENSES ---\n';
-      csvContent += 'ID,Group,Title,Amount,Paid By,Category,Date,Notes\n';
-      expenses.forEach((e) => {
-        const gpName = groups.find((g) => g.id === e.group_id)?.name || 'Unknown';
-        const payerName = members.find((m) => m.id === e.paid_by)?.name || 'Unknown';
-        const catName = categories.find((c) => c.id === e.category_id)?.name || 'Unknown';
-        const formattedDate = new Date(e.date).toLocaleDateString('en-IN');
-        const noteText = e.notes ? e.notes.replace(/"/g, '""') : '';
-        
-        csvContent += `"${e.id}","${gpName.replace(/"/g, '""')}","${e.title.replace(/"/g, '""')}",${e.amount},"${payerName.replace(/"/g, '""')}","${catName.replace(/"/g, '""')}","${formattedDate}","${noteText}"\n`;
-      });
-
-      csvContent += '\n';
-
-      // 2. Write SETTLEMENTS Section
-      csvContent += '--- SETTLEMENTS ---\n';
-      csvContent += 'ID,Group,Paid By,Paid To,Amount,Date\n';
-      settlements.forEach((s) => {
-        const gpName = groups.find((g) => g.id === s.group_id)?.name || 'Unknown';
-        const fromName = members.find((m) => m.id === s.paid_by)?.name || 'Unknown';
-        const toName = members.find((m) => m.id === s.paid_to)?.name || 'Unknown';
-        const formattedDate = new Date(s.date).toLocaleDateString('en-IN');
-
-        csvContent += `"${s.id}","${gpName.replace(/"/g, '""')}","${fromName.replace(/"/g, '""')}","${toName.replace(/"/g, '""')}",${s.amount},"${formattedDate}"\n`;
-      });
-
-      csvContent += '\n';
-
-      // 3. Write SAVINGS Section
-      csvContent += '--- SAVED INSTEAD (Impulse Savings) ---\n';
-      csvContent += 'ID,Avoided Buying,Amount Saved,Category,Date,Note\n';
-      savings.forEach((s) => {
-        const catName = categories.find((c) => c.id === s.category)?.name || s.category;
-        const formattedDate = new Date(s.date).toLocaleDateString('en-IN');
-        const noteText = s.note ? s.note.replace(/"/g, '""') : '';
-
-        csvContent += `"${s.id}","${s.title.replace(/"/g, '""')}",${s.amount_saved},"${catName.replace(/"/g, '""')}","${formattedDate}","${noteText}"\n`;
+      const csvContent = buildHistoryCsv({
+        expenses,
+        settlements,
+        savings,
+        groups,
+        members,
+        categories,
+        formatDate: formatCsvDate,
       });
 
       // Write file locally
@@ -223,17 +137,44 @@ export const HistoryScreen: React.FC = () => {
     }
   };
 
-  const getGroupName = (id: string) => {
-    return groups.find((g) => g.id === id)?.name || 'Unknown';
-  };
+  const renderExpense = useCallback(
+    ({ item: exp }: { item: Expense }) => {
+      const dateString = ROW_DATE_FMT.format(new Date(exp.date));
+      const gpName = groupNameById.get(exp.group_id) || 'Unknown';
+      const payerName = exp.paid_by === userId ? 'You' : memberNameById.get(exp.paid_by) || 'Unknown';
 
-  const getCategoryIcon = (catId: string) => {
-    return categories.find((c) => c.id === catId)?.icon || '🏷️';
-  };
-
-  const getPayerName = (id: string) => {
-    return members.find((m) => m.id === id)?.name || 'Unknown';
-  };
+      return (
+        <Card variant="outline" className="bg-white border-slate-200/50 mb-3 p-4">
+          <View className="flex-row items-center">
+            <View className="w-10 h-10 rounded-full bg-slate-100 items-center justify-center mr-3.5">
+              <Text className="text-lg">{categoryIconById.get(exp.category_id) || '🏷️'}</Text>
+            </View>
+            <View className="flex-1 mr-2">
+              <Text className="text-slate-800 text-sm font-bold">{exp.title}</Text>
+              <Text className="text-slate-400 text-[10px] mt-0.5 font-semibold">
+                Group: {gpName}
+              </Text>
+              <Text className="text-slate-400 text-[10px] mt-0.5 font-medium">
+                Paid by {payerName} • {dateString}
+              </Text>
+              {exp.notes ? (
+                <Text
+                  className="text-slate-500 text-[10px] mt-1 font-normal italic bg-slate-50 px-1.5 py-0.5 rounded border border-slate-100 self-start"
+                  numberOfLines={1}
+                >
+                  {exp.notes.length > 50 ? `${exp.notes.substring(0, 50)}...` : exp.notes}
+                </Text>
+              ) : null}
+            </View>
+            <View className="items-end">
+              <Text className="text-slate-800 text-sm font-black">₹{exp.amount.toLocaleString('en-IN')}</Text>
+            </View>
+          </View>
+        </Card>
+      );
+    },
+    [groupNameById, categoryIconById, memberNameById, userId]
+  );
 
   return (
     <SafeAreaView className="flex-1 bg-slate-50">
@@ -263,7 +204,7 @@ export const HistoryScreen: React.FC = () => {
         <TouchableOpacity
           onPress={() => setFilterModalVisible(true)}
           className={`h-11 px-3.5 rounded-xl border items-center justify-center flex-row ${
-            selectedGroupId !== 'all' || selectedCategoryId !== 'all' || selectedPayerId !== 'all' || minAmount || maxAmount
+            filtersActive
               ? 'bg-primary-50 border-primary-500'
               : 'bg-slate-50 border-slate-200'
           }`}
@@ -273,25 +214,45 @@ export const HistoryScreen: React.FC = () => {
         </TouchableOpacity>
       </View>
 
-      {loading ? (
+      {view.kind === 'loading' ? (
         <View className="flex-1 justify-center items-center">
           <ActivityIndicator size="large" color="#22c55e" />
         </View>
+      ) : view.kind === 'error' ? (
+        <View className="flex-grow px-5 pt-4">
+          <LoadErrorCard
+            title="Couldn't load your transactions"
+            error={view.error}
+            onRetry={() => loadHistoryData(true)}
+          />
+        </View>
       ) : (
-        <ScrollView showsVerticalScrollIndicator={false} className="flex-grow px-5 pt-4">
-          
-          {/* Active Filter Indicators Pill Box */}
-          {(selectedGroupId !== 'all' || selectedCategoryId !== 'all' || selectedPayerId !== 'all' || minAmount || maxAmount) && (
-            <View className="flex-row justify-between items-center bg-slate-200/50 border border-slate-200 p-3 rounded-2xl mb-4">
-              <Text className="text-slate-600 text-[10px] font-bold uppercase">Active Filters</Text>
-              <TouchableOpacity onPress={resetFilters}>
-                <Text className="text-primary-600 text-[10px] font-bold uppercase">Clear All</Text>
-              </TouchableOpacity>
-            </View>
-          )}
+        <FlatList
+          data={filteredExpenses}
+          keyExtractor={(item) => item.id}
+          renderItem={renderExpense}
+          showsVerticalScrollIndicator={false}
+          className="flex-grow px-5 pt-4"
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={7}
+          keyboardShouldPersistTaps="handled"
+          ListHeaderComponent={
+            <>
+              {view.staleError != null && <StaleDataBanner onRetry={() => loadHistoryData(true)} />}
 
-          {/* Results List */}
-          {filteredExpenses.length === 0 ? (
+              {/* Active Filter Indicators Pill Box */}
+              {filtersActive && (
+                <View className="flex-row justify-between items-center bg-slate-200/50 border border-slate-200 p-3 rounded-2xl mb-4">
+                  <Text className="text-slate-600 text-[10px] font-bold uppercase">Active Filters</Text>
+                  <TouchableOpacity onPress={resetFilters}>
+                    <Text className="text-primary-600 text-[10px] font-bold uppercase">Clear All</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </>
+          }
+          ListEmptyComponent={
             <Card variant="outline" className="items-center justify-center py-12 bg-white border-slate-200 border-dashed">
               <Text className="text-4xl mb-2">🔍</Text>
               <Text className="text-slate-700 font-bold text-sm">No transactions found</Text>
@@ -299,50 +260,9 @@ export const HistoryScreen: React.FC = () => {
                 Try expanding your search query or removing active filters.
               </Text>
             </Card>
-          ) : (
-            filteredExpenses.map((exp) => {
-              const dateString = new Date(exp.date).toLocaleDateString('en-IN', {
-                day: 'numeric',
-                month: 'short',
-                year: 'numeric',
-              });
-
-              const gpName = getGroupName(exp.group_id);
-              const payerName = exp.paid_by === user?.id ? 'You' : getPayerName(exp.paid_by);
-
-              return (
-                <Card key={exp.id} variant="outline" className="bg-white border-slate-200/50 mb-3 p-4">
-                  <View className="flex-row items-center">
-                    <View className="w-10 h-10 rounded-full bg-slate-100 items-center justify-center mr-3.5">
-                      <Text className="text-lg">{getCategoryIcon(exp.category_id)}</Text>
-                    </View>
-                    <View className="flex-1 mr-2">
-                      <Text className="text-slate-800 text-sm font-bold">{exp.title}</Text>
-                      <Text className="text-slate-400 text-[10px] mt-0.5 font-semibold">
-                        Group: {gpName}
-                      </Text>
-                      <Text className="text-slate-400 text-[10px] mt-0.5 font-medium">
-                        Paid by {payerName} • {dateString}
-                      </Text>
-                      {exp.notes ? (
-                        <Text 
-                          className="text-slate-500 text-[10px] mt-1 font-normal italic bg-slate-50 px-1.5 py-0.5 rounded border border-slate-100 self-start"
-                          numberOfLines={1}
-                        >
-                          {exp.notes.length > 50 ? `${exp.notes.substring(0, 50)}...` : exp.notes}
-                        </Text>
-                      ) : null}
-                    </View>
-                    <View className="items-end">
-                      <Text className="text-slate-800 text-sm font-black">₹{exp.amount.toLocaleString('en-IN')}</Text>
-                    </View>
-                  </View>
-                </Card>
-              );
-            })
-          )}
-          <View className="h-10" />
-        </ScrollView>
+          }
+          ListFooterComponent={<View className="h-10" />}
+        />
       )}
 
       {/* FILTER BUILDER MODAL */}

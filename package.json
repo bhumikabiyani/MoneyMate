@@ -44,8 +44,9 @@
     "ios": "expo run:ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "node scripts/inboxParse.test.mjs && npm run test:data",
-    "test:data": "node --import ./scripts/test-support/register.mjs --test scripts/dataLayer.test.mjs"
+    "test": "node scripts/inboxParse.test.mjs && npm run test:data && npm run test:screens",
+    "test:data": "node --import ./scripts/test-support/register.mjs --test scripts/dataLayer.test.mjs",
+    "test:screens": "node --import ./scripts/test-support/register.mjs --test scripts/screenLogic.test.mjs"
   },
   "private": true
 }
