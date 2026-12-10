@@ -1,0 +1,50 @@
+// Node module hooks for running app TypeScript (src/**) in plain Node tests.
+// - Transpiles .ts/.tsx with the project's own `typescript` devDependency
+//   (type-only imports are elided, which Node's built-in type stripping can't do).
+// - Resolves extensionless relative imports (`../types`) like Metro does.
+// - Replaces `src/services/supabase.ts` with the in-memory fake, so tests never
+//   need network access, credentials or a real Supabase project.
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import ts from 'typescript';
+
+const FAKE_SUPABASE_URL = new URL('./fakeSupabase.mjs', import.meta.url).href;
+const EXTENSIONS = ['.ts', '.tsx', '/index.ts', '/index.tsx'];
+
+export function resolve(specifier, context, nextResolve) {
+  const isRelative = specifier.startsWith('./') || specifier.startsWith('../');
+  if (isRelative && context.parentURL?.startsWith('file:')) {
+    const base = new URL(specifier, context.parentURL);
+    const basePath = fileURLToPath(base);
+
+    if (/[\\/]src[\\/]services[\\/]supabase(\.ts)?$/.test(basePath)) {
+      return { url: FAKE_SUPABASE_URL, shortCircuit: true };
+    }
+
+    if (!existsSync(basePath) || !/\.[cm]?[jt]sx?$/.test(basePath)) {
+      for (const ext of EXTENSIONS) {
+        if (existsSync(basePath + ext)) {
+          return { url: pathToFileURL(basePath + ext).href, shortCircuit: true };
+        }
+      }
+    }
+  }
+  return nextResolve(specifier, context);
+}
+
+export function load(url, context, nextLoad) {
+  if (url.startsWith('file:') && /\.tsx?$/.test(url)) {
+    const source = readFileSync(fileURLToPath(url), 'utf8');
+    const { outputText } = ts.transpileModule(source, {
+      fileName: fileURLToPath(url),
+      compilerOptions: {
+        module: ts.ModuleKind.ESNext,
+        target: ts.ScriptTarget.ES2022,
+        jsx: ts.JsxEmit.React,
+        sourceMap: false,
+      },
+    });
+    return { format: 'module', source: outputText, shortCircuit: true };
+  }
+  return nextLoad(url, context);
+}

@@ -122,3 +122,9 @@ ALTER TABLE groups ADD COLUMN IF NOT EXISTS is_archived BOOLEAN DEFAULT FALSE;
 ALTER TABLE groups ADD COLUMN IF NOT EXISTS archived_at TIMESTAMP WITH TIME ZONE;
 CREATE INDEX IF NOT EXISTS idx_groups_is_archived ON groups(is_archived);
 
+-- 12. PERFORMANCE INDEXES FOR BATCHED / PAGED QUERIES
+-- getGroups looks up memberships by user; the UNIQUE(group_id, user_id) index
+-- cannot serve a user_id-only lookup.
+CREATE INDEX IF NOT EXISTS idx_group_members_user_id ON group_members(user_id);
+-- Expense lists are filtered by group and ordered newest first (and paged).
+CREATE INDEX IF NOT EXISTS idx_expenses_group_date ON expenses(group_id, date DESC);

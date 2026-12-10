@@ -1,8 +1,7 @@
 import { supabase, isSupabaseConfigured } from './supabase';
-import {
+import type {
   User,
   Group,
-  GroupMember,
   Expense,
   ExpenseSplit,
   Category,
@@ -13,6 +12,149 @@ import {
   Debt
 } from '../types';
 import { DEFAULT_CATEGORIES } from '../utils/constants';
+import {
+  fetchAllRows,
+  chunkArray,
+  mapWithConcurrency,
+  computeGroupBalances,
+  buildDashboardSummary,
+  IN_FILTER_CHUNK_SIZE,
+  CHUNK_CONCURRENCY,
+  type DashboardSummary,
+  type MemberRow,
+} from './dataLayerCore';
+
+// ==========================================
+// CATEGORY CACHE
+// ==========================================
+// Categories are a global table that other devices can add to, so the cache is
+// short-lived. `categoriesGeneration` is bumped on every local write/invalidation
+// so a fetch that started before the write can never overwrite the newer cache.
+const CATEGORIES_TTL_MS = 60 * 1000;
+let categoriesCache: Category[] | null = null;
+let categoriesCachedAt = 0;
+let categoriesInFlight: Promise<Category[]> | null = null;
+let categoriesGeneration = 0;
+
+/**
+ * Fetches all splits for the given expenses: ids are queried in chunks (to keep
+ * `.in()` URLs short) and each chunk is paged (100 expenses can carry more than
+ * 1000 split rows). Throws on any failure so callers never see a partial set.
+ */
+async function fetchSplitsForExpenses(expenseIds: string[]): Promise<ExpenseSplit[]> {
+  if (!supabase || expenseIds.length === 0) return [];
+  const uniqueIds = Array.from(new Set(expenseIds));
+  const perChunk = await mapWithConcurrency(
+    chunkArray(uniqueIds, IN_FILTER_CHUNK_SIZE),
+    CHUNK_CONCURRENCY,
+    (chunk) =>
+      fetchAllRows<ExpenseSplit>(() =>
+        supabase!
+          .from('expense_splits')
+          .select('*')
+          .in('expense_id', chunk)
+          .order('id', { ascending: true })
+      )
+  );
+  return perChunk.flat();
+}
+
+function normalizeGroup(g: any): Group {
+  return { ...g, is_archived: Boolean(g.is_archived) } as Group;
+}
+
+/**
+ * Read options for list getters that have a historical "return [] on failure"
+ * contract. Screens that show money must pass `{ throwOnError: true }` so a
+ * failed query is surfaced as an error instead of rendering as an empty list
+ * or a zero total.
+ */
+export type ReadOptions = { throwOnError?: boolean };
+
+async function withFallback<T>(
+  label: string,
+  opts: ReadOptions | undefined,
+  fallback: T,
+  run: () => Promise<T>
+): Promise<T> {
+  try {
+    return await run();
+  } catch (e) {
+    if (opts?.throwOnError) throw e;
+    console.error(label, e);
+    return fallback;
+  }
+}
+
+// ---- Strict fetchers: throw on any failure, never return partial data ----
+
+async function fetchGroupsForUser(userId: string): Promise<Group[]> {
+  const memberships = await fetchAllRows<{ id: string; group_id: string }>(() =>
+    supabase!
+      .from('group_members')
+      .select('id, group_id')
+      .eq('user_id', userId)
+      .order('id', { ascending: true })
+  );
+  if (memberships.length === 0) return [];
+
+  const groupIds = Array.from(new Set(memberships.map((m) => m.group_id)));
+  const perChunk = await mapWithConcurrency(
+    chunkArray(groupIds, IN_FILTER_CHUNK_SIZE),
+    CHUNK_CONCURRENCY,
+    async (chunk) => {
+      const { data, error } = await supabase!.from('groups').select('*').in('id', chunk);
+      if (error) throw error;
+      return (data || []) as any[];
+    }
+  );
+  return perChunk.flat().map(normalizeGroup);
+}
+
+async function fetchGroupMembers(groupId: string): Promise<User[]> {
+  const rows = await fetchAllRows<MemberRow & { id: string }>(() =>
+    supabase!
+      .from('group_members')
+      .select('id, group_id, users(*)')
+      .eq('group_id', groupId)
+      .order('id', { ascending: true })
+  );
+  return rows.map((r) => r.users).filter(Boolean) as User[];
+}
+
+async function fetchGroupExpenses(groupId: string): Promise<Expense[]> {
+  // `id` breaks ties between same-date rows so pages are deterministic.
+  return fetchAllRows<Expense>(() =>
+    supabase!
+      .from('expenses')
+      .select('*')
+      .eq('group_id', groupId)
+      .order('date', { ascending: false })
+      .order('id', { ascending: true })
+  );
+}
+
+async function fetchGroupSettlements(groupId: string): Promise<Settlement[]> {
+  return fetchAllRows<Settlement>(() =>
+    supabase!
+      .from('settlements')
+      .select('*')
+      .eq('group_id', groupId)
+      .order('date', { ascending: false })
+      .order('id', { ascending: true })
+  );
+}
+
+async function fetchSavingsForUser(userId: string): Promise<Saving[]> {
+  return fetchAllRows<Saving>(() =>
+    supabase!
+      .from('savings')
+      .select('*')
+      .eq('user_id', userId)
+      .order('date', { ascending: false })
+      .order('id', { ascending: true })
+  );
+}
 
 // Database Service (Supabase Based)
 export const DBService = {
@@ -94,35 +236,45 @@ export const DBService = {
     }
   },
 
-  // ==========================================
-  // GROUPS SERVICES
-  // ==========================================
-  async getGroups(userId: string): Promise<Group[]> {
+  /**
+   * Groups the user is a member of. Returns [] on failure unless
+   * `opts.throwOnError` is set (screens showing money should set it).
+   */
+  async getGroups(userId: string, opts?: ReadOptions): Promise<Group[]> {
     if (!isSupabaseConfigured || !supabase) return [];
-    try {
-      const { data: members, error: memError } = await supabase
-        .from('group_members')
-        .select('group_id')
-        .eq('user_id', userId);
-        
-      if (memError) throw memError;
-      if (!members || members.length === 0) return [];
+    return withFallback('Error fetching groups:', opts, [], () => fetchGroupsForUser(userId));
+  },
 
-      const groupIds = members.map(m => m.group_id);
-      const { data: groups, error: groupsError } = await supabase
-        .from('groups')
-        .select('*')
-        .in('id', groupIds);
-        
-      if (groupsError) throw groupsError;
-      return (groups || []).map((g: any) => ({
-        ...g,
-        is_archived: Boolean(g.is_archived),
-      })) as Group[];
-    } catch (e) {
-      console.error('Error fetching groups:', e);
-      return [];
-    }
+  /**
+   * Returns the group, or null if it does not exist.
+   * Throws on a failed query, so "missing" and "could not load" stay distinguishable.
+   */
+  async getGroupById(groupId: string): Promise<Group | null> {
+    if (!isSupabaseConfigured || !supabase || !groupId) return null;
+    const { data, error } = await supabase
+      .from('groups')
+      .select('*')
+      .eq('id', groupId)
+      .maybeSingle();
+    if (error) throw error;
+    return data ? normalizeGroup(data) : null;
+  },
+
+  /**
+   * True only if `userId` has a membership row in `groupId`.
+   * Throws on a failed query; callers must treat that as "no access yet" and
+   * load nothing (fail closed) while offering a retry.
+   */
+  async isGroupMember(groupId: string, userId: string): Promise<boolean> {
+    if (!isSupabaseConfigured || !supabase || !groupId || !userId) return false;
+    const { data, error } = await supabase
+      .from('group_members')
+      .select('id')
+      .eq('group_id', groupId)
+      .eq('user_id', userId)
+      .limit(1);
+    if (error) throw error;
+    return (data || []).length > 0;
   },
 
   async archiveGroup(groupId: string, isArchived: boolean = true): Promise<void> {
@@ -137,25 +289,51 @@ export const DBService = {
     if (error) throw error;
   },
 
-  async ensureMonthlyPersonalGroup(userId: string): Promise<Group | null> {
+  /**
+   * Makes sure the current month's personal group exists and is active, and
+   * archives older monthly personal groups in a single update.
+   *
+   * `preloadedGroups` (optional) lets callers that already fetched the user's
+   * groups skip a second fetch; that array is updated in place (archive flags and
+   * any newly created group) so it stays consistent with the database.
+   */
+  async ensureMonthlyPersonalGroup(userId: string, preloadedGroups?: Group[]): Promise<Group | null> {
     if (!isSupabaseConfigured || !supabase) return null;
     try {
       const now = new Date();
       const currentMonthStr = now.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
       const currentExpectedName = `Personal - ${currentMonthStr}`;
 
-      const allGroups = await this.getGroups(userId);
+      // Strict: if the groups can't be read we must not conclude that the current
+      // month's group is missing (that would create a duplicate).
+      const allGroups = preloadedGroups ?? (await this.getGroups(userId, { throwOnError: true }));
 
-      // Auto-archive any previous monthly personal groups that are still active
+      // Auto-archive any previous monthly personal groups that are still active, in one batch
       const monthlyPattern = /^Personal\s*-\s*([A-Za-z]+)\s*(\d{4})/i;
+      const toArchiveIds: string[] = [];
       for (const grp of allGroups) {
         const match = grp.name.match(monthlyPattern);
         if (match) {
           const isCurrentMonth = grp.name.trim().toLowerCase() === currentExpectedName.toLowerCase();
           if (!isCurrentMonth && !grp.is_archived) {
-            // Older monthly personal group that is still active -> auto-archive it
-            await this.archiveGroup(grp.id, true);
+            toArchiveIds.push(grp.id);
+          }
+        }
+      }
+
+      if (toArchiveIds.length > 0) {
+        const archivedAt = now.toISOString();
+        const { error: archiveError } = await supabase
+          .from('groups')
+          .update({ is_archived: true, archived_at: archivedAt })
+          .in('id', toArchiveIds);
+        if (archiveError) throw archiveError;
+        // Reflect the archive in memory only once the database accepted it
+        const archivedSet = new Set(toArchiveIds);
+        for (const grp of allGroups) {
+          if (archivedSet.has(grp.id)) {
             grp.is_archived = true;
+            grp.archived_at = archivedAt;
           }
         }
       }
@@ -169,12 +347,16 @@ export const DBService = {
         if (existingCurrent.is_archived) {
           await this.archiveGroup(existingCurrent.id, false);
           existingCurrent.is_archived = false;
+          existingCurrent.archived_at = null;
         }
         return existingCurrent;
       }
 
       // Create new monthly personal group for current month
       const newGroup = await this.createGroup(currentExpectedName, userId, true);
+      if (preloadedGroups) {
+        preloadedGroups.push(normalizeGroup(newGroup));
+      }
       return newGroup;
     } catch (e) {
       console.error('Error ensuring monthly personal group:', e);
@@ -230,58 +412,21 @@ export const DBService = {
     return groupData as Group;
   },
 
-  async getGroupMembers(groupId: string): Promise<User[]> {
+  async getGroupMembers(groupId: string, opts?: ReadOptions): Promise<User[]> {
     if (!isSupabaseConfigured || !supabase) return [];
-    try {
-      const { data, error } = await supabase
-        .from('group_members')
-        .select('user_id, users(*)')
-        .eq('group_id', groupId);
-
-      if (error) throw error;
-      if (!data) return [];
-
-      return data.map((item: any) => item.users).filter(Boolean) as User[];
-    } catch (e) {
-      console.error('Error fetching group members:', e);
-      return [];
-    }
+    return withFallback('Error fetching group members:', opts, [], () => fetchGroupMembers(groupId));
   },
 
-  // ==========================================
-  // EXPENSES SERVICES
-  // ==========================================
-  async getGroupExpenses(groupId: string): Promise<Expense[]> {
+  /** Paged: a busy group can exceed the 1000-row response cap. */
+  async getGroupExpenses(groupId: string, opts?: ReadOptions): Promise<Expense[]> {
     if (!isSupabaseConfigured || !supabase) return [];
-    try {
-      const { data, error } = await supabase
-        .from('expenses')
-        .select('*')
-        .eq('group_id', groupId)
-        .order('date', { ascending: false });
-
-      if (error) throw error;
-      return (data || []) as Expense[];
-    } catch (e) {
-      console.error('Error fetching expenses:', e);
-      return [];
-    }
+    return withFallback('Error fetching expenses:', opts, [], () => fetchGroupExpenses(groupId));
   },
 
-  async getExpenseSplits(expenseIds: string[]): Promise<ExpenseSplit[]> {
+  /** Chunked and paged. Returns [] on failure unless `opts.throwOnError` (never a partial list). */
+  async getExpenseSplits(expenseIds: string[], opts?: ReadOptions): Promise<ExpenseSplit[]> {
     if (!isSupabaseConfigured || !supabase || expenseIds.length === 0) return [];
-    try {
-      const { data, error } = await supabase
-        .from('expense_splits')
-        .select('*')
-        .in('expense_id', expenseIds);
-
-      if (error) throw error;
-      return (data || []) as ExpenseSplit[];
-    } catch (e) {
-      console.error('Error fetching expense splits:', e);
-      return [];
-    }
+    return withFallback('Error fetching expense splits:', opts, [], () => fetchSplitsForExpenses(expenseIds));
   },
 
   async addExpense(
@@ -312,24 +457,9 @@ export const DBService = {
     return insertedExpense as Expense;
   },
 
-  // ==========================================
-  // SETTLEMENTS SERVICES
-  // ==========================================
-  async getGroupSettlements(groupId: string): Promise<Settlement[]> {
+  async getGroupSettlements(groupId: string, opts?: ReadOptions): Promise<Settlement[]> {
     if (!isSupabaseConfigured || !supabase) return [];
-    try {
-      const { data, error } = await supabase
-        .from('settlements')
-        .select('*')
-        .eq('group_id', groupId)
-        .order('date', { ascending: false });
-
-      if (error) throw error;
-      return (data || []) as Settlement[];
-    } catch (e) {
-      console.error('Error fetching settlements:', e);
-      return [];
-    }
+    return withFallback('Error fetching settlements:', opts, [], () => fetchGroupSettlements(groupId));
   },
 
   async addSettlement(settlementData: Omit<Settlement, 'id'>): Promise<Settlement> {
@@ -347,123 +477,210 @@ export const DBService = {
     return data as Settlement;
   },
 
-  // ==========================================
-  // SPLITWISE BALANCE ENGINE
-  // ==========================================
+  /**
+   * Net balance per member and simplified debts for one group.
+   * The queries run in parallel (splits after expenses) and the calculation is
+   * single-pass.
+   *
+   * Throws if any query fails: computing balances from a partial load (e.g.
+   * expenses without their splits) would show wrong amounts or a false
+   * "all settled". All existing callers already wrap this in try/catch.
+   */
   async calculateBalances(groupId: string): Promise<{ balances: BalanceDetail[]; debts: Debt[] }> {
-    const members = await this.getGroupMembers(groupId);
-    const expenses = await this.getGroupExpenses(groupId);
-    const settlements = await this.getGroupSettlements(groupId);
-    
-    let splits: ExpenseSplit[] = [];
-    if (expenses.length > 0 && isSupabaseConfigured && supabase) {
-      const expenseIds = expenses.map(e => e.id);
-      const { data } = await supabase.from('expense_splits').select('*').in('expense_id', expenseIds);
-      if (data) splits = data as ExpenseSplit[];
-    }
-
-    // Initialize balance map
-    const netBalances: Record<string, number> = {};
-    members.forEach((m) => {
-      netBalances[m.id] = 0;
-    });
-
-    // 1. Process Expenses & Splits
-    expenses.forEach((expense) => {
-      // Payer gets credit
-      if (netBalances[expense.paid_by] !== undefined) {
-        netBalances[expense.paid_by] += Number(expense.amount);
-      }
-
-      // Filter splits for this expense
-      const expenseSplits = splits.filter((s) => s.expense_id === expense.id);
-      expenseSplits.forEach((split) => {
-        if (netBalances[split.user_id] !== undefined) {
-          netBalances[split.user_id] -= Number(split.amount_owed);
-        }
-      });
-    });
-
-    // 2. Process Settlements
-    settlements.forEach((settlement) => {
-      if (netBalances[settlement.paid_by] !== undefined) {
-        netBalances[settlement.paid_by] += Number(settlement.amount);
-      }
-      if (netBalances[settlement.paid_to] !== undefined) {
-        netBalances[settlement.paid_to] -= Number(settlement.amount);
-      }
-    });
-
-    // Map to list format
-    const balances: BalanceDetail[] = members.map((m) => ({
-      user_id: m.id,
-      name: m.name,
-      avatar: m.avatar,
-      net_balance: Number((netBalances[m.id] || 0).toFixed(2)),
-    }));
-
-    // 3. Simplify Debts Algorithm (Minimize transactions)
-    const creditors = balances
-      .filter((b) => b.net_balance > 0.01)
-      .map((b) => ({ ...b }))
-      .sort((a, b) => b.net_balance - a.net_balance);
-
-    const debtors = balances
-      .filter((b) => b.net_balance < -0.01)
-      .map((b) => ({ ...b, abs_balance: Math.abs(b.net_balance) }))
-      .sort((a, b) => b.abs_balance - a.abs_balance);
-
-    const debts: Debt[] = [];
-
-    let cIdx = 0;
-    let dIdx = 0;
-
-    while (cIdx < creditors.length && dIdx < debtors.length) {
-      const creditor = creditors[cIdx];
-      const debtor = debtors[dIdx];
-
-      const settleAmount = Math.min(creditor.net_balance, debtor.abs_balance);
-
-      debts.push({
-        from: debtor.user_id,
-        from_name: debtor.name,
-        to: creditor.user_id,
-        to_name: creditor.name,
-        amount: Number(settleAmount.toFixed(2)),
-      });
-
-      creditor.net_balance -= settleAmount;
-      debtor.abs_balance -= settleAmount;
-
-      if (creditor.net_balance < 0.01) {
-        cIdx++;
-      }
-      if (debtor.abs_balance < 0.01) {
-        dIdx++;
-      }
-    }
-
-    return { balances, debts };
+    if (!isSupabaseConfigured || !supabase) return { balances: [], debts: [] };
+    const [members, expenses, settlements] = await Promise.all([
+      fetchGroupMembers(groupId),
+      fetchGroupExpenses(groupId),
+      fetchGroupSettlements(groupId),
+    ]);
+    const splits = await fetchSplitsForExpenses(expenses.map((e) => e.id));
+    return computeGroupBalances(members, expenses, settlements, splits);
   },
 
   // ==========================================
-  // SAVINGS SERVICES
+  // BATCH LOADERS
   // ==========================================
-  async getSavings(userId: string): Promise<Saving[]> {
-    if (!isSupabaseConfigured || !supabase) return [];
-    try {
-      const { data, error } = await supabase
-        .from('savings')
-        .select('*')
-        .eq('user_id', userId)
-        .order('date', { ascending: false });
+  // Access model: these loaders only ever filter by the group ids they are given.
+  // They do not (and, without Supabase Auth/RLS, cannot) verify membership, so
+  // callers must pass ids obtained from getGroups(currentUserId) or checked with
+  // isGroupMember. getDashboardData derives its ids itself.
 
-      if (error) throw error;
-      return (data || []) as Saving[];
-    } catch (e) {
-      console.error('Error fetching savings:', e);
-      return [];
+  /**
+   * All expenses of the given groups, newest first, optionally bounded by date
+   * (inclusive ISO strings). Paged, so it is not truncated at 1000 rows.
+   * Throws on failure (feeds totals; an empty list would look like "no spend").
+   */
+  async getExpensesByGroupIds(
+    groupIds: string[],
+    dateRange?: { startIso?: string; endIso?: string }
+  ): Promise<Expense[]> {
+    if (!isSupabaseConfigured || !supabase || groupIds.length === 0) return [];
+    const ids = Array.from(new Set(groupIds));
+    return fetchAllRows<Expense>(() => {
+      let query = supabase!.from('expenses').select('*').in('group_id', ids);
+      if (dateRange?.startIso) query = query.gte('date', dateRange.startIso);
+      if (dateRange?.endIso) query = query.lte('date', dateRange.endIso);
+      return query.order('date', { ascending: false }).order('id', { ascending: true });
+    });
+  },
+
+  /** All settlements of the given groups, newest first. Paged. Throws on failure. */
+  async getSettlementsByGroupIds(groupIds: string[]): Promise<Settlement[]> {
+    if (!isSupabaseConfigured || !supabase || groupIds.length === 0) return [];
+    const ids = Array.from(new Set(groupIds));
+    return fetchAllRows<Settlement>(() =>
+      supabase!
+        .from('settlements')
+        .select('*')
+        .in('group_id', ids)
+        .order('date', { ascending: false })
+        .order('id', { ascending: true })
+    );
+  },
+
+  /**
+   * Distinct users who are members of ANY of the given groups (a union, not
+   * per-group). Use getGroupMembers when the members of one group are needed.
+   * Throws on failure.
+   */
+  async getMembersByGroupIds(groupIds: string[]): Promise<User[]> {
+    if (!isSupabaseConfigured || !supabase || groupIds.length === 0) return [];
+    const ids = Array.from(new Set(groupIds));
+    const rows = await fetchAllRows<MemberRow & { id: string }>(() =>
+      supabase!
+        .from('group_members')
+        .select('id, group_id, users(*)')
+        .in('group_id', ids)
+        .order('id', { ascending: true })
+    );
+    const byId = new Map<string, User>();
+    for (const row of rows) {
+      if (row.users && !byId.has(row.users.id)) byId.set(row.users.id, row.users);
     }
+    return Array.from(byId.values());
+  },
+
+  /**
+   * Everything the group details screen needs in one call: members, expenses and
+   * settlements merged newest-first, balances and simplified debts.
+   *
+   * Unlike calculateBalances, this throws if any query fails, so a partial load
+   * can never be shown as a (wrong) balance.
+   */
+  async getGroupTransactionsAndBalances(groupId: string): Promise<{
+    members: User[];
+    transactions: (Expense | Settlement)[];
+    balances: BalanceDetail[];
+    debts: Debt[];
+  }> {
+    if (!isSupabaseConfigured || !supabase) {
+      return { members: [], transactions: [], balances: [], debts: [] };
+    }
+
+    const [members, expenses, settlements] = await Promise.all([
+      fetchGroupMembers(groupId),
+      fetchGroupExpenses(groupId),
+      fetchGroupSettlements(groupId),
+    ]);
+    const splits = await fetchSplitsForExpenses(expenses.map((e) => e.id));
+
+    const transactions = [...expenses, ...settlements].sort(
+      (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+    );
+
+    const { balances, debts } = computeGroupBalances(members, expenses, settlements, splits);
+    return { members, transactions, balances, debts };
+  },
+
+  /**
+   * Batched dashboard loader: the user's groups (after the monthly personal group
+   * check), per-group balances, this month's spend and this month's savings.
+   *
+   * Replaces the per-group loop in the Dashboard (about 3-4 sequential queries per
+   * group) with a fixed number of round-trips regardless of group count. Figures
+   * match the previous screen logic exactly (see buildDashboardSummary).
+   *
+   * Throws if a member/expense/settlement/split query fails, so totals are never
+   * computed from partial data.
+   */
+  async getDashboardData(userId: string): Promise<DashboardSummary> {
+    const empty: DashboardSummary = {
+      groups: [],
+      groupBalances: {},
+      totalMonthSpend: 0,
+      netOwed: 0,
+      netOwe: 0,
+      totalSavedMonth: 0,
+    };
+    if (!isSupabaseConfigured || !supabase || !userId) return empty;
+
+    // Strict reads: a failed groups/savings query must surface as an error, not
+    // as "no groups" / "nothing saved".
+    const [userGroups, savings] = await Promise.all([
+      fetchGroupsForUser(userId),
+      fetchSavingsForUser(userId),
+    ]);
+
+    // Reuse the fetched groups; this mutates/extends userGroups in place.
+    // Best-effort, as before: a failure here is logged and the dashboard still loads.
+    await this.ensureMonthlyPersonalGroup(userId, userGroups);
+
+    if (userGroups.length === 0) {
+      return buildDashboardSummary({
+        userId,
+        groups: [],
+        memberRows: [],
+        expenses: [],
+        settlements: [],
+        splits: [],
+        savings,
+      });
+    }
+
+    const groupIds = userGroups.map((g) => g.id);
+
+    const [memberRows, expenses, settlements] = await Promise.all([
+      fetchAllRows<MemberRow & { id: string }>(() =>
+        supabase!
+          .from('group_members')
+          .select('id, group_id, users(*)')
+          .in('group_id', groupIds)
+          .order('id', { ascending: true })
+      ),
+      fetchAllRows<Expense>(() =>
+        supabase!
+          .from('expenses')
+          .select('*')
+          .in('group_id', groupIds)
+          .order('date', { ascending: false })
+          .order('id', { ascending: true })
+      ),
+      fetchAllRows<Settlement>(() =>
+        supabase!
+          .from('settlements')
+          .select('*')
+          .in('group_id', groupIds)
+          .order('date', { ascending: false })
+          .order('id', { ascending: true })
+      ),
+    ]);
+
+    const splits = await fetchSplitsForExpenses(expenses.map((e) => e.id));
+
+    return buildDashboardSummary({
+      userId,
+      groups: userGroups,
+      memberRows,
+      expenses,
+      settlements,
+      splits,
+      savings,
+    });
+  },
+
+  async getSavings(userId: string, opts?: ReadOptions): Promise<Saving[]> {
+    if (!isSupabaseConfigured || !supabase) return [];
+    return withFallback('Error fetching savings:', opts, [], () => fetchSavingsForUser(userId));
   },
 
   async addSaving(savingData: Omit<Saving, 'id'>): Promise<Saving> {
@@ -479,23 +696,16 @@ export const DBService = {
     return data as Saving;
   },
 
-  // ==========================================
-  // BUDGETS SERVICES
-  // ==========================================
-  async getBudgets(userId: string): Promise<Budget[]> {
+  async getBudgets(userId: string, opts?: ReadOptions): Promise<Budget[]> {
     if (!isSupabaseConfigured || !supabase) return [];
-    try {
-      const { data, error } = await supabase
+    return withFallback('Error fetching budgets:', opts, [], async () => {
+      const { data, error } = await supabase!
         .from('budgets')
         .select('*')
         .eq('user_id', userId);
-
       if (error) throw error;
       return (data || []) as Budget[];
-    } catch (e) {
-      console.error('Error fetching budgets:', e);
-      return [];
-    }
+    });
   },
 
   async saveBudget(budgetData: Omit<Budget, 'id'>): Promise<Budget> {
@@ -529,25 +739,60 @@ export const DBService = {
   // ==========================================
   // CUSTOM CATEGORIES
   // ==========================================
+  /**
+   * Default + custom categories. Cached for CATEGORIES_TTL_MS; concurrent callers
+   * share one request. On failure returns the last good list (which includes
+   * custom categories) or, failing that, the defaults; failures are not cached.
+   * Each call returns a new array, so callers may mutate their copy safely.
+   */
   async getCategories(): Promise<Category[]> {
-    if (!isSupabaseConfigured || !supabase) return DEFAULT_CATEGORIES;
-    try {
-      const { data, error } = await supabase.from('categories').select('*');
-      if (error) throw error;
-      
-      const defaultIds = new Set(DEFAULT_CATEGORIES.map(c => c.id));
-      const customCats = (data || [])
-        .filter(c => !defaultIds.has(c.id))
-        .map(c => ({
-          ...c,
-          is_custom: true
-        })) as Category[];
-      
-      return [...DEFAULT_CATEGORIES, ...customCats];
-    } catch (e) {
-      console.error('Error fetching categories:', e);
-      return DEFAULT_CATEGORIES;
+    if (categoriesCache && Date.now() - categoriesCachedAt < CATEGORIES_TTL_MS) {
+      return [...categoriesCache];
     }
+    if (!isSupabaseConfigured || !supabase) return DEFAULT_CATEGORIES;
+    if (categoriesInFlight) return categoriesInFlight.then((list) => [...list]);
+
+    const generation = categoriesGeneration;
+    const request: Promise<Category[]> = (async () => {
+      try {
+        const { data, error } = await supabase!.from('categories').select('*');
+        if (error) throw error;
+
+        const defaultIds = new Set(DEFAULT_CATEGORIES.map((c) => c.id));
+        const customCats = (data || [])
+          .filter((c: any) => !defaultIds.has(c.id))
+          .map((c: any) => ({
+            ...c,
+            is_custom: true,
+          })) as Category[];
+
+        const list = [...DEFAULT_CATEGORIES, ...customCats];
+        // Don't overwrite a cache that was updated/invalidated while we were fetching
+        if (generation === categoriesGeneration) {
+          categoriesCache = list;
+          categoriesCachedAt = Date.now();
+        }
+        return list;
+      } catch (e) {
+        console.error('Error fetching categories:', e);
+        return categoriesCache ? [...categoriesCache] : DEFAULT_CATEGORIES;
+      }
+    })();
+
+    categoriesInFlight = request;
+    // `request` never rejects (errors resolve to a fallback list above)
+    request.then(() => {
+      if (categoriesInFlight === request) categoriesInFlight = null;
+    });
+    return request.then((list) => [...list]);
+  },
+
+  /** Drops the category cache so the next getCategories call refetches. */
+  invalidateCategoriesCache(): void {
+    categoriesCache = null;
+    categoriesCachedAt = 0;
+    categoriesInFlight = null;
+    categoriesGeneration++;
   },
 
   async addCustomCategory(name: string, iconEmoji: string): Promise<Category> {
@@ -568,7 +813,15 @@ export const DBService = {
     const { data, error } = await supabase.from('categories').insert([newCategory]).select().single();
     if (error) throw error;
 
-    return { ...data, is_custom: true } as Category;
+    const created = { ...data, is_custom: true } as Category;
+    // Show the new category immediately, and stop any fetch that started before
+    // the insert from replacing this list with a stale one.
+    categoriesGeneration++;
+    categoriesInFlight = null;
+    if (categoriesCache) {
+      categoriesCache = [...categoriesCache.filter((c) => c.id !== created.id), created];
+    }
+    return created;
   },
 
   // ==========================================

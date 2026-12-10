@@ -17,6 +17,8 @@ This guide explains how to set up a self-hosted or managed Supabase database to 
 4. Copy the entire contents of `schema.sql` and paste it into the Supabase SQL editor.
 5. Click the **Run** button to execute the script. This will create all the necessary tables, indexes, and insert the default category records.
 
+> **Upgrading an existing database?** `schema.sql` only describes the latest full schema. If your database was created from an older version, run the scripts in `src/database/migrations/` in order instead (they are idempotent, so re-running them is safe).
+
 ## 3. Set Up Environment Variables
 
 To connect your React Native application to Supabase, you must configure the environment variables:
