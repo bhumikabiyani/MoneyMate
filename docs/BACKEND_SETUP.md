@@ -17,9 +17,9 @@ passwords, so there is no email sender to run.
 
 | Environment | Used by | Supabase | Firebase / Google Cloud | EAS environment / channel |
 |---|---|---|---|---|
-| Local development | developers | local stack (`supabase start`, Docker) | `moneymate` | `development` |
-| Beta (closed beta) | testers, preview builds | hosted project `money-mate` | `moneymate` | `preview` |
-| Production | Play Store users | reuses `money-mate` until launch, then a new `moneymate-prod` project | `moneymate` | `production` |
+| Local development | developers | local stack (`supabase start`, Docker) | `money-mate-3a330` | `development` |
+| Beta (closed beta) | testers, preview builds | hosted project `money-mate` | `money-mate-3a330` | `preview` |
+| Production | Play Store users | reuses `money-mate` until launch, then a new `moneymate-prod` project | `money-mate-3a330` | `production` |
 
 One hosted Supabase project is enough for the beta (Free tier). Before the public
 launch we create a separate production project, so test data never mixes with real
@@ -36,7 +36,7 @@ team accounts, not personal ones, wherever the service allows it.
 | Supabase organization (v1) | bhumikabiyani's Org | bhumikabiyani | — |
 | Supabase project (v1, live) | `moneymate` (`mjlnzmbhuwpdjmhufwdx`), Mumbai | bhumikabiyani | Serves the current v1 app and its data. **Not used by v2: never link, push config or run migrations against it.** |
 | Supabase project (beta) | `money-mate` (`wlvewgfjyyirmmqtzqbb`), Mumbai (`ap-south-1`) | `infra` org | Database password and secret/service-role key: password manager only. Publishable (anon) key: EAS env vars |
-| Firebase / Google Cloud project | `moneymate` | _to fill_ | `google-services.json`: EAS file env var `GOOGLE_SERVICES_JSON`. FCM V1 service-account key: EAS credentials |
+| Firebase / Google Cloud project | `money-mate` (project id `money-mate-3a330`) | vjsujal | `google-services.json`: EAS file env var `GOOGLE_SERVICES_JSON`. FCM V1 service-account key: EAS credentials |
 | Firebase Android app | package `com.moneymate.app` | (in the Firebase project) | — |
 | Google OAuth clients | Web client "MoneyMate Supabase"; Android client(s) per signing key | (in the Google Cloud project) | Web client secret: Supabase dashboard and password manager only. Client IDs are public |
 | Expo / EAS project | `@sujalvj/moneymate-app`, project id `d88a7db5-739f-4eeb-92ae-b3f63e07c2ab` | `sujalvj` | EAS env vars and credentials |
@@ -137,7 +137,8 @@ manager, never into the app, EAS env vars or this repo.
 
 ## 5. Firebase (push notifications; also the Google Cloud project for sign-in)
 
-1. In the Firebase console create the project `moneymate` (Analytics off). This
+1. In the Firebase console create the project (ours is `money-mate`, id
+   `money-mate-3a330`; Analytics off). This
    also creates the Google Cloud project that holds the sign-in clients (§6).
 2. Add an Android app with package `com.moneymate.app`. Download its
    `google-services.json`. Keep it out of git (it is in `.gitignore`); for local
@@ -157,8 +158,8 @@ manager, never into the app, EAS env vars or this repo.
 
 ## 6. Google sign-in (Google Cloud OAuth)
 
-All in the Google Cloud console of the `moneymate` project
-(<https://console.cloud.google.com>, project picker → `moneymate`).
+All in the Google Cloud console of the same project
+(<https://console.cloud.google.com>, project picker → `money-mate`).
 
 1. **Google Auth Platform → Branding / Audience** (OAuth consent screen):
    - User type **External**; app name `MoneyMate`; support and developer contact
