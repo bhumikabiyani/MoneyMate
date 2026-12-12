@@ -27,7 +27,7 @@ describe('Expo app config', () => {
   });
 
   test('app identity: one id for Android and iOS, matching the Firebase placeholder; own slug', () => {
-    assert.equal(appJson.android.package, 'com.bhumikabiyani.moneymate');
+    assert.equal(appJson.android.package, 'com.moneymate.app');
     assert.equal(appJson.ios.bundleIdentifier, appJson.android.package);
     const example = JSON.parse(read('google-services.json.example'));
     assert.equal(example.client[0].client_info.android_client_info.package_name, appJson.android.package);

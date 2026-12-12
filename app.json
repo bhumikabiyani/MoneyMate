@@ -9,10 +9,10 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "bundleIdentifier": "com.bhumikabiyani.moneymate"
+      "bundleIdentifier": "com.moneymate.app"
     },
     "android": {
-      "package": "com.bhumikabiyani.moneymate",
+      "package": "com.moneymate.app",
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "backgroundColor": "#0B2B33",
