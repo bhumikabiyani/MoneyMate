@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(24);
+select plan(25);
 
 insert into auth.users (id) values
   ('aaaaaaaa-1111-4111-8111-111111111111'),
@@ -62,6 +62,8 @@ update public.profiles set deleted_at = now() where id = 'bbbbbbbb-2222-4222-822
 set local role authenticated;
 select is((select count(*) from public.spaces), 0::bigint, 'deleted caller loses space reads');
 select is((select count(*) from public.push_tokens), 0::bigint, 'deleted caller loses private reads');
+select throws_ok('select public.get_my_profile()', 'MM001', 'not_authenticated',
+  'deleted caller cannot load their full profile through the RPC');
 select throws_ok($$ insert into public.budgets(user_id, category_id, monthly_limit) values (auth.uid(), 'food', 20) $$,
   '42501', null, 'deleted caller cannot write a budget');
 select throws_ok($$ select public.create_space('New', 'family') $$,

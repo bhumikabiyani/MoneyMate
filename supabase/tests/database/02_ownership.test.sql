@@ -4,7 +4,7 @@
 --   O = owner, D = admin, M = member, X = outsider, all in shared space S.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(31);
+select plan(37);
 
 insert into auth.users (id, email) values
   ('0a000000-0000-4000-8000-000000000001', 'o@example.test'),
@@ -37,6 +37,13 @@ select throws_ok($$ select public.leave_space((select id from s)) $$, 'MM001', '
 -- ---------------------------------------------------------------- personal spaces
 set local role authenticated;
 select pg_temp.as_user('0a000000-0000-4000-8000-000000000001');
+create temp table personal on commit drop as select id from public.spaces where type = 'personal';
+select throws_ok(
+  $$ select public.change_role((select id from personal), auth.uid(), 'admin') $$,
+  'MM006', 'personal_space_restricted', 'personal space roles are fixed');
+select throws_ok(
+  $$ select public.remove_member((select id from personal), auth.uid()) $$,
+  'MM006', 'personal_space_restricted', 'personal space ownership cannot be removed');
 select throws_ok(
   $$ select public.leave_space((select id from public.spaces where type = 'personal' and created_by = '0a000000-0000-4000-8000-000000000001')) $$,
   'MM006', 'personal_space_restricted', 'cannot leave a personal space');
@@ -63,6 +70,24 @@ with u as (update public.spaces set name = 'Mine now' where id = (select id from
 select is((select count(*)::int from u), 0, 'member cannot rename the space');
 
 -- ---------------------------------------------------------------- admin
+-- Restore the original memberships after checking admin boundaries.
+savepoint admin_cases;
+select pg_temp.as_user('0a000000-0000-4000-8000-000000000001');
+select public.change_role((select id from s), '0e000000-0000-4000-8000-000000000001', 'admin');
+select pg_temp.as_user('0d000000-0000-4000-8000-000000000001');
+select throws_ok($$ select public.remove_member((select id from s), '0e000000-0000-4000-8000-000000000001') $$,
+  'MM003', 'forbidden_role', 'admin cannot remove another admin');
+select pg_temp.as_user('0a000000-0000-4000-8000-000000000001');
+select public.change_role((select id from s), '0e000000-0000-4000-8000-000000000001', 'member');
+select pg_temp.as_user('0d000000-0000-4000-8000-000000000001');
+select lives_ok($$ select public.remove_member((select id from s), '0e000000-0000-4000-8000-000000000001') $$,
+  'admin can remove an ordinary member');
+select is((select status::text from public.space_members where space_id = (select id from s)
+  and user_id = '0e000000-0000-4000-8000-000000000001'), 'removed', 'admin removal retains the historical record');
+select pg_temp.as_user('0e000000-0000-4000-8000-000000000001');
+select is((select count(*) from public.spaces where id = (select id from s)), 0::bigint,
+  'admin removal revokes access immediately');
+rollback to admin_cases;
 select pg_temp.as_user('0d000000-0000-4000-8000-000000000001');
 select throws_ok($$ select public.change_role((select id from s), '0e000000-0000-4000-8000-000000000001', 'admin') $$, 'MM003', 'forbidden_role', 'admin cannot change roles');
 select throws_ok($$ select public.remove_member((select id from s), '0a000000-0000-4000-8000-000000000001') $$, 'MM003', 'forbidden_role', 'admin cannot remove the owner');
