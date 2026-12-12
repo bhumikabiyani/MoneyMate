@@ -146,9 +146,9 @@ manager, never into the app, EAS env vars or this repo.
    builds put it in the project root.
 3. Store it in EAS for each environment (file variable, secret):
    ```bash
-   eas env:create --environment preview --name GOOGLE_SERVICES_JSON --type file --value ./google-services.json --visibility secret
+   eas env:set --name GOOGLE_SERVICES_JSON --type file --value ./google-services.json --visibility secret --environment development --environment preview --environment production
    ```
-   Repeat for `development` and `production`. `app.config.js` uses it at build time.
+   `app.config.js` uses it at build time.
 4. Project Settings → Service accounts → generate a new private key (JSON). Upload
    it to EAS as the **FCM V1** key, then delete the downloaded file:
    ```bash
@@ -212,6 +212,11 @@ Per environment (`development`, `preview`, `production`), see
 | `EXPO_PUBLIC_SUPABASE_ANON_KEY` | string / sensitive | the project's publishable key |
 | `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` | string / plaintext | the Web OAuth client ID (public) |
 | `GOOGLE_SERVICES_JSON` | file / secret | the Firebase Android config |
+
+Set with `eas env:set` (`env:create` is deprecated), e.g.
+`eas env:set --name EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID --value <id> --type string --visibility plaintext --environment development --environment preview --environment production`.
+Leave out `--value` for the publishable key so it's prompted for, not saved in
+shell history. All four are set in all three environments (as of 2026-12-12).
 
 For `development`, the URL and key can also point at a developer's local stack
 through their own `.env` instead.
