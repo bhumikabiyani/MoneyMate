@@ -102,7 +102,7 @@ team members' addresses, so testers wouldn't get their codes. Before inviting
 testers, set up a custom SMTP sender (Project Settings → Authentication → SMTP),
 for example Resend, Brevo or Amazon SES, with a sender like
 `MoneyMate <no-reply@…>` on a domain we control. Then raise the "emails sent per
-hour" rate limit to fit the beta (e.g. 100/hour). Record the provider in §2.
+hour" rate limit to fit the beta (`config.jsonc` sets 100/hour; `supabase config push` applies it). Record the provider in §2.
 
 ### 4.4 API keys for the app
 Project Settings → API Keys: the app uses the **publishable** key (it's public by
