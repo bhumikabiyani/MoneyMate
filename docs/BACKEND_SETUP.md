@@ -29,8 +29,9 @@ team accounts, not personal ones, wherever the service allows it.
 
 | Resource | Name / id | Owner account | Where its secrets live |
 |---|---|---|---|
-| Supabase organization | MoneyMate | _to fill_ | — |
-| Supabase project (beta) | `moneymate-beta`, region Mumbai (`ap-south-1`) (proposed) | _to fill_ | Database password and secret/service-role key: password manager only. Publishable (anon) key: EAS env vars |
+| Supabase organization | bhumikabiyani's Org (`whxmfsacdgshjitouumz`) | bhumikabiyani | — |
+| Supabase project (v1, live) | `moneymate` (`mjlnzmbhuwpdjmhufwdx`), Mumbai | bhumikabiyani | Serves the current v1 app and its data. **Not used by v2: never link, push config or run migrations against it.** |
+| Supabase project (beta) | `moneymate-beta`, Mumbai (`ap-south-1`) | bhumikabiyani's Org | Database password and secret/service-role key: password manager only. Publishable (anon) key: EAS env vars |
 | Firebase project | `moneymate` | _to fill_ | `google-services.json`: EAS file env var `GOOGLE_SERVICES_JSON`. FCM V1 service-account key: EAS credentials |
 | Firebase Android app | package `com.bhumikabiyani.moneymate` | (in the Firebase project) | — |
 | Expo / EAS project | `@sujalvj/moneymate-app`, project id `d88a7db5-739f-4eeb-92ae-b3f63e07c2ab` | `sujalvj` | EAS env vars and credentials |
@@ -74,8 +75,9 @@ arrive with #3. Until then the local database has no MoneyMate tables;
 ## 4. Hosted beta project (Supabase)
 
 ### 4.1 Create it
-1. In the Supabase dashboard, create the **MoneyMate** organization (if it doesn't
-   exist) and a project named `moneymate-beta` in Mumbai (`ap-south-1`).
+1. In the Supabase dashboard, in **bhumikabiyani's Org**, create a project named
+   `moneymate-beta` in Mumbai (`ap-south-1`). Don't reuse the existing `moneymate`
+   project: it holds the live v1 data.
 2. Generate the database password with the password manager and store it there.
 3. Link the CLI (asks for the password; nothing is written to the repo):
    ```bash
