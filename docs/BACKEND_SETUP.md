@@ -40,6 +40,7 @@ team accounts, not personal ones, wherever the service allows it.
 | Firebase Android app | package `com.moneymate.app` | (in the Firebase project) | — |
 | Google OAuth clients | Web client "MoneyMate Supabase"; Android client(s) per signing key | (in the Google Cloud project) | Web client secret: Supabase dashboard and password manager only. Client IDs are public |
 | Expo / EAS project | `@sujalvj/moneymate-app`, project id `d88a7db5-739f-4eeb-92ae-b3f63e07c2ab` | `sujalvj` | EAS env vars and credentials |
+| EAS Android keystore | `MoneyMateProd` (default for all profiles), `com.moneymate.app`, SHA-1 `D9:37:68:81:41:1D:00:85:CD:F2:A0:3F:B5:14:4F:56:D4:ED:DB:0B` | `sujalvj` (on EAS) | The keystore itself stays on EAS; the fingerprint is public. An unused keystore for the old id `com.bhumikabiyani.moneymate` also exists on EAS |
 
 ## 3. Local development
 
