@@ -53,7 +53,7 @@ Push notifications require an Expo Application Services (EAS) Project ID.
 For Android standalone APKs:
 
 1. Create a project in [Firebase Console](https://console.firebase.google.com/).
-2. Add an Android app with package name `com.bhumikabiyani.moneymate` (from `app.json`; use your own if you fork the app).
+2. Add an Android app with package name `com.moneymate.app` (from `app.json`; use your own if you fork the app).
 3. Download `google-services.json` and place it in the project root (refer to `google-services.json.example`).
 4. In Firebase Console, go to Project Settings -> Cloud Messaging and upload your FCM Server Key to Expo via:
    ```bash
