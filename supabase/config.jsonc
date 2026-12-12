@@ -233,8 +233,7 @@
 
     "rate_limit": {
       // Number of emails that can be sent per hour. Requires auth.email.smtp to be enabled.
-      // Pushed to the hosted project by `supabase config push`; sized for the closed beta.
-      "email_sent": 100,
+      "email_sent": 2,
       // Number of SMS messages that can be sent per hour. Requires auth.sms to be enabled.
       "sms_sent": 30,
       // Number of anonymous sign-ins that can be made per hour per IP address. Requires enable_anonymous_sign_ins = true.
@@ -259,12 +258,13 @@
     "email": {
       // Allow/disallow the email provider. When false, users can't sign up or sign in with email.
       // To block new signups only, set enable_signup = false under [auth] instead.
-      "enabled": true,
+      // Off: MoneyMate signs in with Google only (docs/API_CONTRACT.md §1). Tests create users
+      // with the admin API instead.
+      "enabled": false,
       // If enabled, a user will be required to confirm any email change on both the old, and new email
       // addresses. If disabled, only the new email is required to confirm.
       "double_confirm_changes": true,
       // If enabled, users need to confirm their email address before signing in.
-      // On: the first sign-in code also confirms the address.
       "enable_confirmations": true,
       // If enabled, users will need to reauthenticate or have logged in recently to change their password.
       "secure_password_change": false,
@@ -272,11 +272,9 @@
       // they signed in with a one-time password, magic link, or recovery link.
       // "require_current_password": true,
       // Controls the minimum amount of time that must pass before sending another signup confirmation or password reset email.
-      // Sign-in is by email one-time code (docs/API_CONTRACT.md §1). One code per minute per user.
       "max_frequency": "60s",
       // Number of characters used in the email OTP.
       "otp_length": 6,
-      // Codes expire after 10 minutes.
       "otp_expiry": 600,
 
       // Use a production-ready SMTP server
@@ -290,17 +288,6 @@
       //   "sender_name": "Admin"
       // },
 
-      // Emails carry the 6-digit code (not a link) for both new and returning users.
-      "template": {
-        "confirmation": {
-          "subject": "Your MoneyMate sign-in code",
-          "content_path": "./supabase/templates/otp_code.html"
-        },
-        "magic_link": {
-          "subject": "Your MoneyMate sign-in code",
-          "content_path": "./supabase/templates/otp_code.html"
-        }
-      },
 
       // Uncomment to customize notification email template
       // "notification": {
@@ -392,6 +379,21 @@
     // `discord`, `facebook`, `github`, `gitlab`, `google`, `keycloak`, `linkedin_oidc`, `notion`, `twitch`,
     // `twitter`, `x`, `slack_oidc`, `spotify`, `workos`, `zoom`.
     "external": {
+      // The only sign-in method. The app uses native Google Sign-In and passes the ID token to
+      // supabase.auth.signInWithIdToken (docs/API_CONTRACT.md §1, docs/BACKEND_SETUP.md §5).
+      // Values come from supabase/.env (gitignored); see docs/BACKEND_SETUP.md §3.
+      "google": {
+        "enabled": true,
+        // The Web OAuth client ID (the ID tokens' audience), then any extra client IDs, comma-separated.
+        "client_id": "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID)",
+        // DO NOT commit your OAuth provider secret to git.
+        "secret": "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET)",
+        "redirect_uri": "",
+        "url": "",
+        // Android ID tokens carry no nonce. iOS (later) needs this on.
+        "skip_nonce_check": false,
+        "email_optional": false
+      },
       "apple": {
         "enabled": false,
         "client_id": "",

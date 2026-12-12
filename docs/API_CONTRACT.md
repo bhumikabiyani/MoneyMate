@@ -22,8 +22,16 @@ RLS and the signup trigger; #5 implements the expense and settlement RPCs.
 
 ## 1. Key decisions
 
-1. **Identity: Supabase Auth with an email one-time code** (no passwords) for the
-   beta. `profiles.id` is the `auth.users.id`. Device ids are no longer identity.
+1. **Identity: Supabase Auth with Google sign-in only** (no email codes, no
+   passwords). The app uses native Google Sign-In
+   (`@react-native-google-signin/google-signin`) and hands the ID token to
+   `supabase.auth.signInWithIdToken({ provider: 'google', token })`. Google has
+   already verified the email address. `profiles.id` is the `auth.users.id`.
+   Device ids are no longer identity. Consequences we accept for the beta:
+   - People without a Google account can't use MoneyMate.
+   - Android only. Before an iOS release, App Store guideline 4.8 requires
+     **Sign in with Apple** next to Google; that's a separate issue.
+   - Needs a native build (not an OTA update) the first time it ships.
 2. **Fresh start for existing users.** Beta users sign up again; v1 data
    (`users`, `groups`, …) is not migrated. The legacy tables and
    `src/database/schema.sql` stay untouched for old builds. The on-device Expense
@@ -442,9 +450,10 @@ Sujal, blocked by #3, blocks #13); it is not part of #6.
   6. De-identify the profile: `display_name = null`, `avatar` back to the default,
      `usage_intent = null`, `deleted_at = now()`.
   7. After the transaction commits, delete the `auth.users` row with the admin
-     API. The profile stays (no foreign key), so every expense, split and
-     settlement in shared spaces keeps its `paid_by` / `user_id` and other members'
-     balances don't change.
+     API (this also removes the linked Google identity). The app then calls
+     `GoogleSignin.revokeAccess()` and signs out. The profile stays (no foreign
+     key), so every expense, split and settlement in shared spaces keeps its
+     `paid_by` / `user_id` and other members' balances don't change.
 - If step 7 fails, the call returns an error and is safe to repeat: steps 1–6 are
   no-ops the second time.
 - **Errors:** `confirmation_required` 400.
@@ -503,7 +512,8 @@ active member. All list reads keep the Phase 1 paging (`fetchAllRows`), chunked
 ### Auth and onboarding (#8, #9)
 | Step | Reads | Writes |
 |---|---|---|
-| Sign in / sign up | — | `supabase.auth.signInWithOtp({ email })`, `verifyOtp` |
+| Sign in / sign up | — | `GoogleSignin.signIn()` → `supabase.auth.signInWithIdToken({ provider: 'google', token: idToken })`. Cancel and "no Google account on device" are normal outcomes, not errors |
+| Sign out / switch account | — | `supabase.auth.signOut()` and `GoogleSignin.signOut()`, so the account picker shows next time |
 | Decide onboarding vs app | `profiles` (own) `onboarding_completed_at` | — |
 | Profile step | — | `profiles` update `display_name`, `avatar` |
 | "How will you use MoneyMate?" | — | `profiles.usage_intent`; for partner/family/roommates `create_space(name, kind)` |
