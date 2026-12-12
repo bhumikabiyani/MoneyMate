@@ -1,6 +1,6 @@
 // GENERATED FILE — do not edit by hand.
-// Source: supabase/drafts/schema_v2.sql (schema v2 draft, issue #2).
-// Regenerate with: supabase/drafts/gen-types.sh
+// Source: supabase/migrations/* (schema v2).
+// Regenerate with: supabase/scripts/gen-types.sh
 
 export type Json = string | number | boolean | null | {
     [key: string]: Json | undefined;
@@ -132,14 +132,16 @@ export type Database = {
                 };
                 Relationships: [
                     {
-                        foreignKeyName: "expense_splits_expense_id_fkey";
+                        foreignKeyName: "expense_splits_expense_space_fkey";
                         columns: [
-                            "expense_id"
+                            "expense_id",
+                            "space_id"
                         ];
                         isOneToOne: false;
                         referencedRelation: "expenses";
                         referencedColumns: [
-                            "id"
+                            "id",
+                            "space_id"
                         ];
                     },
                     {
@@ -779,21 +781,24 @@ export type Database = {
                     isSetofReturn: false;
                 };
             };
-            "dearmor": {
-                Args: {
-                    "": string;
-                };
-                Returns: string;
-            };
-            "gen_random_uuid": {
+            "get_my_profile": {
                 Args: Record<PropertyKey, never>;
-                Returns: string;
-            };
-            "gen_salt": {
-                Args: {
-                    "": string;
+                Returns: {
+                    "avatar": string;
+                    "created_at": string;
+                    "deleted_at": string | null;
+                    "display_name": string | null;
+                    "id": string;
+                    "onboarding_completed_at": string | null;
+                    "updated_at": string;
+                    "usage_intent": Database["public"]['Enums']["usage_intent"] | null;
                 };
-                Returns: string;
+                SetofOptions: {
+                    from: "*";
+                    to: "profiles";
+                    isOneToOne: true;
+                    isSetofReturn: false;
+                };
             };
             "leave_space": {
                 Args: {
@@ -813,11 +818,12 @@ export type Database = {
                     "invited_role": Database["public"]['Enums']["member_role"];
                 }[];
             };
-            "pgp_armor_headers": {
+            "register_push_token": {
                 Args: {
-                    "": string;
+                    "p_platform": Database["public"]['Enums']["push_platform"];
+                    "p_token": string;
                 };
-                Returns: Record<string, unknown>[];
+                Returns: undefined;
             };
             "remove_member": {
                 Args: {

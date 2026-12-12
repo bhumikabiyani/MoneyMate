@@ -1,20 +1,8 @@
--- =============================================================================
--- MoneyMate schema v2 — DRAFT (issue #2)
--- =============================================================================
--- This file is the agreed data model from docs/API_CONTRACT.md, written as SQL
--- so `src/types/database.ts` can be generated from it (see gen-types.sh).
---
--- It is NOT a migration. Issue #3 turns it into versioned migrations under
--- supabase/migrations/ and adds the RLS policies, helper functions and the
--- signup trigger. Issue #5 implements create_expense / update_expense /
--- create_settlement. Until then every function below is a stub with the final
--- signature that raises `not implemented`.
---
--- Rules for changing it: change docs/API_CONTRACT.md in the same PR, rerun
--- supabase/drafts/gen-types.sh, and get the other developer's review.
--- =============================================================================
+-- Schema v2 (issue #3): types, tables, constraints and indexes.
+-- Source of truth for the data model described in docs/API_CONTRACT.md §2–§3.
+-- Access rules, triggers and RPCs follow in the next migrations.
 
-create extension if not exists pgcrypto;
+create extension if not exists pgcrypto with schema extensions;
 
 -- -----------------------------------------------------------------------------
 -- Enums
@@ -250,71 +238,3 @@ create table public.push_tokens (
 );
 
 create index push_tokens_user on public.push_tokens (user_id);
-
--- -----------------------------------------------------------------------------
--- RPCs — final signatures; bodies are stubs until #3 / #5 implement them.
--- Errors use the SQLSTATE codes listed in docs/API_CONTRACT.md (MM001...).
--- -----------------------------------------------------------------------------
-
-create function public.create_space(p_name text, p_kind public.space_kind)
-returns public.spaces language plpgsql security definer set search_path = '' as $$
-begin raise exception 'not implemented'; end $$;
-
-create function public.leave_space(p_space_id uuid)
-returns void language plpgsql security definer set search_path = '' as $$
-begin raise exception 'not implemented'; end $$;
-
-create function public.remove_member(p_space_id uuid, p_user_id uuid)
-returns void language plpgsql security definer set search_path = '' as $$
-begin raise exception 'not implemented'; end $$;
-
-create function public.change_role(p_space_id uuid, p_user_id uuid, p_role public.member_role)
-returns public.space_members language plpgsql security definer set search_path = '' as $$
-begin raise exception 'not implemented'; end $$;
-
-create function public.list_space_invitations(p_space_id uuid)
-returns table (
-  id uuid,
-  invited_role public.member_role,
-  created_by uuid,
-  created_at timestamptz,
-  expires_at timestamptz
-) language plpgsql security definer set search_path = '' as $$
-begin raise exception 'not implemented'; end $$;
-
-create function public.create_expense(
-  p_space_id uuid,
-  p_title text,
-  p_amount numeric,
-  p_paid_by uuid,
-  p_category_id text,
-  p_date timestamptz,
-  p_splits jsonb,
-  p_client_request_id uuid,
-  p_notes text default null,
-  p_source public.expense_source default 'manual'
-) returns public.expenses language plpgsql security definer set search_path = '' as $$
-begin raise exception 'not implemented'; end $$;
-
-create function public.update_expense(
-  p_expense_id uuid,
-  p_title text,
-  p_amount numeric,
-  p_paid_by uuid,
-  p_category_id text,
-  p_date timestamptz,
-  p_splits jsonb,
-  p_notes text default null
-) returns public.expenses language plpgsql security definer set search_path = '' as $$
-begin raise exception 'not implemented'; end $$;
-
-create function public.create_settlement(
-  p_space_id uuid,
-  p_paid_by uuid,
-  p_paid_to uuid,
-  p_amount numeric,
-  p_date timestamptz,
-  p_client_request_id uuid,
-  p_note text default null
-) returns public.settlements language plpgsql security definer set search_path = '' as $$
-begin raise exception 'not implemented'; end $$;

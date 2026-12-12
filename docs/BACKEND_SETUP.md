@@ -86,9 +86,24 @@ After `supabase link`, the CLI pins the hosted service versions in
 exist yet (we hit this with `postgrest:v17.1`), delete that one pin, e.g.
 `rm supabase/.temp/rest-version`, and start again.
 
-Migrations (`supabase/migrations/`) and local seed data (`supabase/seed.sql`)
-arrive with #3. Until then the local database has no MoneyMate tables;
-`supabase start` warns that `seed.sql` is missing, which is expected.
+### 3.1 Database: migrations, seed, tests
+
+The schema lives in `supabase/migrations/` (tables, access rules, triggers,
+membership RPCs, built-in categories). `supabase/seed.sql` adds synthetic local
+data: three users (Asha, Ben, Chen) and a shared space "Flat 4B". They can't
+sign in; sign in with your own Google account to get a real user.
+
+```bash
+supabase db reset                 # rebuild the local database: migrations, then seed.sql
+supabase test db                  # pgTAP tests in supabase/tests/database/
+supabase db lint --level warning  # must print "No schema errors found"
+supabase/scripts/gen-types.sh     # regenerate src/types/database.ts after a schema change
+```
+
+New migration: `supabase migration new <name>`, write the SQL, then run all four
+commands above. Every new table needs `enable row level security`, explicit
+grants to `authenticated` (nothing to `anon`), and policies.
+`00_structure.test.sql` fails if a table has RLS off or `anon` has any grant.
 
 ## 4. Hosted beta project (Supabase)
 
