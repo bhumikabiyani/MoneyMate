@@ -93,6 +93,8 @@ Match `supabase/config.jsonc`:
 | Email OTP length / expiry | 6 digits / 600 seconds |
 | Passwords | Not used by the app (leave the provider default) |
 | Anonymous sign-ins | Off |
+| Data API → "Grant API access to new tables automatically" | Off (migrations grant access explicitly) |
+| "Enable RLS on new tables automatically" | On |
 | URL Configuration → Site URL | `moneymateapp://auth/callback` |
 | URL Configuration → Redirect URLs | `moneymateapp://auth/callback` only (no `localhost`, no wildcards) |
 | Emails → Templates → "Confirm signup" and "Magic Link" | Subject "Your MoneyMate sign-in code", body from `supabase/templates/otp_code.html` (shows `{{ .Token }}`, no link) |
