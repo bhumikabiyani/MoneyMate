@@ -15,8 +15,8 @@ manager. `.env.example` lists variable names only.
 | Environment | Used by | Supabase | Firebase | EAS environment / channel |
 |---|---|---|---|---|
 | Local development | developers | local stack (`supabase start`, Docker) | the beta Firebase project | `development` |
-| Beta (closed beta) | testers, preview builds | hosted project `moneymate-beta` | `moneymate` | `preview` |
-| Production | Play Store users | reuses `moneymate-beta` until launch, then a new `moneymate-prod` project | `moneymate` | `production` |
+| Beta (closed beta) | testers, preview builds | hosted project `money-mate` | `moneymate` | `preview` |
+| Production | Play Store users | reuses `money-mate` until launch, then a new `moneymate-prod` project | `moneymate` | `production` |
 
 One hosted Supabase project is enough for the beta (Free tier). Before the public
 launch we create a separate production project, so test data never mixes with real
@@ -29,9 +29,10 @@ team accounts, not personal ones, wherever the service allows it.
 
 | Resource | Name / id | Owner account | Where its secrets live |
 |---|---|---|---|
-| Supabase organization | bhumikabiyani's Org (`whxmfsacdgshjitouumz`) | bhumikabiyani | — |
+| Supabase organization (v2) | `infra` (Free) | vjsujal | — |
+| Supabase organization (v1) | bhumikabiyani's Org | bhumikabiyani | — |
 | Supabase project (v1, live) | `moneymate` (`mjlnzmbhuwpdjmhufwdx`), Mumbai | bhumikabiyani | Serves the current v1 app and its data. **Not used by v2: never link, push config or run migrations against it.** |
-| Supabase project (beta) | `moneymate-beta`, Mumbai (`ap-south-1`) | bhumikabiyani's Org | Database password and secret/service-role key: password manager only. Publishable (anon) key: EAS env vars |
+| Supabase project (beta) | `money-mate` (`wlvewgfjyyirmmqtzqbb`), Mumbai (`ap-south-1`) | `infra` org | Database password and secret/service-role key: password manager only. Publishable (anon) key: EAS env vars |
 | Firebase project | `moneymate` | _to fill_ | `google-services.json`: EAS file env var `GOOGLE_SERVICES_JSON`. FCM V1 service-account key: EAS credentials |
 | Firebase Android app | package `com.bhumikabiyani.moneymate` | (in the Firebase project) | — |
 | Expo / EAS project | `@sujalvj/moneymate-app`, project id `d88a7db5-739f-4eeb-92ae-b3f63e07c2ab` | `sujalvj` | EAS env vars and credentials |
@@ -68,6 +69,11 @@ the values from `supabase status`:
   from a phone on the same Wi-Fi.
 - `EXPO_PUBLIC_SUPABASE_ANON_KEY`: the `PUBLISHABLE_KEY`.
 
+After `supabase link`, the CLI pins the hosted service versions in
+`supabase/.temp/`. If `supabase start` then fails to pull an image that doesn't
+exist yet (we hit this with `postgrest:v17.1`), delete that one pin, e.g.
+`rm supabase/.temp/rest-version`, and start again.
+
 Migrations (`supabase/migrations/`) and local seed data (`supabase/seed.sql`)
 arrive with #3. Until then the local database has no MoneyMate tables;
 `supabase start` warns that `seed.sql` is missing, which is expected.
@@ -75,17 +81,24 @@ arrive with #3. Until then the local database has no MoneyMate tables;
 ## 4. Hosted beta project (Supabase)
 
 ### 4.1 Create it
-1. In the Supabase dashboard, in **bhumikabiyani's Org**, create a project named
-   `moneymate-beta` in Mumbai (`ap-south-1`). Don't reuse the existing `moneymate`
-   project: it holds the live v1 data.
+1. In the Supabase dashboard, in the **infra** organization, create the project
+   (ours is `money-mate`) in Mumbai (`ap-south-1`): untick "Grant API access to new
+   tables automatically", tick "Enable RLS on new tables automatically". Don't reuse
+   the v1 `moneymate` project in bhumikabiyani's Org: it holds the live v1 data.
 2. Generate the database password with the password manager and store it there.
 3. Link the CLI (asks for the password; nothing is written to the repo):
    ```bash
    supabase link --project-ref <project-ref>
    ```
 
-### 4.2 Auth settings (Authentication in the dashboard)
-Match `supabase/config.jsonc`:
+### 4.2 Auth settings
+Apply them from `supabase/config.jsonc` instead of clicking through the dashboard:
+
+```bash
+supabase config push    # shows the diff and asks before changing anything
+```
+
+The table below is what that sets, for checking in the dashboard (Authentication):
 
 | Setting | Value |
 |---|---|
