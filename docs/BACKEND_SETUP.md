@@ -271,3 +271,84 @@ git grep -n -i 'finance-management' -- ':!docs/BACKEND_SETUP.md'
 
 Sign-in check on a preview build: a Google account signs in, a profile row is
 created, the session survives a restart, sign-out shows the account picker again.
+
+## 10. Invitations and push delivery (#6)
+
+### Local checks
+
+Use a disposable seeded stack for these tests. The smoke test creates two
+synthetic Auth accounts and a shared space. It uses local admin-generated
+links and needs no real Google login or Expo credentials. Network access
+for the smoke test is restricted to loopback.
+
+```sh
+supabase start
+supabase test db
+python3 supabase/tests/rpc_races.py
+npx --yes deno@2.9.9 check supabase/functions/*/index.ts supabase/tests/edge_smoke.ts
+npx --yes deno@2.9.9 test supabase/tests/functions
+supabase functions serve
+```
+
+From another terminal in the same checkout, pipe local keys directly to
+the smoke test. Do not print, save or share the status JSON.
+
+```sh
+supabase status -o json | npx --yes deno@2.9.9 run \
+  --allow-env=SUPABASE_URL,SUPABASE_ANON_KEY,SUPABASE_SERVICE_ROLE_KEY \
+  --allow-net=127.0.0.1 supabase/tests/edge_smoke.ts
+```
+
+This exercises all five served routes, then runs the notification handler
+against real local Auth and PostgREST with an in-memory Expo replacement.
+The notification test retries the same expense and checks one submission.
+
+### Hosted rollout
+
+1. Verify the selected project. Apply migrations through
+   `20261212150000_edge_functions.sql` before deploying. The four
+   `edge_*` RPCs are service-only. Keep gateway JWT verification enabled.
+2. Confirm the runtime supplies `SUPABASE_URL`, `SUPABASE_ANON_KEY` and
+   `SUPABASE_SERVICE_ROLE_KEY`. Store a unique random 32-byte hex value
+   as the `PUSH_RECEIPT_SECRET` function secret. Set `EXPO_ACCESS_TOKEN`
+   if Expo push access security is enabled. Keep FCM credentials in EAS.
+   Never put privileged keys in the app, repository or logs.
+3. Deploy the five functions with `supabase functions deploy`. Leave the
+   client switch to #11 and #12. Verify the invite link on a test device
+   and check a notification with two test accounts before rollout.
+4. Configure the receipt schedule below. Without it, only immediate
+   Expo errors are processed. An accepted ticket does not confirm delivery.
+
+### Delayed Expo receipts
+
+Enable Supabase Cron and pg_net. In Vault, store the project URL without
+a trailing slash as `mm_project_url`, the legacy **anon JWT** as
+`mm_anon_jwt`, and the same scheduler secret as `mm_receipt_secret`.
+Only trusted operators should have access to Vault and HTTP request logs.
+Rotate the function secret and its Vault copy together. Run the following
+in the target project's SQL editor after verifying the Vault entries.
+
+```sql
+select cron.schedule('mm-push-receipts', '*/5 * * * *', $job$
+  select net.http_post(
+    url := (select decrypted_secret from vault.decrypted_secrets where name = 'mm_project_url')
+           || '/functions/v1/notify-space',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'mm_anon_jwt'),
+      'x-receipt-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'mm_receipt_secret')
+    ),
+    body := '{}'::jsonb,
+    timeout_milliseconds := 30000
+  );
+$job$);
+```
+
+The worker returns only a processed count. It checks up to 1,000 tickets
+per run beginning 15 minutes after submission. Missing receipts become
+eligible again after five minutes. Tickets age out after 24 hours.
+Check the HTTP response status as well as the Cron job status. A 401
+indicates a credential mismatch. A 503 leaves the batch eligible for
+another check. The worker never resends a notification. See
+[Expo delivery receipts](https://docs.expo.dev/push-notifications/sending-notifications/)
+and [Supabase scheduling](https://supabase.com/docs/guides/functions/schedule-functions).

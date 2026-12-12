@@ -234,7 +234,8 @@ only member; membership operations on personal spaces are rejected (`MM006`).
 | Add custom category | ✅ | ✅ | ✅ | ❌ |
 | Rename space, change kind | ✅ | ✅ | ❌ | ❌ |
 | Archive / unarchive space | ✅ | ✅ | ❌ | ❌ |
-| Create, list, revoke invitations | ✅ | ✅ | ❌ | ❌ |
+| Invite members, list and revoke invitations | ✅ | ✅ | ❌ | ❌ |
+| Invite admins | ✅ | ❌ | ❌ | ❌ |
 | Remove a member | ✅ (anyone but self) | ✅ (members only) | ❌ | ❌ |
 | Change a role to admin/member | ✅ | ❌ | ❌ | ❌ |
 | Transfer ownership (`change_role` to `owner`) | ✅ | ❌ | ❌ | ❌ |
@@ -303,10 +304,10 @@ test checks this).
 
 ## 6. RPCs (Postgres functions, called with `supabase.rpc`)
 
-Definer functions bypass RLS, so each one must call `private.require_user()`
+Client-facing definer functions bypass RLS, so each one must call `private.require_user()`
 before touching data.
 
-All RPCs require a signed-in user with an active profile (`MM001` otherwise), run as `SECURITY DEFINER`
+All app RPCs require a signed-in user with an active profile (`MM001` otherwise), run as `SECURITY DEFINER`
 with `search_path = ''`, and run in one transaction. Signatures are final; the
 generated types are in `Database['public']['Functions']`.
 
@@ -406,7 +407,13 @@ Edge Functions must verify the caller has an active profile before using the
 service role. Only `account-delete` may resume a failed Auth deletion for the
 same verified user after de-identification.
 
-All functions take and return JSON, require the user's JWT
+The four `edge_*` database functions are restricted to the service role even
+though type generation lists them. The HTTP handlers obtain the caller ID
+from Auth, read the active profile under the user’s RLS policies, and pass
+that ID to the database. The database rechecks authorization under lock.
+The internal receipt worker uses a separate scheduler secret (BACKEND_SETUP.md).
+
+All app-facing functions take and return JSON, require the user's JWT
 (`Authorization: Bearer <access_token>`, sent automatically by
 `supabase.functions.invoke`), and return errors as:
 
@@ -416,19 +423,30 @@ All functions take and return JSON, require the user's JWT
 
 `code` values are the lower-case names from §8. Functions never return push
 tokens, invitation hashes or notification bodies of other users, and never log
-them.
+them. Malformed inputs return `invalid_input` (400), unsupported methods
+return `method_not_allowed` (405) and upstream failures return `unavailable`
+(503). The platform may reject invalid JWTs before the handler with HTTP 401.
 
 ### `invite-create`
-- **Who:** owner/admin of a shared space. Rate limit: 20 per space per hour.
+- **Who:** Owners may invite admins or members. Admins may invite members only. Shared spaces allow 20 creations per rolling hour.
 - **Request:** `{ "space_id": "uuid", "role": "member" | "admin", "expires_in_hours"?: 1-168 (default 72) }`
 - **Response 200:** `{ "invitation_id": "uuid", "link": "moneymateapp://invite/<token>", "code": "ABCD-2345", "expires_at": "ISO" }`
 - The token (32 random bytes, base64url) and the 8-character code are returned
-  once and only their SHA-256 hashes are stored. Single use.
+  once and only their SHA-256 hashes are stored. Codes use uppercase letters
+  excluding I/O and digits 2–9. Lookup accepts lowercase and an optional
+  hyphen, then hashes the eight uppercase characters. Both secrets redeem
+  the same single-use invitation.
 - **Errors:** `not_member` 403, `forbidden_role` 403, `personal_space_restricted` 409, `space_archived` 409, `rate_limited` 429.
 
 ### `invite-preview`
 Needed by the accept confirm screen (#11) to show what the user is joining before
-accepting. **Not in #6's scope yet: add it there.**
+accepting. The token or code determines the space and role. Sending both
+or including a space or role override returns `invalid_input`. Preview and
+accept share 30 lookups per user per rolling hour, including failed lookups.
+Both reject archived spaces (`space_archived`, 409). An invitation issued
+before the caller left or was removed cannot be used to rejoin. A new
+invitation can reactivate the membership. Losing permission to grant the
+invited role revokes pending invitations for that role.
 - **Who:** any signed-in user. Rate limit: 30 per user per hour.
 - **Request:** `{ "token": "..." }` or `{ "code": "ABCD-2345" }`
 - **Response 200:** `{ "space_name": "...", "space_kind": "family", "invited_by": { "display_name": "...", "avatar": "..." }, "role": "member", "member_count": 3, "expires_at": "ISO" }`
@@ -443,7 +461,7 @@ accepting. **Not in #6's scope yet: add it there.**
 - **Errors:** as `invite-preview`.
 
 ### `invite-revoke`
-- **Who:** owner/admin of the invitation's space.
+- **Who:** owner/admin of the invitation's space, including archived spaces. Limit of 30 attempts per user per rolling hour (`rate_limited`, 429).
 - **Request:** `{ "invitation_id": "uuid" }`
 - **Response 200:** `{ "revoked": true }` (also when it was already revoked)
 - **Errors:** `not_member` 403, `forbidden_role` 403, `invitation_invalid` 404, `invitation_used` 410.
@@ -456,7 +474,10 @@ accepting. **Not in #6's scope yet: add it there.**
   space, builds the title and body on the server, and sends to every other active
   member's tokens through the Expo Push API. Tokens that come back
   `DeviceNotRegistered` are deleted. Notification `data` is `{ "spaceId": "uuid" }`
-  (the app opens that space on tap).
+  (the app opens that space on tap). The caller is excluded. Lock-screen
+  text identifies only the event type. `sent` counts successful Expo tickets.
+  Check both immediate errors and delayed receipts before removing stale
+  registrations. A refreshed or reassigned registration survives old errors.
 - **Errors:** `not_member` 403, `entity_not_found` 404, `rate_limited` 429.
 - The app calls it after a successful `create_expense` / `create_settlement` and
   ignores its errors (a failed push never fails the save).
@@ -547,6 +568,8 @@ RPCs raise these as the SQLSTATE (`error.code` in supabase-js), with the name as
 | `MM031` | `member_not_found` | Target user isn't an active member |
 | `MM032` | `invalid_role` | Role change not allowed (e.g. to owner by a non-owner) |
 | `MM040` | `invalid_input` | Name/title/note empty or too long, or another bad argument |
+| — | `unavailable` | Unexpected handler or upstream failure |
+| — | `method_not_allowed` | Only POST is supported |
 | — | `entity_not_found` | (`notify-space`) expense/settlement not in that space |
 | — | `confirmation_required` | (`account-delete`) missing confirmation |
 
@@ -641,7 +664,8 @@ codes, idempotency, and what it returns.
 
 - [ ] `create_space`, `leave_space`, `remove_member`, `change_role`, `list_space_invitations`
 - [ ] `create_expense`, `update_expense`, `create_settlement`
-- [ ] `invite-create`, `invite-preview`, `invite-accept`, `invite-revoke`, `notify-space`, `account-delete`
+- [x] `invite-create`, `invite-preview`, `invite-accept`, `invite-revoke`, `notify-space`
+- [ ] `account-delete` (#15)
 - [ ] Every screen need from #9, #10, #11, #12 is covered in §9
 - [ ] Ownership rule (§4), account deletion (§7) and notification dedup (§7) agreed
 - [ ] `src/types/database.ts` regenerated and `npm run typecheck` passes
