@@ -121,6 +121,12 @@ for example Resend, Brevo or Amazon SES, with a sender like
 `MoneyMate <no-reply@…>` on a domain we control. Then raise the "emails sent per
 hour" rate limit to fit the beta (`config.jsonc` sets 100/hour; `supabase config push` applies it). Record the provider in §2.
 
+On the Free plan Supabase also refuses custom email templates until a custom
+SMTP sender is set. Until then the hosted project sends its default emails, which
+contain a link, not the 6-digit code, so **code sign-in on the hosted project
+only works after this step.** Once SMTP is configured, run `supabase config push`
+again to apply the templates.
+
 ### 4.4 API keys for the app
 Project Settings → API Keys: the app uses the **publishable** key (it's public by
 design; RLS protects the data). The **secret / service-role** key bypasses RLS:
