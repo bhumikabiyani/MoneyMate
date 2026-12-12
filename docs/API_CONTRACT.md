@@ -426,7 +426,7 @@ app never sees the response; the retry with the same `client_request_id` returns
 the same expense; `notify-space` is called twice; exactly one push is sent.
 
 ### `account-delete`
-Needed for the beta data-deletion path (#13). **Needs its own issue** (owner:
+Needed for the beta data-deletion path (#13). Implemented in **#15** (owner:
 Sujal, blocked by #3, blocks #13); it is not part of #6.
 - **Who:** the signed-in user, for themselves only.
 - **Request:** `{ "confirm": "DELETE" }`
@@ -571,7 +571,7 @@ These come out of the contract review and should be copied into the issues.
 | #6 | `invite-preview` in scope; `notify-space` claims `notified_at` before sending; test for a lost response followed by a retried save (exactly one push). |
 | #10 | UI offers no "edit settlement" (delete and record again); a sole owner's "Leave" explains that the space will be archived; an owner with other members must transfer ownership before leaving. |
 | #11 | Transfer ownership flow (`change_role` to `owner`); "Deleted user" shown for de-identified profiles in member lists. |
-| New: account deletion | `account-delete` as specified in §7 with its four required tests. Owner: Sujal; blocked by #3; blocks #13. |
+| #15 (account deletion) | `account-delete` as specified in §7 with its four required tests. Owner: Sujal; blocked by #3; blocks #13. |
 | #13 | Ownership transfer followed by deletion of the old owner's account; a retried Expense Inbox save produces one expense and one push. |
 
 ## Review checklist (for the PR)
