@@ -132,14 +132,16 @@ export type Database = {
                 };
                 Relationships: [
                     {
-                        foreignKeyName: "expense_splits_expense_id_fkey";
+                        foreignKeyName: "expense_splits_expense_space_fkey";
                         columns: [
-                            "expense_id"
+                            "expense_id",
+                            "space_id"
                         ];
                         isOneToOne: false;
                         referencedRelation: "expenses";
                         referencedColumns: [
-                            "id"
+                            "id",
+                            "space_id"
                         ];
                     },
                     {
@@ -779,6 +781,25 @@ export type Database = {
                     isSetofReturn: false;
                 };
             };
+            "get_my_profile": {
+                Args: Record<PropertyKey, never>;
+                Returns: {
+                    "avatar": string;
+                    "created_at": string;
+                    "deleted_at": string | null;
+                    "display_name": string | null;
+                    "id": string;
+                    "onboarding_completed_at": string | null;
+                    "updated_at": string;
+                    "usage_intent": Database["public"]['Enums']["usage_intent"] | null;
+                };
+                SetofOptions: {
+                    from: "*";
+                    to: "profiles";
+                    isOneToOne: true;
+                    isSetofReturn: false;
+                };
+            };
             "leave_space": {
                 Args: {
                     "p_space_id": string;
@@ -796,6 +817,13 @@ export type Database = {
                     "id": string;
                     "invited_role": Database["public"]['Enums']["member_role"];
                 }[];
+            };
+            "register_push_token": {
+                Args: {
+                    "p_platform": Database["public"]['Enums']["push_platform"];
+                    "p_token": string;
+                };
+                Returns: undefined;
             };
             "remove_member": {
                 Args: {
