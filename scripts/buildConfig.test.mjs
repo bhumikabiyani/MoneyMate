@@ -41,7 +41,7 @@ describe('Expo app config', () => {
     assert.equal(appJson.splash, undefined, 'top-level splash is rejected by SDK 57');
     const [, opts] = appJson.plugins.find((p) => Array.isArray(p) && p[0] === 'expo-splash-screen');
     assert.equal(opts.image, './assets/splash-icon.png');
-    assert.equal(opts.backgroundColor, '#E6F4FE');
+    assert.equal(opts.backgroundColor, '#0B2B33');
     assert.equal(opts.resizeMode, 'contain');
     assert.ok(fs.existsSync(path.join(ROOT, opts.image)));
   });
