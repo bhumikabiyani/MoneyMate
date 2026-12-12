@@ -4,19 +4,20 @@ Status: **draft for review** (issue #2). Owner: Sujal. Reviewer: Bhumika.
 
 This document fixes the data model and the API between the app and the backend
 for the closed beta, so backend (#3–#7) and frontend (#8–#12) work can run in
-parallel. If something here changes, change it in a PR that also updates
-`supabase/drafts/schema_v2.sql` and regenerates `src/types/database.ts`
-(`supabase/drafts/gen-types.sh`), and get the other developer's review.
+parallel. If something here changes, change it in a PR that also adds a
+migration under `supabase/migrations/` and regenerates `src/types/database.ts`
+(`supabase/scripts/gen-types.sh`), and get the other developer's review.
 
 | Artifact | Path |
 |---|---|
 | This contract | `docs/API_CONTRACT.md` |
-| Schema draft (source of the types) | `supabase/drafts/schema_v2.sql` |
+| Schema, access rules, RPCs (source of the types) | `supabase/migrations/*` |
+| Database tests (pgTAP, `supabase test db`) | `supabase/tests/database/*` |
 | Generated types | `src/types/database.ts` |
-| Type generation script | `supabase/drafts/gen-types.sh` |
+| Type generation script | `supabase/scripts/gen-types.sh` |
 
-The draft SQL is not a migration. #3 turns it into `supabase/migrations/*`, adds
-RLS and the signup trigger; #5 implements the expense and settlement RPCs.
+#3 implemented the schema, RLS, the signup trigger and the membership RPCs; #5
+implements the expense and settlement RPCs (stubs until then).
 
 ---
 
@@ -195,7 +196,7 @@ erDiagram
 
 ## 3. Tables
 
-Full column definitions, checks and indexes are in `supabase/drafts/schema_v2.sql`.
+Full column definitions, checks and indexes are in `supabase/migrations/20261212130000_schema_v2_tables.sql`.
 Notes that matter to the app:
 
 | Table | Replaces | Notes |
@@ -269,9 +270,11 @@ row of this table.
 ## 5. Table access rules (RLS, implemented in #3)
 
 "Member" below means an **active** member of the row's space. Every table has RLS
-enabled; nothing is readable without a signed-in user. Helper functions
-(`is_space_member(space_id)`, `space_role(space_id)`) are `SECURITY DEFINER` with
-`search_path = ''`.
+enabled; nothing is readable without a signed-in user (`anon` has no grants).
+Helper functions (`private.is_space_member(space_id)`,
+`private.space_role(space_id)`, `private.can_see_profile(id)`) are
+`SECURITY DEFINER` with `search_path = ''`, in a `private` schema the Data API
+doesn't expose.
 
 | Table | select | insert | update | delete |
 |---|---|---|---|---|

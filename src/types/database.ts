@@ -1,6 +1,6 @@
 // GENERATED FILE — do not edit by hand.
-// Source: supabase/drafts/schema_v2.sql (schema v2 draft, issue #2).
-// Regenerate with: supabase/drafts/gen-types.sh
+// Source: supabase/migrations/* (schema v2).
+// Regenerate with: supabase/scripts/gen-types.sh
 
 export type Json = string | number | boolean | null | {
     [key: string]: Json | undefined;
@@ -779,22 +779,6 @@ export type Database = {
                     isSetofReturn: false;
                 };
             };
-            "dearmor": {
-                Args: {
-                    "": string;
-                };
-                Returns: string;
-            };
-            "gen_random_uuid": {
-                Args: Record<PropertyKey, never>;
-                Returns: string;
-            };
-            "gen_salt": {
-                Args: {
-                    "": string;
-                };
-                Returns: string;
-            };
             "leave_space": {
                 Args: {
                     "p_space_id": string;
@@ -812,12 +796,6 @@ export type Database = {
                     "id": string;
                     "invited_role": Database["public"]['Enums']["member_role"];
                 }[];
-            };
-            "pgp_armor_headers": {
-                Args: {
-                    "": string;
-                };
-                Returns: Record<string, unknown>[];
             };
             "remove_member": {
                 Args: {
