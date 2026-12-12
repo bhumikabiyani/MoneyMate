@@ -407,7 +407,7 @@ Edge Functions must verify the caller has an active profile before using the
 service role. Only `account-delete` may resume a failed Auth deletion for the
 same verified user after de-identification.
 
-The four `edge_*` database functions are restricted to the service role even
+The five `edge_*` database functions are restricted to the service role even
 though type generation lists them. The HTTP handlers obtain the caller ID
 from Auth, read the active profile under the user’s RLS policies, and pass
 that ID to the database. The database rechecks authorization under lock.
@@ -464,7 +464,9 @@ invited role revokes pending invitations for that role.
 - **Who:** owner/admin of the invitation's space, including archived spaces. Limit of 30 attempts per user per rolling hour (`rate_limited`, 429).
 - **Request:** `{ "invitation_id": "uuid" }`
 - **Response 200:** `{ "revoked": true }` (also when it was already revoked)
-- **Errors:** `not_member` 403, `forbidden_role` 403, `invitation_invalid` 404, `invitation_used` 410.
+- **Errors:** Missing invitations and those the caller cannot manage both
+  return `invitation_invalid` (404). An authorized manager receives
+  `invitation_used` (410) for an accepted link.
 
 ### `notify-space`
 - **Who:** active member of the space. Rate limit: 60 per user per hour.
@@ -478,6 +480,15 @@ invited role revokes pending invitations for that role.
   text identifies only the event type. `sent` counts successful Expo tickets.
   Check both immediate errors and delayed receipts before removing stale
   registrations. A refreshed or reassigned registration survives old errors.
+- The claim preserves the expense edit timestamp. The server resolves tokens
+  immediately before each batch of up to 100, rechecking both memberships
+  and the device owner and registration timestamp. It skips stale entries.
+  Delivery may still occur after a subsequent account change. On tap, check
+  space access under the current session before showing any data.
+- A lookup, transport or receipt-storage failure in one batch still allows
+  later batches to proceed. The function returns `unavailable` (503) after
+  processing the remaining batches. Some submissions may have succeeded.
+  The claim stays in place to prevent resending them.
 - **Errors:** `not_member` 403, `entity_not_found` 404, `rate_limited` 429.
 - The app calls it after a successful `create_expense` / `create_settlement` and
   ignores its errors (a failed push never fails the save).

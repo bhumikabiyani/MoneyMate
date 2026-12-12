@@ -38,7 +38,10 @@ select is(pg_temp.use_invite('c',2)->>'error','invitation_expired','expired link
 select is(pg_temp.use_invite('c',2,'preview')->>'error','invitation_expired','expired preview');
 create temp table link as select pg_temp.make('a',3)->'invitation_id' as id;
 select is(public.edge_invite(pg_temp.person('b'),'revoke',jsonb_build_object('invitation_id',id))->>'error',
-  'forbidden_role','member cannot revoke') from link;
+  'invitation_invalid','ordinary member cannot discover a link by revoking it') from link;
+select is(public.edge_invite(pg_temp.person('c'),'revoke',jsonb_build_object('invitation_id',id)),
+  public.edge_invite(pg_temp.person('c'),'revoke',jsonb_build_object('invitation_id',gen_random_uuid())),
+  'outsider sees identical responses for missing and inaccessible invitations') from link;
 select is(public.edge_invite(pg_temp.person('a'),'revoke',jsonb_build_object('invitation_id',id)),
   '{"revoked":true}'::jsonb,'revoke is idempotent') from link,generate_series(1,2);
 select is(pg_temp.use_invite('c',3)->>'error','invitation_revoked','cannot accept revoked link');
@@ -84,7 +87,34 @@ create temp table original as select pg_temp.save(key) as id from saved;
 select is((select pg_temp.save(key) from saved),(select id from original),'lost response retries return same expense');
 reset role;
 
+-- now() is constant within this test. Use a distinct prior edit time.
+update public.expenses set updated_at = '2020-01-01 UTC' where id = (select id from original);
 create temp table claim as select public.edge_claim_push(pg_temp.person('a'),pg_temp.flat(),'expense_created',id) as data from original;
+select is((select updated_at from public.expenses where id = (select id from original)),
+  '2020-01-01 UTC'::timestamptz,'notification claim preserves expense edit time');
+update public.expenses set title = 'Edited' where id = (select id from original);
+select is((select updated_at from public.expenses where id = (select id from original)),
+  now(),'expense edits still update the timestamp');
+select ok(not ((data#>'{devices,0}') ? 'token'),'claim does not cache device addresses') from claim;
+create function pg_temp.recheck() returns jsonb language sql as $$
+  select public.edge_push_batch(pg_temp.person('a'),pg_temp.flat(),data->'devices') from claim
+$$;
+select is(pg_temp.recheck()#>>'{0,token}','ExpoPushToken[b]','current registration resolves before send');
+savepoint before_changes;
+update public.push_tokens set last_seen_at=last_seen_at+interval '1 minute' where token='ExpoPushToken[b]';
+select is(pg_temp.recheck(),'[]'::jsonb,'skip refreshed registration');
+rollback to before_changes;
+update public.space_members set status='removed' where space_id=pg_temp.flat() and user_id=pg_temp.person('b');
+select is(pg_temp.recheck(),'[]'::jsonb,'skip recipient removed between claim and send');
+rollback to before_changes;
+update public.profiles set display_name=null,usage_intent=null,deleted_at=now() where id=pg_temp.person('a');
+select is(pg_temp.recheck(),'[]'::jsonb,'skip send after caller de-identification');
+rollback to before_changes;
+update public.profiles set deleted_at=null where id=pg_temp.person('c');
+update public.push_tokens set user_id=pg_temp.person('c') where token='ExpoPushToken[b]';
+select is(pg_temp.recheck(),'[]'::jsonb,'even another active member cannot inherit a queued registration');
+rollback to before_changes;
+release savepoint before_changes;
 select is(jsonb_array_length(data->'devices'),1,'exclude caller and deleted profile') from claim;
 select is(data#>>'{devices,0,user_id}',pg_temp.person('b')::text,'only active peer receives push') from claim;
 select is(public.edge_claim_push(pg_temp.person('a'),pg_temp.flat(),'expense_created',id),

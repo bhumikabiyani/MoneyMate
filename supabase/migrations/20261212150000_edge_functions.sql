@@ -69,7 +69,11 @@ begin
       sid := (p_input->>'space_id')::uuid;
     when 'revoke' then
       if not private.take_slot('revoke', p_actor, 30) then return '{"error":"rate_limited"}'::jsonb; end if;
-      select * into inv from public.space_invitations where id = (p_input->>'invitation_id')::uuid;
+      -- Avoid even locking another space for an inaccessible invitation.
+      select i.* into inv from public.space_invitations i
+        join public.space_members m on m.space_id = i.space_id and m.user_id = p_actor
+        where i.id = (p_input->>'invitation_id')::uuid
+          and m.status = 'active' and m.role in ('owner','admin');
       sid := inv.space_id;
     when 'preview', 'accept' then
       if not private.take_slot('redeem', p_actor, 30) then return '{"error":"rate_limited"}'::jsonb; end if;
@@ -90,7 +94,11 @@ begin
   perform 1 from public.profiles where id = p_actor and deleted_at is null for share;
   if not found then return '{"error":"not_authenticated"}'::jsonb; end if;
   select * into membership from public.space_members where space_id = sid and user_id = p_actor;
-  if p_action in ('create','revoke') then
+  -- Recheck after the lock in case the caller lost access while waiting.
+  if p_action = 'revoke' and (membership.status is distinct from 'active' or membership.role = 'member') then
+    return '{"error":"invitation_invalid"}'::jsonb;
+  end if;
+  if p_action = 'create' then
     if membership.status is distinct from 'active' then return '{"error":"not_member"}'::jsonb; end if;
     if membership.role = 'member' then return '{"error":"forbidden_role"}'::jsonb; end if;
   end if;
@@ -150,6 +158,13 @@ begin
 end;
 $$;
 
+-- An edit always writes the expense fields, including split-only edits.
+-- Claiming a push changes only notified_at and must preserve the edit time.
+drop trigger expenses_updated_at on public.expenses;
+create trigger expenses_updated_at
+  before update of title, amount, paid_by, category_id, date, notes on public.expenses
+  for each row execute function private.set_updated_at();
+
 create function public.edge_claim_push(p_actor uuid, p_space uuid, p_event text, p_entity uuid)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
@@ -175,7 +190,7 @@ begin
     else return '{"error":"invalid_input"}'::jsonb;
   end case;
   if claimed is null then return '{"already_notified":true}'::jsonb; end if;
-  select jsonb_agg(jsonb_build_object('id', t.id, 'token', t.token, 'user_id', t.user_id,
+  select jsonb_agg(jsonb_build_object('id', t.id, 'user_id', t.user_id,
                                       'last_seen_at', t.last_seen_at))
     into devices from public.push_tokens t
     join public.space_members m on m.user_id = t.user_id
@@ -183,6 +198,19 @@ begin
     where m.space_id = p_space and m.status = 'active' and t.user_id <> p_actor and p.deleted_at is null;
   return jsonb_build_object('already_notified', false, 'devices', coalesce(devices,'[]'));
 end;
+$$;
+
+-- Resolve addresses only for the current batch. Registrations can change
+-- owners, refresh or disappear while earlier batches are in flight.
+create function public.edge_push_batch(p_actor uuid, p_space uuid, p_devices jsonb)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'id', t.id, 'user_id', t.user_id, 'last_seen_at', t.last_seen_at, 'token', t.token
+  )), '[]'::jsonb)
+  from jsonb_to_recordset(p_devices) as d(id uuid, user_id uuid, last_seen_at timestamptz)
+  join public.push_tokens t on t.id = d.id and t.user_id = d.user_id and t.last_seen_at = d.last_seen_at
+  where t.user_id <> p_actor and private.active_participant(p_space, p_actor)
+    and private.active_participant(p_space, t.user_id);
 $$;
 
 -- No push tokens in the receipt queue. A registration can change owners or
@@ -238,6 +266,6 @@ $$;
 revoke all on private.edge_limits, private.push_receipts from public, anon, authenticated;
 revoke all on function private.take_slot(text,uuid,int), private.retire_invitations(),
   public.edge_invite(uuid,text,jsonb), public.edge_claim_push(uuid,uuid,text,uuid),
-  public.edge_push_results(jsonb), public.edge_due_receipts() from public, anon, authenticated;
+  public.edge_push_batch(uuid,uuid,jsonb), public.edge_push_results(jsonb), public.edge_due_receipts() from public, anon, authenticated;
 grant execute on function public.edge_invite(uuid,text,jsonb), public.edge_claim_push(uuid,uuid,text,uuid),
-  public.edge_push_results(jsonb), public.edge_due_receipts() to service_role;
+  public.edge_push_batch(uuid,uuid,jsonb), public.edge_push_results(jsonb), public.edge_due_receipts() to service_role;

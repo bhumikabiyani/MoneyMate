@@ -125,7 +125,7 @@ Deno.test("role, expiry, reuse, revoke and rate errors are sanitized", async () 
     ["accept", code, "invitation_used", 410],
     ["accept", code, "invitation_revoked", 410],
     ["accept", code, "rate_limited", 429],
-    ["revoke", { invitation_id: entity }, "not_member", 403],
+    ["revoke", { invitation_id: entity }, "invitation_invalid", 404],
     ["notify", event, "entity_not_found", 404],
     ["notify", event, "not_member", 403],
   ];
@@ -150,6 +150,7 @@ Deno.test("a retried save sends one push and exposes no token", async () => {
   let calls = 0, sent = 0;
   const deps: Partial<Services> = {
     rpc: (name, args) => {
+      if (name === "edge_push_batch") return Promise.resolve([device]);
       if (name === "edge_push_results") {
         check(!JSON.stringify(args).includes("private"));
         return Promise.resolve(null);
@@ -195,6 +196,7 @@ Deno.test("ticket batches and receipt cleanup are versioned", async () => {
       if (name === "edge_claim_push") {
         return Promise.resolve({ devices: Array(101).fill(device) });
       }
+      if (name === "edge_push_batch") return Promise.resolve(args.p_devices);
       for (const row of args.p_results as Data[]) {
         check(
           row.invalid && row.id === device.id &&
@@ -231,8 +233,86 @@ Deno.test("ticket batches and receipt cleanup are versioned", async () => {
 });
 Deno.test("upstream errors never echo raw secrets", async () => {
   const result = await request("notify", event, {
-    rpc: () => Promise.resolve({ devices: [device] }),
+    rpc: (name) =>
+      Promise.resolve(
+        name === "edge_push_batch" ? [device] : { devices: [device] },
+      ),
     expo: () => Promise.reject(Error(device.token)),
   });
   check(result.status === 503 && !(await result.text()).includes("private"));
+});
+
+for (const fault of ["validation", "timeout", "malformed", "receipts"]) {
+  Deno.test(
+    "later batch survives first batch " + fault + " failure without resending",
+    async () => {
+      let checks = 0, submissions = 0, recorded = 0, claimed = false;
+      const deps: Partial<Services> = {
+        rpc: (name, args) => {
+          if (name === "edge_claim_push") {
+            if (claimed) return Promise.resolve({ already_notified: true });
+            claimed = true;
+            return Promise.resolve({
+              devices: Array(101).fill({
+                id: device.id,
+                user_id: device.user_id,
+                last_seen_at: device.last_seen_at,
+              }),
+            });
+          }
+          if (name === "edge_push_batch") {
+            checks++;
+            check(
+              args.p_actor === actor && args.p_space === space &&
+                Array.isArray(args.p_devices),
+            );
+            check(args.p_devices.length === (checks === 1 ? 100 : 1));
+            if (checks === 1 && fault === "validation") {
+              return Promise.reject(Error("lookup failed"));
+            }
+            return Promise.resolve(args.p_devices.map(() => device));
+          }
+          check(name === "edge_push_results");
+          if (checks === 1 && fault === "receipts") {
+            return Promise.reject(Error("database failed"));
+          }
+          recorded += (args.p_results as Data[]).length;
+          return Promise.resolve(null);
+        },
+        expo: (_, batch) => {
+          check(Array.isArray(batch));
+          submissions += batch.length;
+          if (checks === 1 && fault === "timeout") {
+            return Promise.reject(Error(device.token));
+          }
+          if (checks === 1 && fault === "malformed") return Promise.resolve([]);
+          return Promise.resolve(
+            batch.map(() => ({ status: "ok", id: crypto.randomUUID() })),
+          );
+        },
+      };
+      const failed = await request("notify", event, deps);
+      check(
+        failed.status === 503 && !(await failed.text()).includes(device.token),
+      );
+      const retry = await request("notify", event, deps);
+      check(retry.ok && (await retry.json()).already_notified);
+      check(
+        checks === 2 && recorded === 1 &&
+          submissions === (fault === "validation" ? 1 : 101),
+      );
+    },
+  );
+}
+Deno.test("reassigned registration is skipped even when the claim originally included it", async () => {
+  let sent = false;
+  const res = await request("notify", event, {
+    rpc: (name) =>
+      Promise.resolve(name === "edge_claim_push" ? { devices: [device] } : []),
+    expo: () => {
+      sent = true;
+      return Promise.resolve([]);
+    },
+  });
+  check(res.ok && (await res.json()).sent === 0 && !sent);
 });

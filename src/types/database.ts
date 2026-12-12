@@ -802,6 +802,14 @@ export type Database = {
                 };
                 Returns: Json;
             };
+            "edge_push_batch": {
+                Args: {
+                    "p_actor": string;
+                    "p_devices": Json;
+                    "p_space": string;
+                };
+                Returns: Json;
+            };
             "edge_push_results": {
                 Args: {
                     "p_results": Json;

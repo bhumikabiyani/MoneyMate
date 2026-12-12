@@ -306,7 +306,7 @@ The notification test retries the same expense and checks one submission.
 ### Hosted rollout
 
 1. Verify the selected project. Apply migrations through
-   `20261212150000_edge_functions.sql` before deploying. The four
+   `20261212150000_edge_functions.sql` before deploying. The five
    `edge_*` RPCs are service-only. Keep gateway JWT verification enabled.
 2. Confirm the runtime supplies `SUPABASE_URL`, `SUPABASE_ANON_KEY` and
    `SUPABASE_SERVICE_ROLE_KEY`. Store a unique random 32-byte hex value

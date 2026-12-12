@@ -35,38 +35,58 @@ export async function notify(actor: string, body: Data, services: Services) {
     ? "A new expense was added."
     : "A new settlement was recorded.";
   let sent = 0;
-  const devices = claim.devices.filter((d) =>
-    typeof d.token === "string" &&
-    /^(Expo|Exponent)PushToken\[[\w-]+\]$/.test(d.token)
-  );
-  for (let start = 0; start < devices.length; start += 100) {
-    const batch = devices.slice(start, start + 100);
-    const tickets = await services.expo(
-      "send",
-      batch.map((d) => ({
-        to: d.token,
-        title: "MoneyMate",
-        body: text,
-        data: { spaceId: space_id },
-      })),
-    );
-    if (!Array.isArray(tickets) || tickets.length !== batch.length) {
-      throw Error();
-    }
-    const results: Data[] = [];
-    for (const [i, ticket] of tickets.entries()) {
-      const { id, user_id, last_seen_at } = batch[i];
-      if (ticket.status === "ok" && typeof ticket.id === "string") {
-        results.push({ id, user_id, last_seen_at, ticket: ticket.id });
-        sent++;
-      } else if (unregistered(ticket)) {
-        results.push({ id, user_id, last_seen_at, invalid: true });
+  let failed = false;
+  for (let start = 0; start < claim.devices.length; start += 100) {
+    try {
+      const current = await services.rpc("edge_push_batch", {
+        p_actor: actor,
+        p_space: space_id,
+        p_devices: claim.devices.slice(start, start + 100),
+      });
+      if (!Array.isArray(current)) throw Error();
+      const batch = current.filter((d) =>
+        typeof d.token === "string" &&
+        /^(Expo|Exponent)PushToken\[[\w-]+\]$/.test(d.token)
+      );
+      if (!batch.length) continue;
+      const tickets = await services.expo(
+        "send",
+        batch.map((d) => ({
+          to: d.token,
+          title: "MoneyMate",
+          body: text,
+          data: { spaceId: space_id },
+        })),
+      );
+      if (!Array.isArray(tickets) || tickets.length !== batch.length) {
+        throw Error();
       }
-    }
-    if (results.length) {
-      await services.rpc("edge_push_results", { p_results: results });
+      const results: Data[] = [];
+      for (const [i, ticket] of tickets.entries()) {
+        const { id, user_id, last_seen_at } = batch[i];
+        if (!object(ticket)) {
+          failed = true;
+          continue;
+        }
+        if (ticket.status === "ok" && typeof ticket.id === "string") {
+          results.push({ id, user_id, last_seen_at, ticket: ticket.id });
+          sent++;
+        } else if (unregistered(ticket)) {
+          results.push({ id, user_id, last_seen_at, invalid: true });
+        } else if (ticket.status !== "error") {
+          failed = true;
+        }
+      }
+      if (results.length) {
+        await services.rpc("edge_push_results", { p_results: results });
+      }
+    } catch {
+      // Never retry an ambiguous submission or expose upstream error text.
+      // Later batches still get their own eligibility check and send attempt.
+      failed = true;
     }
   }
+  if (failed) return failure("unavailable");
   return response({ sent, already_notified: false });
 }
 

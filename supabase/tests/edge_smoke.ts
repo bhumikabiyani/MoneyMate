@@ -45,6 +45,21 @@ const space = (await post(
 )).id;
 const invite = { space_id: space, role: "member" };
 const link = await post(fn + "invite-create", invite, a.access_token);
+const hidden = await post(
+  fn + "invite-revoke",
+  { invitation_id: link.invitation_id },
+  b.access_token,
+  404,
+);
+const missing = await post(
+  fn + "invite-revoke",
+  { invitation_id: crypto.randomUUID() },
+  b.access_token,
+  404,
+);
+if (JSON.stringify(hidden) !== JSON.stringify(missing)) {
+  throw Error("Revocation reveals inaccessible link");
+}
 await post(fn + "invite-preview", { code: link.code }, b.access_token);
 await post(
   fn + "invite-accept",
