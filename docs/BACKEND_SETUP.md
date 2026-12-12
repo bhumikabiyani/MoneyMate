@@ -166,7 +166,9 @@ All in the Google Cloud console of the same project
      email: a team address.
    - Scopes: only `openid`, `email`, `profile` (non-sensitive, so no Google
      security review).
-   - Authorized domain: `supabase.co`.
+   - Authorized domain: `<project-ref>.supabase.co` (`supabase.co` itself is refused
+     because it is a public suffix). Only the browser flow needs it; the native
+     Android flow works without it.
    - **Publish the app** ("In production"). In "Testing" only listed test users
      can sign in and their sessions expire after 7 days. Brand verification
      (logo on the consent screen) needs a privacy policy URL and can follow later.
