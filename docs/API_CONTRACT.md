@@ -54,12 +54,26 @@ RLS and the signup trigger; #5 implements the expense and settlement RPCs.
 10. **Removed members stay as rows** (`status = left | removed`) so old expenses
     still show their name and balances stay correct. Only `active` members can
     read or write a space.
+11. **Profiles are never deleted, only de-identified.** Shared financial records
+    (expenses, splits, settlements) always keep pointing at the profile of whoever
+    took part. Deleting an account clears the profile's name and avatar, sets
+    `deleted_at`, and deletes the auth user; the app shows "Deleted user". No
+    foreign key cascades from a profile, so nothing in a shared space disappears
+    with its creator. See §7 `account-delete`.
+12. **One owner rule.** A space with at least one active member has exactly one
+    active owner. A space with no active members has no owner and is archived.
+    See §4.
+13. **Settlements can't be edited in the beta.** A wrong settlement is deleted and
+    recorded again. Expenses can be edited (`update_expense`).
+14. **At most one "created" push per expense or settlement.** `notify-space`
+    claims `notified_at` on the row before sending, so a retried save never
+    notifies twice. See §7 `notify-space`.
 
 ## 2. Entity-relationship diagram
 
 ```mermaid
 erDiagram
-    AUTH_USERS ||--|| PROFILES : "id"
+    AUTH_USERS |o--|| PROFILES : "id (until account deletion)"
     PROFILES ||--|{ SPACE_MEMBERS : "user_id"
     SPACES ||--|{ SPACE_MEMBERS : "space_id"
     PROFILES ||--o{ SPACES : "created_by"
@@ -84,6 +98,7 @@ erDiagram
         text avatar
         usage_intent usage_intent
         timestamptz onboarding_completed_at
+        timestamptz deleted_at
     }
     SPACES {
         uuid id PK
@@ -130,6 +145,7 @@ erDiagram
         expense_source source
         uuid client_request_id
         uuid created_by FK
+        timestamptz notified_at
     }
     EXPENSE_SPLITS {
         uuid expense_id PK
@@ -145,6 +161,7 @@ erDiagram
         numeric amount
         timestamptz date
         uuid client_request_id
+        timestamptz notified_at
     }
     SAVINGS {
         uuid id PK
@@ -175,14 +192,14 @@ Notes that matter to the app:
 
 | Table | Replaces | Notes |
 |---|---|---|
-| `profiles` | `users` | Created by a trigger on `auth.users` with `display_name = null`. Onboarding (#9) fills `display_name`, `avatar`, `usage_intent`, then sets `onboarding_completed_at`. While it is null the app shows onboarding (resume). No `device_id`, no `push_token`. |
-| `spaces` | `groups` | `type` personal/shared, `kind` for shared only. `is_archived` is generated from `archived_at`. Personal spaces can't be archived. |
+| `profiles` | `users` | Created by a trigger on `auth.users` with `display_name = null`. Onboarding (#9) fills `display_name`, `avatar`, `usage_intent`, then sets `onboarding_completed_at`. While it is null the app shows onboarding (resume). No `device_id`, no `push_token`. Never deleted: `deleted_at` marks a de-identified profile (name and intent cleared); show it as "Deleted user". No foreign key to `auth.users`, so the auth user can be deleted while the profile stays. |
+| `spaces` | `groups` | `type` personal/shared, `kind` for shared only. `is_archived` is generated from `archived_at`. Personal spaces can't be archived. `created_by` is history only; control comes from `space_members.role`. |
 | `space_members` | `group_members` | Composite key `(space_id, user_id)`. `role` owner/admin/member, `status` active/left/removed. Exactly one active owner per space. |
 | `space_invitations` | — | Hashes only; no client access to the table (see §6). |
 | `categories` | `categories` | Built-ins have `space_id = null` (seeded with the current ids `food`, `online_grocery`, `offline_grocery`, `shopping`, `travel`, `entertainment`, `bills`, `health`, `home`, `other`). Custom categories belong to one space. Name unique per space, case-insensitive. |
-| `expenses` | `expenses` | `group_id` → `space_id`. New: `source` (`manual`/`inbox`), `client_request_id`, `created_by`, `updated_at`. |
+| `expenses` | `expenses` | `group_id` → `space_id`. New: `source` (`manual`/`inbox`), `client_request_id`, `created_by`, `updated_at`, `notified_at` (server-only). |
 | `expense_splits` | `expense_splits` | Key `(expense_id, user_id)`; carries `space_id` for RLS. `is_paid` is dropped (it was only set, never read; settlement status comes from settlements). |
-| `settlements` | `settlements` | `group_id` → `space_id`. New: `note`, `client_request_id`, `created_by`, `created_at`. `paid_by <> paid_to`. |
+| `settlements` | `settlements` | `group_id` → `space_id`. New: `note`, `client_request_id`, `created_by`, `created_at`, `notified_at` (server-only). `paid_by <> paid_to`. No edits in the beta. |
 | `savings` | `savings` | `category` → `category_id` (FK). Private to the owner. |
 | `budgets` | `budgets` | `category` → `category_id` (FK). One per user and category. Budgets apply across all of the user's spaces. |
 | `push_tokens` | `users.push_token` | One row per device token; a user can have several devices. |
@@ -200,8 +217,11 @@ only member; membership operations on personal spaces are rejected (`MM006`).
 |---|:-:|:-:|:-:|:-:|
 | Read space, members' profiles, expenses, splits, settlements, custom categories | ✅ | ✅ | ✅ | ❌ |
 | Add expense / settlement | ✅ | ✅ | ✅ | ❌ |
-| Edit or delete own expense / settlement | ✅ | ✅ | ✅ | ❌ |
-| Edit or delete someone else's expense / settlement | ✅ | ✅ | ❌ | ❌ |
+| Edit own expense | ✅ | ✅ | ✅ | ❌ |
+| Edit someone else's expense | ✅ | ✅ | ❌ | ❌ |
+| Delete own expense / settlement | ✅ | ✅ | ✅ | ❌ |
+| Delete someone else's expense / settlement | ✅ | ✅ | ❌ | ❌ |
+| Edit a settlement | ❌ not in the beta (delete and record again) | ❌ | ❌ | ❌ |
 | Add custom category | ✅ | ✅ | ✅ | ❌ |
 | Rename space, change kind | ✅ | ✅ | ❌ | ❌ |
 | Archive / unarchive space | ✅ | ✅ | ❌ | ❌ |
@@ -209,11 +229,34 @@ only member; membership operations on personal spaces are rejected (`MM006`).
 | Remove a member | ✅ (anyone but self) | ✅ (members only) | ❌ | ❌ |
 | Change a role to admin/member | ✅ | ❌ | ❌ | ❌ |
 | Transfer ownership (`change_role` to `owner`) | ✅ | ❌ | ❌ | ❌ |
-| Leave space | ✅ only after transferring ownership, or if alone | ✅ | ✅ | — |
+| Leave space | ✅ only if alone (the space is then archived), otherwise transfer ownership first | ✅ | ✅ | — |
 | Delete space | ❌ in the beta (archive instead) | ❌ | ❌ | ❌ |
 
 Archived spaces are read-only: creating, editing or deleting expenses and
 settlements fails with `MM005` until the space is unarchived.
+
+### Ownership rule
+
+For every shared space, at the end of every transaction:
+
+- **If it has at least one active member, it has exactly one active owner.**
+- **If it has no active members, it has no owner and is archived.** Its pending
+  invitations are revoked, its data is kept, and nobody can read, unarchive or
+  rejoin it (only active members can, and there are none). This is the only state
+  in which a space has zero owners.
+
+How each operation keeps the rule:
+
+| Operation | Owner with other active members | Owner who is the only active member | Admin / member |
+|---|---|---|---|
+| `leave_space` | ❌ `MM007` — transfer ownership first | ✅ membership → `left`, space archived, invitations revoked | ✅ membership → `left` |
+| `change_role(…, 'owner')` | ✅ target becomes owner, caller becomes admin, in one transaction | — (no one to transfer to) | ❌ `MM003` |
+| `remove_member` | Can remove anyone but themselves | — | Admins can remove members only |
+| `account-delete` | Ownership passes automatically to the longest-standing active admin, else the longest-standing active member (earliest `joined_at`, ties by `user_id`), then the user leaves | Space archived as for `leave_space` | User leaves as for `leave_space` |
+
+#3 enforces the rule with a deferred constraint trigger on `space_members` (the
+unique index alone only guarantees "at most one owner"), and its tests cover each
+row of this table.
 
 ## 5. Table access rules (RLS, implemented in #3)
 
@@ -224,19 +267,22 @@ enabled; nothing is readable without a signed-in user. Helper functions
 
 | Table | select | insert | update | delete |
 |---|---|---|---|---|
-| `profiles` | own row; profiles of anyone who has (or had) a membership row in a space where I am a member | trigger only | own row: `display_name`, `avatar`, `usage_intent`, `onboarding_completed_at` | ❌ (account deletion goes through `account-delete`) |
+| `profiles` | own row; profiles of anyone who has (or had) a membership row in a space where I am a member | trigger only | own row: `display_name`, `avatar`, `usage_intent`, `onboarding_completed_at` | ❌ never (`account-delete` de-identifies instead) |
 | `spaces` | spaces where I am a member | ❌ (personal: trigger; shared: `create_space`) | owner/admin of a shared space: `name`, `kind`, `archived_at` only | ❌ |
 | `space_members` | rows of spaces where I am a member | ❌ (RPCs and `invite-accept`) | ❌ (`change_role`, `remove_member`, `leave_space`) | ❌ |
 | `space_invitations` | ❌ (use `list_space_invitations`) | ❌ | ❌ | ❌ |
 | `categories` | built-ins (`space_id is null`) and custom categories of my spaces | member of `space_id`, `created_by = me` | ❌ | creator, or owner/admin of the space, if no expense, saving or budget uses it |
 | `expenses` | member | ❌ (`create_expense`) | ❌ (`update_expense`) | creator, or owner/admin; space not archived |
 | `expense_splits` | member | ❌ (RPCs) | ❌ (RPCs) | ❌ (cascades from the expense) |
-| `settlements` | member | ❌ (`create_settlement`) | ❌ | creator, or owner/admin; space not archived |
+| `settlements` | member | ❌ (`create_settlement`) | ❌ (no edits in the beta) | creator, or owner/admin; space not archived |
 | `savings` | own | own (`user_id = me`) | own | own |
 | `budgets` | own | own | own | own |
 | `push_tokens` | own | own | own (`last_seen_at`) | own |
 
-Column-level grants restrict the `update` columns listed above.
+Column-level grants restrict the `update` columns listed above. `notified_at` on
+`expenses` and `settlements` is never writable by clients. `savings` and
+`budgets` may only use a built-in category or a custom category of one of the
+user's spaces.
 
 ## 6. RPCs (Postgres functions, called with `supabase.rpc`)
 
@@ -249,7 +295,7 @@ generated types are in `Database['public']['Functions']`.
 | Function | Who | Does | Returns | Errors |
 |---|---|---|---|---|
 | `create_space(p_name text, p_kind space_kind)` | any user | Creates a shared space and makes the caller its owner | `spaces` row | `MM040` |
-| `leave_space(p_space_id uuid)` | member | Sets own membership to `left` | — | `MM002`, `MM006`, `MM007` |
+| `leave_space(p_space_id uuid)` | member | Sets own membership to `left`. If the caller was the last active member, archives the space and revokes its invitations (§4 ownership rule) | — | `MM002`, `MM006`, `MM007` |
 | `remove_member(p_space_id uuid, p_user_id uuid)` | owner/admin (§4) | Sets the member's status to `removed`; access is lost immediately | — | `MM002`, `MM003`, `MM006`, `MM031` |
 | `change_role(p_space_id uuid, p_user_id uuid, p_role member_role)` | owner | Changes a role. `p_role = owner` transfers ownership: the caller becomes `admin` | `space_members` row | `MM002`, `MM003`, `MM006`, `MM031`, `MM032` |
 | `list_space_invitations(p_space_id uuid)` | owner/admin | Pending (not accepted, not revoked, not expired) invitations, without secrets | `id, invited_role, created_by, created_at, expires_at` rows | `MM002`, `MM003` |
@@ -270,7 +316,7 @@ supabase.rpc('create_expense', {
 
 supabase.rpc('update_expense', {
   p_expense_id, p_title, p_amount, p_paid_by, p_category_id, p_date, p_splits, p_notes,
-}) // -> expenses row; replaces all splits
+}) // -> expenses row; replaces all splits; never sends a notification
 
 supabase.rpc('create_settlement', {
   p_space_id, p_paid_by, p_paid_to, p_amount, p_date, p_client_request_id, p_note,
@@ -300,6 +346,7 @@ request. The Expense Inbox uses its item id (a UUID) as `client_request_id`, so 
 retried inbox add never creates a second expense (#12).
 
 Deleting an expense or settlement is a direct `delete` (§5); splits cascade.
+There is no `update_settlement` in the beta.
 
 ## 7. Edge Functions (implemented in #6)
 
@@ -348,7 +395,7 @@ accepting. **Not in #6's scope yet: add it there.**
 ### `notify-space`
 - **Who:** active member of the space. Rate limit: 60 per user per hour.
 - **Request:** `{ "space_id": "uuid", "event": "expense_created" | "settlement_created", "entity_id": "uuid" }`
-- **Response 200:** `{ "sent": 2 }`
+- **Response 200:** `{ "sent": 2, "already_notified": false }`
 - The function loads the expense or settlement itself, checks it belongs to the
   space, builds the title and body on the server, and sends to every other active
   member's tokens through the Expo Push API. Tokens that come back
@@ -358,18 +405,60 @@ accepting. **Not in #6's scope yet: add it there.**
 - The app calls it after a successful `create_expense` / `create_settlement` and
   ignores its errors (a failed push never fails the save).
 
+**Deduplication.** A retried save returns the existing row (§6), so the app may
+call `notify-space` more than once for the same expense or settlement. Before
+sending, the function claims the row in one statement:
+
+```sql
+update expenses set notified_at = now()
+ where id = :entity_id and space_id = :space_id and notified_at is null
+returning id;
+```
+
+If no row comes back but the entity exists, it was already claimed: the function
+sends nothing and returns `{ "sent": 0, "already_notified": true }` with status 200.
+Delivery is therefore **at most once** per entity: if sending fails after the
+claim, that push is lost rather than repeated. That's acceptable for the beta
+because the notification is informational; the data itself is saved.
+
+Required test (#6, with the #5 RPC): the first `create_expense` succeeds but the
+app never sees the response; the retry with the same `client_request_id` returns
+the same expense; `notify-space` is called twice; exactly one push is sent.
+
 ### `account-delete`
-Needed for the beta data-deletion path (#13). **Not in any issue's scope yet:
-suggest adding it to #6.**
+Needed for the beta data-deletion path (#13). **Needs its own issue** (owner:
+Sujal, blocked by #3, blocks #13); it is not part of #6.
 - **Who:** the signed-in user, for themselves only.
 - **Request:** `{ "confirm": "DELETE" }`
 - **Response 200:** `{ "deleted": true }`
-- Transfers or archives shared spaces they own (ownership goes to the
-  longest-standing admin, else member; if alone, the space is archived), sets their
-  memberships to `left`, deletes their savings, budgets and push tokens, then
-  deletes the `auth.users` row (profile cascades). Expenses they paid in shared
-  spaces stay so other members' balances remain correct, shown as "Deleted user".
+- Steps, in one database transaction (then the auth call):
+  1. For each shared space where the user is the active owner: transfer ownership
+     as in the §4 table, or archive the space if they are the only member.
+  2. Set all their active memberships to `left`.
+  3. Revoke pending invitations they created.
+  4. Delete their savings, budgets and push tokens.
+  5. Delete their personal space (its expenses, splits and custom categories
+     cascade with it; nobody else can see it).
+  6. De-identify the profile: `display_name = null`, `avatar` back to the default,
+     `usage_intent = null`, `deleted_at = now()`.
+  7. After the transaction commits, delete the `auth.users` row with the admin
+     API. The profile stays (no foreign key), so every expense, split and
+     settlement in shared spaces keeps its `paid_by` / `user_id` and other members'
+     balances don't change.
+- If step 7 fails, the call returns an error and is safe to repeat: steps 1–6 are
+  no-ops the second time.
 - **Errors:** `confirmation_required` 400.
+
+Required tests:
+- Ordinary member of a shared space deletes their account: the space, its
+  expenses and its balances are unchanged for the others; the person shows as
+  "Deleted user"; they can no longer sign in.
+- Creator and owner of a shared space with other members deletes their account:
+  the space survives, ownership passes to the expected member, balances are
+  unchanged.
+- Owner who is alone in a shared space deletes their account: the space is
+  archived with no owner.
+- Ownership transferred first, then the old owner deletes their account (#13).
 
 ## 8. Error codes
 
@@ -384,7 +473,7 @@ RPCs raise these as the SQLSTATE (`error.code` in supabase-js), with the name as
 | `MM004` | `space_not_found` | No such space |
 | `MM005` | `space_archived` | Space is archived (read-only) |
 | `MM006` | `personal_space_restricted` | Not allowed on a personal space |
-| `MM007` | `owner_must_transfer` | Owner tried to leave a space that still has other members |
+| `MM007` | `owner_must_transfer` | Owner tried to leave a space that still has other active members |
 | `MM010` | `invalid_amount` | Amount ≤ 0 or more than 2 decimals |
 | `MM011` | `invalid_splits` | Splits empty, negative, or don't add up to the amount |
 | `MM012` | `split_user_not_member` | A split user isn't an active member, or is listed twice |
@@ -470,7 +559,20 @@ all membership rows (any status) so former members' balances still show.
 1. Do we want `friends` as a space kind, or keep the four onboarding choices only?
 2. Should members (not just admins) be allowed to rename a space? (Proposed: no.)
 3. Invitation default expiry: 72 hours OK?
-4. Is the `account-delete` behaviour for owned shared spaces (§7) what we want?
+
+## 11. Acceptance criteria for the implementing issues
+
+These come out of the contract review and should be copied into the issues.
+
+| Issue | Must include |
+|---|---|
+| #3 | Ownership rule from §4 enforced by a deferred constraint trigger; tests for every row of the §4 ownership table; no foreign key cascades from `profiles`; no client `update` on `settlements`; `notified_at` not client-writable. |
+| #5 | No `update_settlement`; `update_expense` never touches `notified_at`; retry with the same `client_request_id` returns the existing row. |
+| #6 | `invite-preview` in scope; `notify-space` claims `notified_at` before sending; test for a lost response followed by a retried save (exactly one push). |
+| #10 | UI offers no "edit settlement" (delete and record again); a sole owner's "Leave" explains that the space will be archived; an owner with other members must transfer ownership before leaving. |
+| #11 | Transfer ownership flow (`change_role` to `owner`); "Deleted user" shown for de-identified profiles in member lists. |
+| New: account deletion | `account-delete` as specified in §7 with its four required tests. Owner: Sujal; blocked by #3; blocks #13. |
+| #13 | Ownership transfer followed by deletion of the old owner's account; a retried Expense Inbox save produces one expense and one push. |
 
 ## Review checklist (for the PR)
 
@@ -481,4 +583,5 @@ codes, idempotency, and what it returns.
 - [ ] `create_expense`, `update_expense`, `create_settlement`
 - [ ] `invite-create`, `invite-preview`, `invite-accept`, `invite-revoke`, `notify-space`, `account-delete`
 - [ ] Every screen need from #9, #10, #11, #12 is covered in §9
+- [ ] Ownership rule (§4), account deletion (§7) and notification dedup (§7) agreed
 - [ ] `src/types/database.ts` regenerated and `npm run typecheck` passes

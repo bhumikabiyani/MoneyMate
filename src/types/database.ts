@@ -176,6 +176,7 @@ export type Database = {
                     "date": string;
                     "id": string;
                     "notes": string | null;
+                    "notified_at": string | null;
                     "paid_by": string;
                     "source": Database["public"]['Enums']["expense_source"];
                     "space_id": string;
@@ -192,6 +193,7 @@ export type Database = {
                     "date": string;
                     "id"?: string;
                     "notes"?: string | null;
+                    "notified_at"?: string | null;
                     "paid_by": string;
                     "source"?: Database["public"]['Enums']["expense_source"];
                     "space_id": string;
@@ -207,6 +209,7 @@ export type Database = {
                     "date"?: string;
                     "id"?: string;
                     "notes"?: string | null;
+                    "notified_at"?: string | null;
                     "paid_by"?: string;
                     "source"?: Database["public"]['Enums']["expense_source"];
                     "space_id"?: string;
@@ -264,6 +267,7 @@ export type Database = {
                 Row: {
                     "avatar": string;
                     "created_at": string;
+                    "deleted_at": string | null;
                     "display_name": string | null;
                     "id": string;
                     "onboarding_completed_at": string | null;
@@ -274,6 +278,7 @@ export type Database = {
                 Insert: {
                     "avatar"?: string;
                     "created_at"?: string;
+                    "deleted_at"?: string | null;
                     "display_name"?: string | null;
                     "id": string;
                     "onboarding_completed_at"?: string | null;
@@ -283,6 +288,7 @@ export type Database = {
                 Update: {
                     "avatar"?: string;
                     "created_at"?: string;
+                    "deleted_at"?: string | null;
                     "display_name"?: string | null;
                     "id"?: string;
                     "onboarding_completed_at"?: string | null;
@@ -398,6 +404,7 @@ export type Database = {
                     "date": string;
                     "id": string;
                     "note": string | null;
+                    "notified_at": string | null;
                     "paid_by": string;
                     "paid_to": string;
                     "space_id": string;
@@ -411,6 +418,7 @@ export type Database = {
                     "date": string;
                     "id"?: string;
                     "note"?: string | null;
+                    "notified_at"?: string | null;
                     "paid_by": string;
                     "paid_to": string;
                     "space_id": string;
@@ -423,6 +431,7 @@ export type Database = {
                     "date"?: string;
                     "id"?: string;
                     "note"?: string | null;
+                    "notified_at"?: string | null;
                     "paid_by"?: string;
                     "paid_to"?: string;
                     "space_id"?: string;
@@ -702,6 +711,7 @@ export type Database = {
                     "date": string;
                     "id": string;
                     "notes": string | null;
+                    "notified_at": string | null;
                     "paid_by": string;
                     "source": Database["public"]['Enums']["expense_source"];
                     "space_id": string;
@@ -733,6 +743,7 @@ export type Database = {
                     "date": string;
                     "id": string;
                     "note": string | null;
+                    "notified_at": string | null;
                     "paid_by": string;
                     "paid_to": string;
                     "space_id": string;
@@ -835,6 +846,7 @@ export type Database = {
                     "date": string;
                     "id": string;
                     "notes": string | null;
+                    "notified_at": string | null;
                     "paid_by": string;
                     "source": Database["public"]['Enums']["expense_source"];
                     "space_id": string;

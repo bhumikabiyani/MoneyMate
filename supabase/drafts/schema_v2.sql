@@ -38,21 +38,35 @@ create type public.expense_source as enum ('manual', 'inbox');
 create type public.push_platform as enum ('android', 'ios');
 
 -- -----------------------------------------------------------------------------
--- profiles — one row per auth user, created by a trigger on auth.users (#3)
+-- profiles — one row per auth user, created by a trigger on auth.users (#3).
+--
+-- Profiles are never deleted. Shared expenses, splits and settlements keep
+-- pointing at the profile of whoever took part, so other members' history and
+-- balances survive an account deletion. account-delete de-identifies the row
+-- (clears name and avatar, sets deleted_at) and deletes the auth user, which is
+-- why there is deliberately no foreign key to auth.users here.
 -- -----------------------------------------------------------------------------
 create table public.profiles (
-  id                      uuid primary key references auth.users (id) on delete cascade,
+  id                      uuid primary key,  -- = auth.users.id while the account exists
   display_name            text check (display_name is null or char_length(btrim(display_name)) between 1 and 40),
   avatar                  text not null default '🙂' check (char_length(avatar) between 1 and 16),
   usage_intent            public.usage_intent,
   -- null until onboarding finishes; the app resumes onboarding while it is null
   onboarding_completed_at timestamptz,
+  -- set by account-delete; the app shows the profile as "Deleted user"
+  deleted_at              timestamptz,
   created_at              timestamptz not null default now(),
-  updated_at              timestamptz not null default now()
+  updated_at              timestamptz not null default now(),
+  constraint profiles_deleted_is_anonymous check (
+    deleted_at is null or (display_name is null and usage_intent is null)
+  )
 );
 
 -- -----------------------------------------------------------------------------
 -- spaces — replaces `groups`. Every user has exactly one personal space.
+-- `created_by` is history only; who controls a space is space_members.role.
+-- No foreign key in this schema cascades from a profile, so nothing a user
+-- created in a shared space disappears with them.
 -- -----------------------------------------------------------------------------
 create table public.spaces (
   id          uuid primary key default gen_random_uuid(),
@@ -60,7 +74,7 @@ create table public.spaces (
   kind        public.space_kind,
   name        text not null check (char_length(btrim(name)) between 1 and 60),
   currency    char(3) not null default 'INR',
-  created_by  uuid not null references public.profiles (id) on delete cascade,
+  created_by  uuid not null references public.profiles (id),
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now(),
   archived_at timestamptz,
@@ -79,7 +93,7 @@ create unique index spaces_one_personal_per_user
 -- -----------------------------------------------------------------------------
 create table public.space_members (
   space_id  uuid not null references public.spaces (id) on delete cascade,
-  user_id   uuid not null references public.profiles (id) on delete cascade,
+  user_id   uuid not null references public.profiles (id),
   role      public.member_role not null default 'member',
   status    public.member_status not null default 'active',
   joined_at timestamptz not null default now(),
@@ -91,7 +105,11 @@ create table public.space_members (
 create index space_members_user_active
   on public.space_members (user_id) where status = 'active';
 
--- exactly one active owner per space (enforced together with the RPCs)
+-- Ownership invariant (contract §4):
+--   * a space with at least one active member has exactly one active owner;
+--   * a space with no active members has no owner and is archived.
+-- This index gives "at most one"; #3 adds a deferred constraint trigger that
+-- checks the full rule at commit, after every membership change.
 create unique index space_members_one_owner
   on public.space_members (space_id) where role = 'owner' and status = 'active';
 
@@ -105,11 +123,11 @@ create table public.space_invitations (
   invited_role public.member_role not null default 'member' check (invited_role <> 'owner'),
   token_hash   text not null unique,  -- sha256 of the link token
   code_hash    text not null unique,  -- sha256 of the short manual code
-  created_by   uuid not null references public.profiles (id) on delete cascade,
+  created_by   uuid not null references public.profiles (id),
   created_at   timestamptz not null default now(),
   expires_at   timestamptz not null,
   accepted_at  timestamptz,
-  accepted_by  uuid references public.profiles (id) on delete set null,
+  accepted_by  uuid references public.profiles (id),
   revoked_at   timestamptz,
   constraint space_invitations_single_outcome check (accepted_at is null or revoked_at is null)
 );
@@ -126,7 +144,7 @@ create table public.categories (
   space_id   uuid references public.spaces (id) on delete cascade,
   name       text not null check (char_length(btrim(name)) between 1 and 30),
   icon       text not null check (char_length(icon) between 1 and 16),
-  created_by uuid references public.profiles (id) on delete set null,
+  created_by uuid references public.profiles (id),
   created_at timestamptz not null default now(),
   constraint categories_builtin_shape check ((space_id is null) = (created_by is null))
 );
@@ -151,6 +169,10 @@ create table public.expenses (
   created_by        uuid not null references public.profiles (id),
   created_at        timestamptz not null default now(),
   updated_at        timestamptz not null default now(),
+  -- Set once by notify-space when it claims the "created" push for this row,
+  -- so a retried save (same client_request_id) never notifies twice. Not
+  -- writable by clients; update_expense leaves it alone.
+  notified_at       timestamptz,
   constraint expenses_idempotency unique (space_id, created_by, client_request_id)
 );
 
@@ -167,7 +189,8 @@ create table public.expense_splits (
 create index expense_splits_space_user on public.expense_splits (space_id, user_id);
 
 -- -----------------------------------------------------------------------------
--- settlements — created through create_settlement (#5)
+-- settlements — created through create_settlement (#5). No edit path in the
+-- beta: a wrong settlement is deleted and recorded again.
 -- -----------------------------------------------------------------------------
 create table public.settlements (
   id                uuid primary key default gen_random_uuid(),
@@ -180,6 +203,7 @@ create table public.settlements (
   client_request_id uuid not null,
   created_by        uuid not null references public.profiles (id),
   created_at        timestamptz not null default now(),
+  notified_at       timestamptz,  -- see expenses.notified_at
   constraint settlements_distinct_people check (paid_by <> paid_to),
   constraint settlements_idempotency unique (space_id, created_by, client_request_id)
 );
@@ -191,7 +215,7 @@ create index settlements_space_date on public.settlements (space_id, date desc, 
 -- -----------------------------------------------------------------------------
 create table public.savings (
   id           uuid primary key default gen_random_uuid(),
-  user_id      uuid not null references public.profiles (id) on delete cascade,
+  user_id      uuid not null references public.profiles (id),
   title        text not null check (char_length(btrim(title)) between 1 and 80),
   amount_saved numeric(12, 2) not null check (amount_saved > 0),
   category_id  text not null references public.categories (id),
@@ -204,7 +228,7 @@ create index savings_user_date on public.savings (user_id, date desc);
 
 create table public.budgets (
   id            uuid primary key default gen_random_uuid(),
-  user_id       uuid not null references public.profiles (id) on delete cascade,
+  user_id       uuid not null references public.profiles (id),
   category_id   text not null references public.categories (id),
   monthly_limit numeric(12, 2) not null check (monthly_limit > 0),
   created_at    timestamptz not null default now(),
@@ -218,7 +242,7 @@ create table public.budgets (
 -- -----------------------------------------------------------------------------
 create table public.push_tokens (
   id           uuid primary key default gen_random_uuid(),
-  user_id      uuid not null references public.profiles (id) on delete cascade,
+  user_id      uuid not null references public.profiles (id),
   token        text not null unique,
   platform     public.push_platform not null,
   created_at   timestamptz not null default now(),
