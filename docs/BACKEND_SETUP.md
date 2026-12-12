@@ -169,9 +169,14 @@ All in the Google Cloud console of the same project
    - Authorized domain: `<project-ref>.supabase.co` (`supabase.co` itself is refused
      because it is a public suffix). Only the browser flow needs it; the native
      Android flow works without it.
-   - **Publish the app** ("In production"). In "Testing" only listed test users
-     can sign in and their sessions expire after 7 days. Brand verification
-     (logo on the consent screen) needs a privacy policy URL and can follow later.
+   - **Closed beta: stay in "Testing"** and add each tester's Google address under
+     Audience → Test users (at most 100 over the app's lifetime). Testing mode's
+     7-day expiry only affects the Google grant: the app uses the ID token once
+     and then runs on its own Supabase session, so testers stay signed in.
+   - **Before the public release: publish the app** ("In production"). Google
+     requires a homepage URL and a privacy policy URL on the Branding page first
+     (Google Play needs the same privacy policy). Brand verification (logo on the
+     consent screen) can follow.
 2. **Clients → Create client → Web application**, name `MoneyMate Supabase`.
    Authorized redirect URI: `https://wlvewgfjyyirmmqtzqbb.supabase.co/auth/v1/callback`.
    Its client ID is the one the app and Supabase use (the ID token's audience).
