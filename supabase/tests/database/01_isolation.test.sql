@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 -- Exercise each table as anon, including newly added tables.
-select plan(58 + (select count(*)::int from pg_tables where schemaname = 'public'));
+select plan(59 + (select count(*)::int from pg_tables where schemaname = 'public'));
 
 insert into auth.users (id, email) values
   ('11111111-1111-4111-8111-111111111111', 'a@example.test'),
@@ -164,6 +164,8 @@ select set_config('request.jwt.claims', '{"sub":"11111111-1111-4111-8111-1111111
 update public.spaces set archived_at = now() where id = 'aaaaaaaa-0000-4000-8000-000000000001';
 with removed as (delete from public.settlements where space_id = 'aaaaaaaa-0000-4000-8000-000000000001' returning id)
 select is((select count(*)::int from removed), 0, 'archiving prevents owner settlement deletion');
+select is((select count(*) from public.settlements where space_id = 'aaaaaaaa-0000-4000-8000-000000000001'),
+  1::bigint, 'archived settlement stays readable after the zero-row delete');
 update public.spaces set archived_at = null where id = 'aaaaaaaa-0000-4000-8000-000000000001';
 with removed as (delete from public.settlements where space_id = 'aaaaaaaa-0000-4000-8000-000000000001' returning id)
 select is((select count(*)::int from removed), 1, 'unarchiving restores owner settlement deletion');

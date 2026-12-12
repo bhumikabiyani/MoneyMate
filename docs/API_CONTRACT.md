@@ -241,8 +241,9 @@ only member; membership operations on personal spaces are rejected (`MM006`).
 | Leave space | ✅ only if alone (the space is then archived), otherwise transfer ownership first | ✅ | ✅ | — |
 | Delete space | ❌ in the beta (archive instead) | ❌ | ❌ | ❌ |
 
-Archived spaces are read-only: creating, editing or deleting expenses and
-settlements fails with `MM005` until the space is unarchived.
+Members can still read expenses and settlements in archived spaces. The financial
+RPCs in #5 must reject creation and expense updates with `MM005`. For direct
+deletes, RLS filters out archived rows, so the delete affects zero rows (§6).
 
 ### Ownership rule
 
@@ -377,7 +378,11 @@ for every new expense or settlement and reuses it only for retries of that same
 request. The Expense Inbox uses its item id (a UUID) as `client_request_id`, so a
 retried inbox add never creates a second expense (#12).
 
-Deleting an expense or settlement is a direct `delete` (§5); splits cascade.
+Delete an expense or settlement by ID using a direct `delete` (§5). Deleting
+an expense also deletes its splits. In #12, request the deleted ID with
+`.delete().eq('id', id).select('id')` and confirm success only when that ID
+is returned. An empty result can mean the space is archived, access changed,
+or the row is already gone. Refresh the view before reporting the outcome.
 There is no `update_settlement` in the beta.
 
 ## 7. Edge Functions (implemented in #6)

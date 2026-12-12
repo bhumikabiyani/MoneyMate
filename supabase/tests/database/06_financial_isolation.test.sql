@@ -1,7 +1,7 @@
 -- A owns Home and Trip. B is a member of both, then loses access to Home.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(19);
+select plan(20);
 insert into auth.users (id) values
   ('aaaaaaaa-1111-4111-8111-111111111111'),
   ('bbbbbbbb-2222-4222-8222-222222222222');
@@ -67,6 +67,8 @@ select is((select count(*) from removed), 0::bigint, 'even the owner cannot dele
 set local request.jwt.claim.sub = 'bbbbbbbb-2222-4222-8222-222222222222';
 with removed as (delete from public.expenses where created_by = auth.uid() returning id)
 select is((select count(*) from removed), 0::bigint, 'creator cannot delete an archived expense');
+select results_eq('select title from public.expenses where space_id = (select id from trip) order by title',
+  $$ values ('Member expense'::text), ('Trip') $$, 'both archived expenses remain readable after the zero-row deletes');
 
 set local request.jwt.claim.sub = 'aaaaaaaa-1111-4111-8111-111111111111';
 update public.spaces set archived_at = null where id = (select id from trip);

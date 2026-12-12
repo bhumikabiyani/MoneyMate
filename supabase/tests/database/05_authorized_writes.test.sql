@@ -1,7 +1,7 @@
 -- Exercise the same client role for successful writes and policy denials.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(13);
+select plan(20);
 
 insert into auth.users (id) values
   ('aaaaaaaa-1111-4111-8111-111111111111'),
@@ -56,6 +56,38 @@ select public.register_push_token('tablet', 'ios');
 with removed as (delete from public.push_tokens where token = 'phone' returning token)
 select is((select token from removed), 'phone', 'sign-out removes the current device');
 select is((select token from public.push_tokens), 'tablet', 'the other device stays registered');
+reset role;
+
+-- Keep the payer and recipient identical so only the creator and role
+-- determine which repayment the member can delete.
+insert into public.settlements (space_id, paid_by, paid_to, amount, date, client_request_id, created_by)
+select space_id, 'bbbbbbbb-2222-4222-8222-222222222222', 'aaaaaaaa-1111-4111-8111-111111111111',
+       50, now(), gen_random_uuid(), user_id
+from public.space_members where space_id = 'cccccccc-3333-4333-8333-333333333333';
+insert into public.categories (space_id, name, icon, created_by)
+select space_id, role::text, 'C', user_id from public.space_members
+where space_id = 'cccccccc-3333-4333-8333-333333333333';
+
+set local role authenticated;
+set local request.jwt.claim.sub = 'bbbbbbbb-2222-4222-8222-222222222222';
+with removed as (delete from public.settlements where created_by <> auth.uid() returning id)
+select is((select count(*) from removed), 0::bigint, 'being the payer does not allow deleting a peer settlement');
+with removed as (delete from public.settlements where created_by = auth.uid() returning id)
+select is((select count(*) from removed), 1::bigint, 'member can delete their own settlement');
+with removed as (delete from public.categories where name = 'owner' returning id)
+select is((select count(*) from removed), 0::bigint, 'member cannot delete a peer category');
+
+set local request.jwt.claim.sub = 'aaaaaaaa-1111-4111-8111-111111111111';
+with removed as (delete from public.categories where name = 'member' returning id)
+select is((select count(*) from removed), 1::bigint, 'owner can delete an unused peer category');
+select public.change_role('cccccccc-3333-4333-8333-333333333333', 'bbbbbbbb-2222-4222-8222-222222222222', 'admin');
+set local request.jwt.claim.sub = 'bbbbbbbb-2222-4222-8222-222222222222';
+with removed as (delete from public.categories where name = 'owner' returning id)
+select is((select count(*) from removed), 1::bigint, 'admin can delete an unused peer category');
+with removed as (delete from public.categories where id = 'food' returning id)
+select is((select count(*) from removed), 0::bigint, 'admin cannot delete built-in categories');
+with removed as (delete from public.settlements where created_by <> auth.uid() returning id)
+select is((select count(*) from removed), 1::bigint, 'admin can delete the peer settlement after promotion');
 reset role;
 select * from finish();
 rollback;
