@@ -17,7 +17,7 @@ migration under `supabase/migrations/` and regenerates `src/types/database.ts`
 | Type generation script | `supabase/scripts/gen-types.sh` |
 
 #3 implemented the schema, RLS, the signup trigger and the membership RPCs; #5
-implements the expense and settlement RPCs (stubs until then).
+implemented the expense and settlement RPCs.
 
 ---
 
@@ -242,7 +242,7 @@ only member; membership operations on personal spaces are rejected (`MM006`).
 | Delete space | ❌ in the beta (archive instead) | ❌ | ❌ | ❌ |
 
 Members can still read expenses and settlements in archived spaces. The financial
-RPCs in #5 must reject creation and expense updates with `MM005`. For direct
+RPCs reject creation and expense updates with `MM005`. For direct
 deletes, RLS filters out archived rows, so the delete affects zero rows (§6).
 
 ### Ownership rule
@@ -356,24 +356,39 @@ supabase.rpc('create_settlement', {
 }) // -> settlements row
 ```
 
-Validation inside the functions, in this order:
+Each call runs in one transaction. A failed split insert rolls back the entire
+expense creation or edit, including any previous splits removed during the edit.
 
-1. Caller is an active member of the space (`MM002`); space exists (`MM004`) and
-   is not archived (`MM005`).
-2. For updates: caller created the expense or is owner/admin (`MM003`).
-3. `amount > 0` with at most 2 decimals (`MM010`).
-4. Payer is an active member (`MM013`); for settlements `paid_to` too, and
-   `paid_by <> paid_to` (`MM013`).
-5. Category is a built-in or belongs to this space (`MM014`).
-6. Splits: non-empty, each `user_id` an active member and listed once (`MM012`),
-   each `amount_owed >= 0`, and the sum equals `amount` to the cent (`MM011`).
-   In a personal space the only allowed split is the owner for the full amount.
-   Equal splits are rounded by the client; put any remaining paise on the payer's
-   split.
+1. Authenticate the caller (`MM001`). For edits, missing expenses and expenses
+   outside the caller’s active spaces both return `MM015`.
+2. Lock the space (`MM004` if missing), check active membership (`MM002`),
+   and reject archived spaces (`MM005`). Only the creator, owner or an admin
+   can edit an expense (`MM003`).
+3. For creates, return an existing row with the same request key before
+   validating the remaining payload. If the row was deleted, return `MM016`.
+4. Require a positive total up to 9,999,999,999.99 with cent precision
+   (`MM010`). Payer and payee must be active members with live profiles.
+   Settlements require distinct participants (`MM013`).
+5. Expenses require a built-in category or one from the same space (`MM014`).
+   Splits must be a nonempty array of objects with numeric, nonnegative
+   `amount_owed` values at cent precision that add up exactly (`MM011`).
+   Every `user_id` must identify a distinct active member (`MM012`). A personal
+   space requires a single full share for its owner. For equal splits, the
+   client assigns any remaining paise to the payer.
+6. Require a finite date and a nonblank expense title of up to 80 characters
+   after trimming spaces. Expense notes allow 500 characters and settlement
+   notes allow 200. Creates require a request ID and expense source defaults
+   to `manual` when omitted. Invalid values return `MM040`.
 
-**Idempotency.** `(space_id, created_by, client_request_id)` is unique. If a call
-repeats a `client_request_id` the function returns the existing row and changes
-nothing, even if the rest of the payload differs. The client generates a new UUID
+**Idempotency.** Each table enforces a unique
+`(space_id, created_by, client_request_id)`. Concurrent creates in one space
+wait for the space lock. A retry returns the stored row unchanged even when
+the payload differs. The private `financial_requests` table records only the
+space, creator, operation and request ID in the same transaction. Failed writes
+release the key. Deleting an expense or settlement retains its key until the
+space is deleted. On `MM016`, stop retrying and refresh the view.
+
+The client generates a new UUID
 for every new expense or settlement and reuses it only for retries of that same
 request. The Expense Inbox uses its item id (a UUID) as `client_request_id`, so a
 retried inbox add never creates a second expense (#12).
@@ -516,11 +531,13 @@ RPCs raise these as the SQLSTATE (`error.code` in supabase-js), with the name as
 | `MM005` | `space_archived` | Space is archived (read-only) |
 | `MM006` | `personal_space_restricted` | Not allowed on a personal space |
 | `MM007` | `owner_must_transfer` | Owner tried to leave a space that still has other active members |
-| `MM010` | `invalid_amount` | Amount ≤ 0 or more than 2 decimals |
-| `MM011` | `invalid_splits` | Splits empty, negative, or don't add up to the amount |
+| `MM010` | `invalid_amount` | Missing, nonpositive, out of range or sub-cent amount |
+| `MM011` | `invalid_splits` | Malformed, empty, negative, sub-cent or mismatched splits |
 | `MM012` | `split_user_not_member` | A split user isn't an active member, or is listed twice |
 | `MM013` | `invalid_participants` | Payer or payee isn't an active member, or pays themselves |
 | `MM014` | `invalid_category` | Category doesn't exist or belongs to another space |
+| `MM015` | `expense_not_found` | Expense is missing or outside the caller's active spaces |
+| `MM016` | `request_deleted` | This create request already succeeded and its row was deleted |
 | `MM020` | `invitation_invalid` | Token or code doesn't match an invitation |
 | `MM021` | `invitation_expired` | Invitation has expired |
 | `MM022` | `invitation_used` | Invitation was already accepted |
@@ -610,7 +627,7 @@ These come out of the contract review and should be copied into the issues.
 | Issue | Must include |
 |---|---|
 | #3 | Ownership rule from §4 enforced by a deferred constraint trigger; tests for every row of the §4 ownership table; no foreign key cascades from `profiles`; no client `update` on `settlements`; `notified_at` not client-writable. |
-| #5 | No `update_settlement`; `update_expense` never touches `notified_at`; retry with the same `client_request_id` returns the existing row. |
+| #5 | No `update_settlement`; `update_expense` never touches `notified_at`; retry with the same `client_request_id` returns the existing row or `MM016` after deletion. |
 | #6 | `invite-preview` in scope; `notify-space` claims `notified_at` before sending; test for a lost response followed by a retried save (exactly one push). |
 | #10 | UI offers no "edit settlement" (delete and record again); a sole owner's "Leave" explains that the space will be archived; an owner with other members must transfer ownership before leaving. |
 | #11 | Transfer ownership flow (`change_role` to `owner`); "Deleted user" shown for de-identified profiles in member lists. |
