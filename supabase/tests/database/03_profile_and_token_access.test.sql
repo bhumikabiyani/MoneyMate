@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(18);
+select plan(24);
 
 insert into auth.users (id) values
   ('aaaaaaaa-1111-4111-8111-111111111111'),
@@ -34,15 +34,27 @@ select is((select count(*) from (select id, display_name, avatar, deleted_at fro
 select throws_ok('select usage_intent from public.profiles', '42501', null, 'private intent is hidden');
 select throws_ok('select onboarding_completed_at from public.profiles', '42501', null, 'onboarding timestamp is hidden');
 select is((public.get_my_profile()).id, auth.uid(), 'profile RPC always returns the caller');
-select throws_ok($$ select public.register_push_token('test-device', 'ios') $$,
-  'MM003', 'forbidden_role', 'another account cannot take a registered token');
-select is((select count(*) from public.push_tokens), 0::bigint, 'other tokens stay private');
+-- B signs in on A's phone without A's sign-out cleanup having run.
+select lives_ok($$ select public.register_push_token('test-device', 'ios') $$,
+  'a new account takes over a device that never unregistered');
+select is((select user_id from public.push_tokens where token = 'test-device'), auth.uid(), 'new account owns token');
+select is((select platform::text from public.push_tokens where token = 'test-device'), 'ios', 'takeover refreshes the platform');
 
 set local request.jwt.claim.sub = 'aaaaaaaa-1111-4111-8111-111111111111';
-delete from public.push_tokens where token = 'test-device';
+select is((select count(*) from public.push_tokens), 0::bigint, 'the previous account no longer has the device');
+
 set local request.jwt.claim.sub = 'bbbbbbbb-2222-4222-8222-222222222222';
-select lives_ok($$ select public.register_push_token('test-device', 'ios') $$, 'register after sign-out');
-select is((select user_id from public.push_tokens where token = 'test-device'), auth.uid(), 'new account owns token');
+select throws_ok($$ select public.register_push_token(repeat('x', 256), 'android') $$,
+  'MM040', 'invalid_input', 'tokens longer than 255 characters are rejected');
+select throws_ok($$ select public.register_push_token('   ', 'android') $$,
+  'MM040', 'invalid_input', 'blank tokens are rejected');
+
+-- Ten more devices: the cap keeps the ten most recently seen.
+select lives_ok($$ select public.register_push_token('device-' || n, 'android') from generate_series(1, 10) n $$,
+  'register ten more devices');
+select is((select count(*) from public.push_tokens), 10::bigint, 'at most ten devices per user');
+select is((select count(*) from public.push_tokens where token = 'test-device'), 0::bigint, 'the stalest device is dropped');
+select is((select count(*) from public.push_tokens where token = 'device-10'), 1::bigint, 'the newest device is kept');
 
 -- Keep the JWT and membership to isolate the deleted-profile check.
 reset role;

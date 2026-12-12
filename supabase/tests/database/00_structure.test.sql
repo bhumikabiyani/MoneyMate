@@ -2,13 +2,28 @@
 -- from profiles, server-only columns, signup trigger.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(13);
+select plan(14);
 
 -- Every table in public has RLS enabled.
 select is(
   (select count(*)::int from pg_tables where schemaname = 'public' and not rowsecurity),
   0,
   'every public table has row level security enabled'
+);
+
+-- Every table carries the restrictive active_caller policy, so a deleted
+-- profile with a still-valid JWT can't read or write it.
+select is(
+  (select coalesce(string_agg(t.tablename, ', ' order by t.tablename), '')
+     from pg_tables t
+    where t.schemaname = 'public'
+      and not exists (
+        select 1 from pg_policies p
+         where p.schemaname = 'public' and p.tablename = t.tablename
+           and p.policyname = 'active_caller' and p.permissive = 'RESTRICTIVE'
+           and p.cmd = 'ALL' and p.roles @> array['authenticated']::name[])),
+  '',
+  'every public table has the restrictive active_caller policy'
 );
 
 -- anon has no table privileges at all.

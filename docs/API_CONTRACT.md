@@ -295,11 +295,15 @@ Column-level grants restrict the `update` columns listed above. `notified_at` on
 `budgets` may only use a built-in category or a custom category of one of the
 user's spaces.
 
+Every table also has a restrictive `active_caller` policy: the caller's profile
+must be active (`deleted_at is null`), so a de-identified account loses access
+even while its old JWT is still valid. New tables must add it too (a structure
+test checks this).
+
 ## 6. RPCs (Postgres functions, called with `supabase.rpc`)
 
-Every authenticated table policy requires an active caller profile
-(`deleted_at is null`). This applies even while an old JWT is valid.
-Definer functions must call `private.require_user()` before accessing data.
+Definer functions bypass RLS, so each one must call `private.require_user()`
+before touching data.
 
 All RPCs require a signed-in user with an active profile (`MM001` otherwise), run as `SECURITY DEFINER`
 with `search_path = ''`, and run in one transaction. Signatures are final; the
@@ -310,9 +314,13 @@ generated types are in `Database['public']['Functions']`.
 - `get_my_profile()` returns the caller's full profile including onboarding fields.
   For shared profiles, explicitly select the four columns in §5, including in joins.
 - `register_push_token(p_token text, p_platform push_platform)` returns void.
-  It registers or refreshes the caller's device. Blank tokens and missing inputs
-  return `MM040`. A token registered to another account returns `MM003`.
-  Delete the current device's token before signing out or switching accounts.
+  It registers or refreshes the caller's device. Blank tokens, tokens over 255
+  characters and missing inputs return `MM040`. A device belongs to the account
+  that registered it last: if the token is registered to another account (its
+  sign-out cleanup never ran), it moves to the caller. Each account keeps at most
+  10 devices; registering an 11th drops the one seen least recently.
+  Still delete the current device's token on sign-out, so the old account stops
+  getting pushes on that phone right away.
 
 ### Spaces and membership (implemented in #3)
 
@@ -579,7 +587,7 @@ all membership rows (any status) so former members' balances still show.
 - `addExpense` → `create_expense`; `addSettlement` → `create_settlement`;
   `createExpenseFromInbox` passes the inbox item id as `p_client_request_id` and
   `p_source = 'inbox'`.
-- Push token registration: call `register_push_token` and delete the device token before sign-out.
+- Push token registration: call `register_push_token` after sign-in and when the token changes; delete the device token before sign-out (best effort: if that fails, the next account's registration takes the device over).
 - Home-screen widget (`GroupBalanceWidget`): reads the selected space's members,
   expenses, splits and settlements like the space details screen (no
   `getAllUsers`).
