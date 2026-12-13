@@ -75,7 +75,18 @@ and [PostgreSQL logical dumps](https://www.postgresql.org/docs/17/app-pgdump.htm
 
    The scheduled job uses psql COPY in one repeatable-read transaction because
    pg_dump omits ordinary view contents. Generated columns are recomputed on
-   restore. If the table list or columns change, disable the job and login,
+   restore. Before exporting any rows, the job checks the role's effective
+   permissions and compares each view with the PostgreSQL 17 definition of
+   a direct projection of the expected source columns. Filtered views,
+   changed sources, extra grants and unsupported definitions stop the job.
+   A PostgreSQL upgrade that changes view formatting requires another drill.
+
+   Export and recovery both run [the stream validator](../supabase/scripts/validate-backup.py)
+   with Python 3. It requires exactly 14, 15 or 17 ordered COPY sections for
+   the known seven, eight or nine migrations, including empty tables. An
+   unknown version, missing section or duplicate section blocks upload or
+   rolls back recovery. Review the version list with each migration.
+   If the table list or columns change, disable the job and login,
    review the manifest and recreate the views before another drill. This
    includes applying migrations eight and nine to the seven-migration database.
    After review, set a random password using psql's `\password moneymate_backup`
@@ -133,7 +144,7 @@ identities until every corresponding backup has expired.
    ID to `mmrestore7`, disable seeding under `db.seed`, disable external login
    providers and choose unused local ports. Run `supabase db start` from that
    scratch directory. Keep the database inaccessible to other users.
-3. From the trusted checkout, run the restore with the identity path and
+3. With Python 3, Docker and age available, run the restore from the trusted checkout with the identity path and
    ciphertext path. The helper only accepts local scratch container names
    beginning with `supabase_db_mmrestore`. It checks for an empty target, uses
    the local admin role to suspend the three automatic creation triggers, loads
@@ -190,14 +201,19 @@ counts and sorted full-row SHA-256 digests, including generated Auth columns.
 | Schema | Tables matched | Rows matched |
 | --- | ---: | ---: |
 | Seven migrations | 14 | 43 |
-| Nine migrations | 17 | 48 |
+| Nine migrations | 17 | 49 |
 
-Some optional tables were empty in this drill. Direct Auth, profile and Vault
+The nine-migration drill included one synthetic rate-limit row. Removing
+its COPY section from an otherwise complete encrypted archive caused recovery
+to roll back. A clean retry matched every row. Some optional tables were empty. Direct Auth, profile and Vault
 reads, view writes and schema creation were denied. A missing view, an
 unexpected table and column drift each stopped export. Truncated ciphertext
 failed and the clean retry succeeded. A populated target rejected reimport.
 The drill did not exercise hosted TLS, Google Drive or a hosted recovery.
 
+Run `python3 -B supabase/tests/backup_regression_test.py` with Docker to
+test schema, view and permission changes in an isolated Postgres container.
+The eight-migration case uses a synthetic archive, without a full restore.
 Run `python3 -B supabase/tests/drive_backup_test.py` for the simulated Drive
 checks. They cover upload, plaintext refusal, folder privacy, redirect safety
 and response verification. They do not establish that hosted credentials work.

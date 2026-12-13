@@ -39,7 +39,8 @@ alter table public.expenses disable trigger reserve_expense_request;
 alter table public.settlements disable trigger reserve_settlement_request;
 \endif
 SQL
-  age --decrypt -i "$identity" "$archive" || exit 1
+  age --decrypt -i "$identity" "$archive" |
+    python3 "$(dirname "$0")/validate-backup.py" || exit 1
   cat <<'SQL'
 \if :mm_backup_complete
 \else

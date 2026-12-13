@@ -12,4 +12,5 @@ docker run --rm -i -v "$scripts/prod-ca-2021.crt:/ca.crt:ro" -e PGHOST -e PGUSER
   -e PGSSLMODE=verify-full -e PGSSLROOTCERT=/ca.crt -e PGCONNECT_TIMEOUT=30 \
   "$image" psql -XqAt --dbname=postgres --no-password -v ON_ERROR_STOP=1 \
   <"$scripts/stream-backup.sql" |
+  python3 "$scripts/validate-backup.py" |
   age --encrypt --recipient "$BACKUP_RECIPIENT"

@@ -1,0 +1,70 @@
+"""Stream only complete MoneyMate COPY archives. Never log a row or write plaintext."""
+
+import re
+import sys
+
+BASE = (
+    b"auth.users", b"auth.identities", b"public.profiles", b"public.spaces",
+    b"public.space_members", b"public.space_invitations", b"public.categories",
+    b"public.expenses", b"public.expense_splits", b"public.settlements",
+    b"public.savings", b"public.budgets", b"public.push_tokens",
+)
+HISTORY = b"supabase_migrations.schema_migrations"
+VERSIONS = (
+    b"20261212130000", b"20261212130100", b"20261212130200", b"20261212130300",
+    b"20261212130400", b"20261212130500", b"20261212130600",
+    b"20261212140000", b"20261212150000",
+)
+LEDGER = (b"private.financial_requests",)
+EDGE = (b"private.edge_limits", b"private.push_receipts")
+EXPECTED = {
+    VERSIONS[:7]: BASE + (HISTORY,),
+    VERSIONS[:8]: BASE + LEDGER + (HISTORY,),
+    VERSIONS: BASE + LEDGER + EDGE + (HISTORY,),
+}
+HEADER = re.compile(rb"COPY ([a-z_]+\.[a-z_]+) \(([a-z_]+(?:, [a-z_]+)*)\) FROM stdin;\n")
+END = b"\\set mm_backup_complete true\n"
+
+
+def validate(source, target):
+    tables, versions = [], []
+    for line in source:
+        if line == END:
+            if (EXPECTED.get(tuple(sorted(versions))) != tuple(tables)
+                    or source.read(1)):
+                raise ValueError
+            target.write(END)
+            return
+        header = HEADER.fullmatch(line)
+        if not header:
+            raise ValueError
+        table, fields = header.groups()
+        if table in tables or table not in EXPECTED[VERSIONS]:
+            raise ValueError
+        tables.append(table)
+        columns = fields.split(b", ")
+        if table == HISTORY:
+            version_index = columns.index(b"version")
+        target.write(line)
+        for row in source:
+            if row == b"\\.\n":
+                target.write(row)
+                break
+            if b"\r" in row or row.count(b"\t") != len(columns) - 1 or not row.endswith(b"\n"):
+                raise ValueError
+            if table == HISTORY:
+                version = row[:-1].split(b"\t")[version_index]
+                if version not in VERSIONS or version in versions:
+                    raise ValueError
+                versions.append(version)
+            target.write(row)
+        else:
+            raise ValueError
+    raise ValueError
+
+
+if __name__ == "__main__":
+    try:
+        validate(sys.stdin.buffer, sys.stdout.buffer)
+    except (ValueError, OSError):
+        sys.exit("Incomplete or unsupported backup. Check migration history and COPY sections.")

@@ -1,0 +1,29 @@
+name: Backup checks
+
+on:
+  pull_request:
+    branches: ['main*']
+    paths:
+      - '.github/workflows/db-backup*.yml'
+      - 'supabase/scripts/**'
+      - 'supabase/migrations/**'
+      - 'supabase/tests/backup_regression_test.py'
+      - 'supabase/tests/drive_backup_test.py'
+
+permissions:
+  contents: read
+
+jobs:
+  backup-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check backup and recovery scripts
+        run: |
+          bash -n supabase/scripts/dump-encrypted.sh
+          bash -n supabase/scripts/restore-scratch.sh
+          python3 -B supabase/tests/drive_backup_test.py
+          python3 -B supabase/tests/backup_regression_test.py
