@@ -23,6 +23,56 @@ create trigger guard_live_profile before insert on public.push_tokens
 create trigger guard_live_profile before insert or update of status on public.space_members
   for each row when (new.status = 'active') execute function private.guard_live_profile();
 
+-- A direct client write can wait behind deletion with a stale RLS
+-- snapshot. Recheck its verified caller under lock. Internal cascades,
+-- server maintenance and recovery can still load historical creators.
+create function private.guard_client_write()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+begin
+  perform 1 from public.profiles where id = auth.uid() and deleted_at is null for share;
+  if not found then perform private.fail('MM001', 'not_authenticated'); end if;
+  return null; -- AFTER trigger
+end;
+$$;
+revoke all on function private.guard_client_write() from public, anon, authenticated;
+create trigger guard_client_write after insert or delete on public.categories
+  for each row when (current_user = 'authenticated') execute function private.guard_client_write();
+create trigger guard_client_write after update on public.spaces
+  for each row when (current_user = 'authenticated') execute function private.guard_client_write();
+create trigger guard_client_write after delete on public.expenses
+  for each row when (current_user = 'authenticated') execute function private.guard_client_write();
+create trigger guard_client_write after delete on public.settlements
+  for each row when (current_user = 'authenticated') execute function private.guard_client_write();
+
+create or replace function private.take_slot(p_bucket text, p_subject uuid, p_limit int)
+returns boolean language plpgsql set search_path = '' as $$
+declare
+  recent timestamptz[];
+  stamp timestamptz;
+begin
+  -- Redemption and revocation reserve quota before locking a space.
+  -- Coordinate with deletion before touching the quota row so a late
+  -- request cannot recreate it. Notifications already hold a profile lock.
+  if p_bucket in ('redeem','revoke') then
+    perform pg_advisory_xact_lock_shared(hashtextextended('account-delete:' || p_subject::text, 0));
+    if not exists (select from public.profiles where id=p_subject and deleted_at is null) then
+      perform private.fail('MM001','not_authenticated');
+    end if;
+  end if;
+  insert into private.edge_limits values (p_bucket, p_subject, '{}')
+    on conflict do nothing;
+  select hits into recent from private.edge_limits
+    where bucket = p_bucket and subject = p_subject for update;
+  stamp := clock_timestamp();
+  recent := array(select t from unnest(recent) t where t > stamp - interval '1 hour');
+  if cardinality(recent) >= p_limit then return false; end if;
+  update private.edge_limits set hits = array_append(recent, stamp)
+    where bucket = p_bucket and subject = p_subject;
+  return true;
+end;
+$$;
+
 -- Only the Edge Function may supply the verified Auth ID. PostgREST commits
 -- this transaction before the function calls the separate Auth admin API.
 create function public.edge_account_delete(p_actor uuid)
@@ -34,6 +84,7 @@ declare
   successor uuid;
   deleted timestamptz;
 begin
+  perform pg_advisory_xact_lock(hashtextextended('account-delete:' || p_actor::text, 0));
   -- Same space -> profile lock order as edge_invite. Two departing members
   -- with multiple spaces in common always acquire space locks in UUID order.
   locked_spaces := array(
@@ -80,6 +131,8 @@ begin
 
   update public.space_invitations set revoked_at = clock_timestamp()
     where created_by = p_actor and accepted_at is null and revoked_at is null;
+  -- 'create' is keyed by shared space, never by user.
+  delete from private.edge_limits where subject = p_actor and bucket in ('redeem','revoke','notify');
   delete from public.savings where user_id = p_actor;
   delete from public.budgets where user_id = p_actor;
   delete from public.push_tokens where user_id = p_actor;

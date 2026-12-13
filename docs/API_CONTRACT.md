@@ -525,7 +525,9 @@ Sujal, blocked by #3, blocks #13); it is not part of #6.
      as in the §4 table, or archive the space if they are the only member.
   2. Set all their active memberships to `left`.
   3. Revoke pending invitations they created.
-  4. Delete their savings, budgets and push tokens.
+  4. Delete their savings, budgets, push tokens, pending push receipts and
+     user-specific rate-limit history. Preserve shared-space invitation limits
+     and devices that have since been registered by another account.
   5. Delete their personal space (its expenses, splits and custom categories
      cascade with it; nobody else can see it).
   6. De-identify the profile: `display_name = null`, `avatar` back to the default,

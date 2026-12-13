@@ -29,6 +29,10 @@ select public.change_role(pg_temp.uid(14),pg_temp.uid(2),'owner');
 insert into public.space_invitations(space_id,created_by,token_hash,code_hash,expires_at)
   select pg_temp.uid(11),pg_temp.uid(i),'pending-'||i,'code-'||i,now()+interval '1 hour'
   from generate_series(1,3,2) i;
+insert into private.edge_limits(bucket, subject, hits) values
+  ('redeem',pg_temp.uid(1),array[now()]), ('revoke',pg_temp.uid(1),array[now()]),
+  ('notify',pg_temp.uid(1),array[now()]), ('notify',pg_temp.uid(3),array[now()]),
+  ('create',pg_temp.uid(11),array[now()]);
 insert into public.budgets(user_id,category_id,monthly_limit)
   select pg_temp.uid(i),'food',500 from generate_series(1,2) i;
 insert into public.savings(user_id,category_id,title,amount_saved,date)
@@ -106,6 +110,10 @@ select ok(not exists(select from public.spaces where type='personal' and created
   and not exists(select from public.expenses where id=pg_temp.uid(20))
   and not exists(select from public.expense_splits where expense_id=pg_temp.uid(20)),
   'personal history and custom categories removed');
+select ok(not exists(select from private.edge_limits where subject=pg_temp.uid(1))
+  and exists(select from private.edge_limits where subject=pg_temp.uid(3) and bucket='notify')
+  and exists(select from private.edge_limits where subject=pg_temp.uid(11) and bucket='create'),
+  'only user-scoped quota timestamps are removed');
 select ok(not exists(select from public.budgets where user_id=pg_temp.uid(1))
   and not exists(select from public.savings where user_id=pg_temp.uid(1))
   and not exists(select from public.push_tokens where user_id=pg_temp.uid(1))

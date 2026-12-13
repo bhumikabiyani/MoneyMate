@@ -203,17 +203,33 @@ def deletion_races():
         ("select public.register_push_token('delete-{user}', 'android');", "MM001"),
         ("insert into public.budgets(user_id,category_id,monthly_limit) values ('{user}','food',10);", "MM001"),
         ("select public.create_space('Late', 'friends');", "MM001"),
+        ("insert into public.categories(space_id,name,icon,created_by) "
+         "values ('{shared}','Late','X','{user}');", "MM001"),
+        ("update public.spaces set name='Late' where id='{shared}';", "MM001"),
+        ("set local role service_role; select public.edge_invite('{user}', 'preview', "
+         "jsonb_build_object('code_hash','invalid'));", "MM001"),
         ("set local role service_role; select public.edge_account_delete('{user}');", None),
     ]:
-        user = uuid.uuid4()
+        user, shared = uuid.uuid4(), uuid.uuid4()
         delete = f"set local role service_role; select public.edge_account_delete('{user}');"
-        query(f"insert into auth.users(id) values ('{user}');")
+        query(f"""
+            begin;
+            insert into auth.users(id) values ('{user}');
+            insert into public.spaces(id,type,kind,name,created_by)
+              values ('{shared}','shared','friends','Unchanged','{owner}');
+            insert into public.space_members(space_id,user_id,role) values
+              ('{shared}','{owner}','owner'), ('{shared}','{user}','admin');
+            commit;
+        """)
         try:
-            if race(delete, statement.format(user=user), error=error, waiter=user) != "t":
+            if race(delete, statement.format(user=user, shared=shared), error=error, waiter=user) != "t":
                 raise RuntimeError("Deletion did not commit")
             if query(f"""
                 select exists(select from public.push_tokens where user_id='{user}')
                     or exists(select from public.budgets where user_id='{user}')
+                    or exists(select from private.edge_limits where subject='{user}')
+                    or exists(select from public.categories where created_by='{user}')
+                    or exists(select from public.spaces where id='{shared}' and name <> 'Unchanged')
                     or exists(select from public.spaces where created_by='{user}')
                     or exists(select from public.profiles where id='{user}' and deleted_at is null)
             """) != "f":
@@ -222,7 +238,8 @@ def deletion_races():
             query(f"""
                 delete from public.push_tokens where user_id='{user}';
                 delete from public.budgets where user_id='{user}';
-                delete from public.spaces where created_by='{user}';
+                delete from public.spaces where created_by='{user}' or id='{shared}';
+                delete from private.edge_limits where subject='{user}';
                 delete from auth.users where id='{user}';
                 delete from public.profiles where id='{user}';
             """)
@@ -267,7 +284,7 @@ def overlapping_deletions():
 if __name__ == "__main__":
     overlapping_deletions()
     deletion_races()
-    print("Concurrent deletion, token, budget and space creation passed")
+    print("Concurrent deletion, private writes, shared writes and quotas passed")
     query(f"""
         begin;
         insert into public.spaces (id, type, kind, name, created_by)
