@@ -4,11 +4,11 @@
 (14–20 December at 01:47 IST). Outside the window it skips all credentialed
 steps, even if the switch is on. A late merge or missing secret shortens the
 trial. After the trial turn off the repository switch, revoke the OAuth grant
-and remove the trial credentials. Keep the recovery key for retained copies.
+and remove the trial Drive credentials. Keep the recovery key for retained copies.
 No ongoing access or publication of the Google OAuth app is authorized.
 
-**Status — prepared, inactive.** The hosted database connection, Drive upload
-and production recovery have not been exercised. Complete the activation checks
+**Status — prepared, inactive.** The hosted login passed a TLS and metadata check.
+Drive upload and production recovery have not been exercised. Complete the activation checks
 before collecting beta data. The only backup path is the scheduled GitHub
 Actions workflow in [.github/workflows/db-backup.yml](../.github/workflows/db-backup.yml).
 There is no manual backup command, alternate storage provider or artifact upload.
@@ -79,9 +79,15 @@ and [PostgreSQL logical dumps](https://www.postgresql.org/docs/17/app-pgdump.htm
    review the manifest and recreate the views before another drill. This
    includes applying migrations eight and nine to the seven-migration database.
    After review, set a random password using psql's `\password moneymate_backup`
-   over a verified admin connection. Set an expiry no later than the trial
-   cutoff with `ALTER ROLE moneymate_backup LOGIN VALID UNTIL '2026-12-20 00:00:00+00';`.
-   Disable login again at trial end. Password expiry does not end open sessions.
+   over a verified admin connection. The database password has no expiry
+   (`ALTER ROLE moneymate_backup LOGIN VALID UNTIL 'infinity';`). The Drive
+   trial cutoff does not disable this login. Rotate on compromise and disable
+   the role with `NOLOGIN` when retired.
+
+   The runner verifies the pooler hostname using the
+   [Supabase public CA](https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt)
+   in `supabase/scripts/prod-ca-2021.crt`. Review and replace it before
+   26 April 2031 or when Supabase rotates the CA.
 
 5. Create the GitHub Actions environment `beta-backup` and restrict deployment
    to `main-revamp`. Review changes to the workflow and backup scripts before
