@@ -1,0 +1,54 @@
+name: Encrypted beta backup to Google Drive
+
+on:
+  schedule:
+    - cron: '17 20 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: beta-db-backup
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    if: >-
+      github.repository == 'bhumikabiyani/MoneyMate' &&
+      github.ref == 'refs/heads/main-revamp' &&
+      vars.DB_BACKUP_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    environment: beta-backup
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install age
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq age
+      - name: Encrypt a consistent PostgreSQL snapshot
+        shell: bash
+        env:
+          PGHOST: ${{ secrets.BACKUP_DB_HOST }}
+          PGUSER: ${{ secrets.BACKUP_DB_USER }}
+          PGPASSWORD: ${{ secrets.BACKUP_DB_PASSWORD }}
+          BACKUP_RECIPIENT: ${{ secrets.BACKUP_AGE_RECIPIENT }}
+        run: |
+          umask 077
+          if ! bash supabase/scripts/dump-encrypted.sh >"$RUNNER_TEMP/snapshot.age" 2>/dev/null; then
+            echo "::error::Snapshot or encryption failed. Check the database and recipient settings."
+            exit 1
+          fi
+          test -s "$RUNNER_TEMP/snapshot.age"
+      - name: Upload ciphertext and verify Drive checksum
+        env:
+          DRIVE_CLIENT_ID: ${{ secrets.BACKUP_DRIVE_CLIENT_ID }}
+          DRIVE_CLIENT_SECRET: ${{ secrets.BACKUP_DRIVE_CLIENT_SECRET }}
+          DRIVE_REFRESH_TOKEN: ${{ secrets.BACKUP_DRIVE_REFRESH_TOKEN }}
+          DRIVE_FOLDER_ID: ${{ secrets.BACKUP_DRIVE_FOLDER_ID }}
+        run: python3 supabase/scripts/drive_backup.py "$RUNNER_TEMP/snapshot.age"
+      - name: Remove temporary ciphertext
+        if: always()
+        run: rm -f "$RUNNER_TEMP/snapshot.age"

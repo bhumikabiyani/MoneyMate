@@ -1,0 +1,181 @@
+# MoneyMate beta backup and recovery
+
+**Status — prepared, inactive.** The hosted database connection, Drive upload
+and production recovery have not been exercised. Complete the activation checks
+before collecting beta data. The only backup path is the scheduled GitHub
+Actions workflow in [.github/workflows/db-backup.yml](../.github/workflows/db-backup.yml).
+There is no manual backup command, alternate storage provider or artifact upload.
+
+## Operating targets
+
+| Item | Beta policy |
+| --- | --- |
+| Schedule | Daily at 20:17 UTC (01:47 IST the next day), from the default branch `main-revamp` |
+| Recovery point objective | At most 24 hours of lost writes when daily snapshots succeed |
+| Recovery time objective | Restore service within 4 hours of declaring an incident, subject to a hosted recovery rehearsal |
+| Storage | Restricted folder in a dedicated team-controlled Google account’s My Drive, with two-step verification |
+| Encryption | PostgreSQL 17 custom-format data streamed directly into age X25519 encryption. The runner only writes ciphertext. |
+| Retention | 30 days. The backup owner reviews and permanently purges expired copies daily, including Drive trash. This is an operational task, not automatic deletion. |
+| Access | Named recovery operators only. Keep the private key in the team vault separate from Drive and GitHub. The runner gets only the public recipient. |
+
+The snapshot includes all public and private tables, Auth users and identities,
+and migration history from the same database snapshot. The migration files in
+Git reconstruct the schema, functions and policies. Keep the corresponding
+commit available. If hosted migrations lag behind the workflow revision,
+inspect the archive's migration history on the isolated recovery machine
+and use only the migrations that were deployed when the dump was taken.
+The workflow commit in the filename identifies the backup code. It does
+not certify the database revision. Auth sessions, Storage object bytes, Vault secrets, platform
+configuration, function secrets and external provider settings require separate
+recovery. See [Supabase backup scope](https://supabase.com/docs/guides/platform/backups)
+and [PostgreSQL logical dumps](https://www.postgresql.org/docs/17/app-pgdump.html).
+
+## Activation
+
+1. On an encrypted recovery workstation, outside the checkout, use
+   [age](https://github.com/FiloSottile/age) to generate an X25519 identity
+   with `age-keygen -o beta.agekey`. Protect the identity with permissions
+   0600 and escrow it in the team vault. Use the public `age1…` recipient
+   from `age-keygen -y beta.agekey` for the workflow. Verify recovery access
+   independently before enabling the schedule.
+2. Use a dedicated Google Cloud OAuth client with Drive API enabled.
+   Request offline consent for only
+   [drive.file](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
+   from the backup account. Use an internal or production consent configuration
+   eligible for long-lived [refresh tokens](https://developers.google.com/identity/protocols/oauth2).
+   External apps in Testing generally expire Drive grants after seven days.
+   A desktop client can use a loopback callback with PKCE and a state check.
+   For a web client, configure the Google OAuth Playground redirect
+   URI `https://developers.google.com/oauthplayground`, select **Use your own OAuth
+   credentials** and offline access in [OAuth Playground](https://developers.google.com/oauthplayground/),
+   authorize the scope and exchange the code. Never use shared playground credentials.
+3. With that same OAuth client create the destination in the root of My Drive.
+   In the authorized API request step, POST JSON to
+   `https://www.googleapis.com/drive/v3/files?fields=id` with content type
+   `application/json`. Use the returned folder ID. A manually created folder
+   may be invisible to this limited scope. Keep General access **Restricted**
+   and do not add collaborators or place it inside a shared parent.
+
+   ```json
+   {"name":"MoneyMate beta backups","mimeType":"application/vnd.google-apps.folder"}
+   ```
+
+4. Create the GitHub Actions environment `beta-backup` and restrict deployment
+   to `main-revamp`. Review changes to the workflow and backup scripts before
+   merging. Store the following values only as environment secrets. Do not
+   paste secrets into issues, logs, YAML or shell command arguments.
+
+   | Secret | Value |
+   | --- | --- |
+   | `BACKUP_DB_HOST` | Supabase session pooler hostname ending in `.pooler.supabase.com`, port 5432, TLS hostname verification required |
+   | `BACKUP_DB_USER` | Pooler username for a role that can read every included table, including Auth and migration history, without RLS filtering |
+   | `BACKUP_DB_PASSWORD` | Database password |
+   | `BACKUP_AGE_RECIPIENT` | Verified public age recipient |
+   | `BACKUP_DRIVE_CLIENT_ID`, `BACKUP_DRIVE_CLIENT_SECRET` | Dedicated Google OAuth client |
+   | `BACKUP_DRIVE_REFRESH_TOKEN` | Offline grant for the backup account |
+   | `BACKUP_DRIVE_FOLDER_ID` | Private folder created above |
+
+5. After merge and review, set the **repository variable** `DB_BACKUP_ENABLED`
+   to `true`. Leave debug logging off. The next scheduled run must pass and
+   create a new `beta-<run>-<attempt>-<commit>.dump.age` file. The uploader
+   verifies ownership, privacy, parent, byte count and SHA-256 reported by
+   [Drive](https://developers.google.com/workspace/drive/api/reference/rest/v3/files).
+   Verify that first file with a controlled restore before beta launch.
+
+Check the latest verified snapshot daily. Escalate failed, skipped or missing
+runs immediately, including if no snapshot has succeeded in 24 hours. Check
+provider quota, OAuth expiry, DB permissions and GitHub schedule status. GitHub
+[can delay or disable schedules after inactivity](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
+Resolve the cause and verify the next scheduled upload. Pause new beta writes
+if the recovery objective cannot be met. Do not count an unverified file as a backup.
+Rotate a compromised grant or DB password immediately. Retain previous age
+identities until every corresponding backup has expired.
+
+## Recovery
+
+1. Freeze writes and outgoing notifications. Identify the latest verified file
+   before the incident. Match the filename to the successful Actions run and
+   trusted commit, and check Drive activity for modifications. Encryption alone
+   does not authenticate the sender. Never restore an untrusted archive.
+2. Download ciphertext onto a restricted encrypted workstation outside the
+   checkout. Use the matching migration revision and Supabase/Postgres 17
+   versions in a fresh, isolated local project. In a separate scratch directory
+   copy only `supabase/config.jsonc` and `supabase/migrations/`. Set the project
+   ID to `mmrestore7`, disable seeding under `db.seed`, disable external login
+   providers and choose unused local ports. Run `supabase db start` from that
+   scratch directory. Keep the database inaccessible to other users.
+3. From the trusted checkout, run the restore with the identity path and
+   ciphertext path. The helper only accepts local scratch container names
+   beginning with `supabase_db_mmrestore`. It checks for an empty target, uses
+   the local admin role to suspend the three automatic creation triggers, loads
+   the snapshot, restores triggers, checks migration versions and expense totals
+   and commits only after successful decryption and import. On failure discard
+   the scratch project and investigate the archive and migration versions.
+
+   ```sh
+   bash supabase/scripts/restore-scratch.sh supabase_db_mmrestore7 /secure/beta.agekey /secure/snapshot.dump.age
+   ```
+
+4. Compare counts and representative records with trusted pre-incident totals.
+   Verify profile and identity links, one active owner per occupied space,
+   financial request keys, split totals and member isolation. For a static
+   synthetic drill, compare every row using the command below. Never publish
+   real records, identifiers or production counts.
+
+   ```sh
+   python3 supabase/scripts/verify-drill.py supabase_db_SOURCE supabase_db_mmrestore7
+   ```
+
+5. Reapply all deletions and access changes since the snapshot before any
+   user access. Invalidate restored login challenges and pending invitations,
+   clear stale device registrations and receipt jobs, require fresh sign-in
+   and re-registration. Keep outgoing jobs off. Validate the sanitized data
+   in a replacement hosted project with the matching migrations and Supabase
+   support for managed Auth restoration. The local helper cannot target hosted
+   databases. Reconfigure secrets, OAuth, functions and schedules, validate
+   authorization and balances, then switch clients and resume writes. Record
+   actual loss and elapsed time. Securely dispose of scratch copies and keys
+   retrieved from the vault.
+
+## Deletion requests
+
+Apply the account-deletion procedure in [the API contract](API_CONTRACT.md#account-delete)
+to live data, preserving de-identified shared financial history. Until #15 is
+available, do not treat this step as automated. Track the minimum identifiers
+and deletion times needed for replay in a restricted register separate from the
+database backups. Check that register during every recovery. Encrypted snapshots
+cannot be selectively edited in place. Keep affected files quarantined from
+normal use until expiry and verify permanent deletion, including trash and
+downloaded copies. If earlier removal is required, verify a clean post-deletion
+snapshot first, permanently purge all affected older copies and document the
+loss of older recovery points. Remove the replay entry when no affected copy remains.
+
+## Restore drill — 13 December 2026
+
+Two isolated Supabase Postgres 17.12 containers ran the nine migrations from
+`5f293c0`. The source used synthetic seed data plus fixtures for identities,
+savings, invitations, devices, receipts, quotas and a deleted request key.
+The drill used a local Docker connection instead of hosted TLS, the workflow’s
+dump options and a disposable age key. Recovery into an unseeded target matched
+all 54 rows across all 17 tables by count and sorted SHA-256 digests of every
+row, including all columns. A truncated archive failed without a partial import.
+A second restore into the populated target failed and left the data unchanged.
+
+| Tables | Rows in source and recovery |
+| --- | --- |
+| Auth users, identities, profiles | 3 each |
+| Spaces, memberships, invitations | 4, 5, 1 |
+| Categories, expenses, splits, settlements | 10, 2, 4, 1 |
+| Budgets, savings, push tokens | 1 each |
+| Financial request keys, rate limits, receipts | 4, 1, 1 |
+| Migration history | 9 |
+
+A second drill used isolated seven- and nine-migration stacks. The same
+table selector captured all 14 tables before the financial and Edge
+migrations, then all 17 after them. Both matched on counts and row digests.
+Recovery skips the financial triggers on schemas that predate them.
+
+Run `python3 -B supabase/tests/drive_backup_test.py` for the simulated Drive
+checks. They cover upload, plaintext refusal, folder privacy, redirect safety
+and response verification. They do not establish that hosted credentials work.
+Repeat the recovery drill after schema changes and at least quarterly.
