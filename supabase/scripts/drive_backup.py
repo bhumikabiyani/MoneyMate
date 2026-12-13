@@ -38,7 +38,7 @@ def upload(archive, env):
     if not re.fullmatch(r"[A-Za-z0-9_-]+", folder):
         raise ValueError("Invalid folder")
     with archive.open("rb") as data:
-        if data.readline(64) != b"age-encryption.org/v1\n" or not data.readline(128).startswith(b"-> X25519 "):
+        if data.readline(64) != b"age-encryption.org/v1\n" or not data.readline(128).startswith((b"-> X25519 ", b"-> mlkem768x25519 ")):
             raise ValueError("Expected an age-encrypted snapshot")
         data.seek(0)
         checksum = hashlib.file_digest(data, "sha256").hexdigest()

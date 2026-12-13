@@ -1,5 +1,12 @@
 # MoneyMate beta backup and recovery
 
+**Trial only.** The workflow allows scheduled runs on 13–19 December 2026 UTC
+(14–20 December at 01:47 IST). Outside the window it skips all credentialed
+steps, even if the switch is on. A late merge or missing secret shortens the
+trial. After the trial turn off the repository switch, revoke the OAuth grant
+and remove the trial credentials. Keep the recovery key for retained copies.
+No ongoing access or publication of the Google OAuth app is authorized.
+
 **Status — prepared, inactive.** The hosted database connection, Drive upload
 and production recovery have not been exercised. Complete the activation checks
 before collecting beta data. The only backup path is the scheduled GitHub
@@ -14,7 +21,7 @@ There is no manual backup command, alternate storage provider or artifact upload
 | Recovery point objective | At most 24 hours of lost writes when daily snapshots succeed |
 | Recovery time objective | Restore service within 4 hours of declaring an incident, subject to a hosted recovery rehearsal |
 | Storage | Restricted folder in a dedicated team-controlled Google account’s My Drive, with two-step verification |
-| Encryption | PostgreSQL 17 custom-format data streamed directly into age X25519 encryption. The runner only writes ciphertext. |
+| Encryption | PostgreSQL 17 custom-format data streamed directly into age hybrid ML-KEM-768 + X25519 encryption. The runner only writes ciphertext. |
 | Retention | 30 days. The backup owner reviews and permanently purges expired copies daily, including Drive trash. This is an operational task, not automatic deletion. |
 | Access | Named recovery operators only. Keep the private key in the team vault separate from Drive and GitHub. The runner gets only the public recipient. |
 
@@ -33,22 +40,18 @@ and [PostgreSQL logical dumps](https://www.postgresql.org/docs/17/app-pgdump.htm
 ## Activation
 
 1. On an encrypted recovery workstation, outside the checkout, use
-   [age](https://github.com/FiloSottile/age) to generate an X25519 identity
+   [age](https://github.com/FiloSottile/age) v1.4.0 to generate a hybrid identity
    with `age-keygen -o beta.agekey`. Protect the identity with permissions
-   0600 and escrow it in the team vault. Use the public `age1…` recipient
+   0600 and escrow it in the team vault. Use the public `age1pq1…` recipient
    from `age-keygen -y beta.agekey` for the workflow. Verify recovery access
    independently before enabling the schedule.
 2. Use a dedicated Google Cloud OAuth client with Drive API enabled.
    Request offline consent for only
    [drive.file](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
-   from the backup account. Use an internal or production consent configuration
-   eligible for long-lived [refresh tokens](https://developers.google.com/identity/protocols/oauth2).
-   External apps in Testing generally expire Drive grants after seven days.
-   A desktop client can use a loopback callback with PKCE and a state check.
-   For a web client, configure the Google OAuth Playground redirect
-   URI `https://developers.google.com/oauthplayground`, select **Use your own OAuth
-   credentials** and offline access in [OAuth Playground](https://developers.google.com/oauthplayground/),
-   authorize the scope and exchange the code. Never use shared playground credentials.
+   from the backup account. Keep the app in Testing for this trial. The
+   [Testing grant expires after seven days](https://support.google.com/cloud/answer/15549945?hl=en).
+   Use the desktop client with a loopback callback, PKCE and a state check.
+   Do not renew the grant or publish the app for this trial.
 3. With that same OAuth client create the destination in the root of My Drive.
    In the authorized API request step, POST JSON to
    `https://www.googleapis.com/drive/v3/files?fields=id` with content type
@@ -75,7 +78,7 @@ and [PostgreSQL logical dumps](https://www.postgresql.org/docs/17/app-pgdump.htm
    | `BACKUP_DRIVE_REFRESH_TOKEN` | Offline grant for the backup account |
    | `BACKUP_DRIVE_FOLDER_ID` | Private folder created above |
 
-5. After merge and review, set the **repository variable** `DB_BACKUP_ENABLED`
+5. After merge and review, within the trial window only, set the **repository variable** `DB_BACKUP_ENABLED`
    to `true`. Leave debug logging off. The next scheduled run must pass and
    create a new `beta-<run>-<attempt>-<commit>.dump.age` file. The uploader
    verifies ownership, privacy, parent, byte count and SHA-256 reported by

@@ -21,14 +21,26 @@ jobs:
     environment: beta-backup
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Check the seven-day trial window
+        id: trial
+        run: |
+          day=$(date -u +%Y%m%d)
+          if (( day >= 20261213 && day < 20261220 )); then
+            echo 'active=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Trial inactive. No database or Drive access.'
+          fi
+      - if: steps.trial.outputs.active == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Install age
+      - name: Install age with hybrid key support
+        if: steps.trial.outputs.active == 'true'
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq age
+          GOBIN="$RUNNER_TEMP/bin" go install filippo.io/age/cmd/age@v1.4.0
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Encrypt a consistent PostgreSQL snapshot
+        if: steps.trial.outputs.active == 'true'
         shell: bash
         env:
           PGHOST: ${{ secrets.BACKUP_DB_HOST }}
@@ -43,6 +55,7 @@ jobs:
           fi
           test -s "$RUNNER_TEMP/snapshot.age"
       - name: Upload ciphertext and verify Drive checksum
+        if: steps.trial.outputs.active == 'true'
         env:
           DRIVE_CLIENT_ID: ${{ secrets.BACKUP_DRIVE_CLIENT_ID }}
           DRIVE_CLIENT_SECRET: ${{ secrets.BACKUP_DRIVE_CLIENT_SECRET }}

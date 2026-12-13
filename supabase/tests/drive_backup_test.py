@@ -48,6 +48,13 @@ class UploadTest(unittest.TestCase):
         self.upload()
         self.assertEqual(self.calls, ["POST", "GET", "POST", "PUT"])
 
+    def test_hybrid_age_header(self):
+        self.path.write_bytes(self.path.read_bytes().replace(b"X25519", b"mlkem768x25519"))
+        self.result.update(size=str(self.path.stat().st_size),
+                           sha256Checksum=hashlib.sha256(self.path.read_bytes()).hexdigest())
+        self.upload()
+        self.assertEqual(self.calls[-1], "PUT")
+
     def test_reject_plaintext_before_auth(self):
         self.path.write_bytes(b"PGDMP")
         with self.assertRaises(ValueError):
