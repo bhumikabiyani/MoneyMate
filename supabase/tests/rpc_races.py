@@ -1,4 +1,4 @@
-"""Race duplicate financial writes and ownership transfers in a freshly seeded local Supabase container."""
+"""Run two-session tests against a seeded local Supabase container."""
 
 import os
 import subprocess
@@ -33,7 +33,7 @@ def transaction(statement, actor):
     """
 
 
-def race(statement, competing_statement=None, *, error=None, actor=owner, waiter=owner):
+def race(statement, competing_statement=None, *, error=None, expected=None, actor=owner, waiter=owner):
     """Hold the first transaction open until the other session blocks on it."""
 
     with subprocess.Popen(psql, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as winner:
@@ -64,8 +64,8 @@ def race(statement, competing_statement=None, *, error=None, actor=owner, waiter
                     raise RuntimeError("First transaction failed to commit")
                 status = loser.wait(timeout=15)
                 if error is None:
-                    if status or loser.stdout.read().strip() != result:
-                        raise RuntimeError(f"Retry did not return {result}: {loser.stderr.read()}")
+                    if status or loser.stdout.read().strip() != (expected or result):
+                        raise RuntimeError(f"Waiting transaction did not return {expected or result}: {loser.stderr.read()}")
                 else:
                     message = loser.stderr.read()
                     if status == 0 or error not in message:
@@ -133,6 +133,69 @@ def ownership_transfer():
         raise RuntimeError(f"Unexpected active owner: {actual}")
 
 
+def edge_races():
+    guests = [uuid.uuid4(), uuid.uuid4()]
+    ids = ", ".join(f"'{user}'" for user in guests)
+    query(f"insert into auth.users (id) values ('{guests[0]}'), ('{guests[1]}')")
+    try:
+        def invite():
+            key = uuid.uuid4().hex * 2
+            invitation = query(f"""
+                insert into public.space_invitations (space_id, created_by, token_hash, code_hash, expires_at)
+                values ('{space}', '{owner}', '{key}', '{key[::-1]}', now() + interval '1 day')
+                returning id;
+            """)
+            return key, invitation
+
+        def accept(user, key):
+            return f"""
+                set local role service_role;
+                select coalesce(r->>'error', r->>'role') from public.edge_invite(
+                    '{user}', 'accept', jsonb_build_object('token_hash','{key}')) r;
+            """
+
+        key, _ = invite()
+        winner = race(accept(guests[0], key), accept(guests[1], key), expected="invitation_used")
+        if winner != "member":
+            raise RuntimeError("First invitation was not accepted")
+        key, invitation = invite()
+        revoke = f"""
+            set local role service_role;
+            select public.edge_invite('{guests[0]}','revoke',
+                jsonb_build_object('invitation_id','{invitation}'))->>'revoked';
+        """
+        query(f"update public.space_members set role='admin' where user_id='{guests[0]}' and space_id='{space}'")
+        if race(revoke, accept(guests[1], key), expected="invitation_revoked") != "true":
+            raise RuntimeError("Revocation did not win")
+        if query(f"select count(*) from public.space_members where space_id='{space}' and user_id in ({ids})") != "1":
+            raise RuntimeError("A second member joined")
+
+        # One slot remains for two competing lookups.
+        query(f"""update private.edge_limits set hits=array_fill(now(),array[29])
+                  where subject='{guests[1]}' and bucket='redeem'""")
+        attempt = accept(guests[1], uuid.uuid4().hex * 2)
+        if race(attempt, expected="rate_limited") != "invitation_invalid":
+            raise RuntimeError("Quota was not enforced atomically")
+
+        settlement = query(f"select id from public.settlements where space_id='{space}'")
+        push = f"""
+            set local role service_role;
+            select public.edge_claim_push('{guests[0]}','{space}','settlement_created',
+                '{settlement}')->>'already_notified';
+        """
+        if race(push, expected="true") != "false":
+            raise RuntimeError("Notification was not claimed exactly once")
+    finally:
+        query(f"""
+            begin;
+            delete from private.edge_limits where subject in ({ids});
+            delete from public.spaces where id='{space}' or created_by in ({ids});
+            delete from auth.users where id in ({ids});
+            delete from public.profiles where id in ({ids});
+            commit;
+        """)
+
+
 if __name__ == "__main__":
     query(f"""
         begin;
@@ -151,6 +214,8 @@ if __name__ == "__main__":
         print("Concurrent transfer passed: one owner, stale transfer rejected")
         remove_during_save()
         print("Pending save rejected after membership removal")
+        edge_races()
+        print("Concurrent acceptance, revocation, quota and notification claims passed")
     finally:
         query(f"delete from public.spaces where id = '{space}'")
     if query(f"select count(*) from private.financial_requests where space_id = '{space}'") != "0":

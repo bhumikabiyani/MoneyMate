@@ -46,11 +46,15 @@ jobs:
       - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
         with:
           version: 3.6.0
+      - name: Check Edge Functions and run handler tests
+        run: |
+          npx --yes deno@2.9.9 check supabase/functions/*/index.ts supabase/tests/edge_smoke.ts
+          npx --yes deno@2.9.9 test supabase/tests/functions
       - name: Apply migrations and seed a fresh local database
         run: supabase db start
       - run: supabase db lint --schema public,private --fail-on warning
       - run: supabase test db
-      - name: Check concurrent financial writes and ownership transfers
+      - name: Check concurrent writes, invitations, quotas and push claims
         run: python3 supabase/tests/rpc_races.py
       - name: Check generated database types
         run: |

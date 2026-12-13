@@ -781,6 +781,41 @@ export type Database = {
                     isSetofReturn: false;
                 };
             };
+            "edge_claim_push": {
+                Args: {
+                    "p_actor": string;
+                    "p_entity": string;
+                    "p_event": string;
+                    "p_space": string;
+                };
+                Returns: Json;
+            };
+            "edge_due_receipts": {
+                Args: Record<PropertyKey, never>;
+                Returns: Json;
+            };
+            "edge_invite": {
+                Args: {
+                    "p_action": string;
+                    "p_actor": string;
+                    "p_input": Json;
+                };
+                Returns: Json;
+            };
+            "edge_push_batch": {
+                Args: {
+                    "p_actor": string;
+                    "p_devices": Json;
+                    "p_space": string;
+                };
+                Returns: Json;
+            };
+            "edge_push_results": {
+                Args: {
+                    "p_results": Json;
+                };
+                Returns: undefined;
+            };
             "get_my_profile": {
                 Args: Record<PropertyKey, never>;
                 Returns: {
