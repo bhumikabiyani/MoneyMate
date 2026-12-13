@@ -5,6 +5,9 @@
 import expo.modules.expenseinbox.InboxCapturePolicy
 import expo.modules.expenseinbox.InboxEvent
 import expo.modules.expenseinbox.InboxEventLog
+import expo.modules.expenseinbox.CaptureGrant
+import expo.modules.expenseinbox.OwnedInboxStore
+import expo.modules.expenseinbox.OwnerStore
 import expo.modules.expenseinbox.RecentSignatures
 import java.io.File
 import java.nio.file.Files
@@ -214,6 +217,10 @@ fun main() {
     check("'failed' beyond the cap does not drop a valid payment", InboxCapturePolicy.shouldCapture("Alert", longEmail))
     check("haystack capped", InboxCapturePolicy.haystack("Alert", longEmail).length == InboxCapturePolicy.MAX_HAYSTACK_CHARS)
     check("NBSP collapsed like JS", InboxCapturePolicy.haystack("A  B", null) == "A B")
+    // Every JavaScript \s character collapses (Android-safe class, no (?U) flag)
+    val jsSpaces = "\u0009\u000B\u000C\u00A0\u1680\u2000\u2005\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF"
+    check("all JS whitespace collapsed", InboxCapturePolicy.haystack("A${jsSpaces}B", null) == "A B") { InboxCapturePolicy.haystack("A${jsSpaces}B", null) }
+    check("zero-width space is not whitespace (as in JS)", InboxCapturePolicy.haystack("A\u200BB", null) == "A\u200BB")
   }
 
   test("duplicate deliveries vs legitimate repeated payments") {
@@ -232,6 +239,147 @@ fun main() {
     val r3 = RecentSignatures(windowMs = 10_000, capacity = 2)
     r3.firstSighting("x", 0); r3.firstSighting("y", 1); r3.firstSighting("z", 2)
     check("oldest evicted beyond capacity", r3.firstSighting("x", 3))
+  }
+
+  // ---------------- per-account isolation (issue #8) ----------------
+  val ALICE = "00000000-0000-4000-8000-00000000000a"
+  val BOB = "00000000-0000-4000-8000-00000000000b"
+  class MemOwner(var value: CaptureGrant? = null) : OwnerStore {
+    override fun get() = value
+    override fun set(grant: CaptureGrant?) { value = grant }
+  }
+  var now = 1_800_000_000_000L
+  val clock = { now }
+  val DAY = 24L * 60 * 60 * 1000
+  /** Bind + confirm: what the app does after a verified sign-in. */
+  fun OwnedInboxStore.signIn(owner: String) { setCaptureOwner(owner); renewLease(owner, now + 7 * DAY) }
+
+  test("no capture without an owner (signed out)") {
+    val store = OwnedInboxStore(tempDir(), MemOwner(), clock)
+    check("dropped while signed out", !store.capture(ev(1)))
+    store.signIn(ALICE)
+    check("nothing from before sign-in reaches alice", store.beginDrain(ALICE).events.isEmpty())
+  }
+
+  test("each account drains only its own events") {
+    val owners = MemOwner()
+    val store = OwnedInboxStore(tempDir(), owners, clock)
+    store.signIn(ALICE)
+    store.capture(ev(1)); store.capture(ev(2))
+    store.setCaptureOwner(null)                       // alice signs out
+    check("signed-out capture dropped", !store.capture(ev(3)))
+    store.signIn(BOB)                                 // bob signs in
+    store.capture(ev(4))
+    val bob = store.beginDrain(BOB)
+    check("bob sees only his event", bob.events.map { it.key } == listOf("k4")) { "${bob.events}" }
+    check("bob cannot drain alice's queue", store.beginDrain(ALICE).events.isEmpty())
+    check("bob cannot ack alice's batch", !store.ack(ALICE, "anything"))
+    check("alice's events kept", store.pendingCount(ALICE) == 2)
+    store.ack(BOB, bob.batchId!!)
+    store.setCaptureOwner(null); store.signIn(ALICE)            // alice back
+    check("alice gets exactly her events", store.beginDrain(ALICE).events.map { it.key } == listOf("k1", "k2"))
+  }
+
+  test("owner survives a process restart; invalid owners are refused") {
+    val dir = tempDir()
+    val owners = MemOwner()
+    OwnedInboxStore(dir, owners, clock).signIn(ALICE)
+    val restarted = OwnedInboxStore(dir, owners, clock)       // listener started without JS
+    check("restored owner", restarted.captureOwner() == ALICE)
+    check("captures for restored owner", restarted.capture(ev(5)))
+    for (bad in listOf("../x", "a/b", "..", "", "short", "a".repeat(65), "x.y.z.w.v")) {
+      check("refused owner '$bad'", !restarted.setCaptureOwner(bad))
+    }
+    check("owner unchanged after refusals", restarted.captureOwner() == ALICE)
+    check("corrupt persisted owner ignored", OwnedInboxStore(dir, MemOwner(CaptureGrant("../../etc", Long.MAX_VALUE)), clock).captureOwner() == null)
+  }
+
+  test("the device-wide queue of earlier versions is quarantined") {
+    val dir = tempDir()
+    val legacyLog = InboxEventLog(dir)               // files/inbox_events.ndjson (pre-account)
+    legacyLog.append(ev(10)); legacyLog.append(ev(11))
+    File(dir, InboxEventLog.LEGACY_FILE).writeText("""[{"key":"old","packageName":"com.phonepe.app","title":"t","text":"Paid ₹1","postTime":1}]""")
+    val before = dir.listFiles()!!.filter { it.isFile }.associate { it.name to it.readText() }
+    val store = OwnedInboxStore(dir, MemOwner(), clock)
+    store.signIn(ALICE)
+    store.capture(ev(12))
+    val drained = store.beginDrain(ALICE)
+    check("legacy events never drained", drained.events.map { it.key } == listOf("k12")) { "${drained.events}" }
+    store.ack(ALICE, drained.batchId!!)
+    val after = dir.listFiles()!!.filter { it.isFile }.associate { it.name to it.readText() }
+    check("legacy files untouched (not moved, migrated or deleted)", before == after) { "$before vs $after" }
+  }
+
+  test("after clearing the owner, no in-flight capture lands in the old queue") {
+    val store = OwnedInboxStore(tempDir(), MemOwner(), clock)
+    store.signIn(ALICE)
+    val start = CountDownLatch(1)
+    val captured = AtomicInteger(0)
+    val writers = (1..4).map { t ->
+      thread {
+        start.await()
+        for (i in 0 until 50) if (store.capture(ev(t * 1000 + i))) captured.incrementAndGet()
+      }
+    }
+    start.countDown()
+    Thread.sleep(5)
+    store.setCaptureOwner(null)
+    val atSignOut = store.pendingCount(ALICE)
+    writers.forEach { it.join() }
+    check("nothing added to alice after sign-out returned", store.pendingCount(ALICE) == atSignOut) { "${store.pendingCount(ALICE)} vs $atSignOut" }
+    check("every accepted capture is in alice's queue", captured.get() == atSignOut) { "${captured.get()} vs $atSignOut" }
+  }
+
+  test("two-phase semantics per account survive a crash between drain and ack") {
+    val dir = tempDir()
+    val owners = MemOwner()
+    val store = OwnedInboxStore(dir, owners, clock)
+    store.signIn(ALICE)
+    store.capture(ev(20))
+    val first = store.beginDrain(ALICE)
+    val again = OwnedInboxStore(dir, owners, clock).beginDrain(ALICE)   // app killed before ack
+    check("same batch re-delivered", again.batchId == first.batchId && again.events.size == 1)
+  }
+
+  test("capture needs a confirmed lease; it expires on its own") {
+    val store = OwnedInboxStore(tempDir(), MemOwner(), clock)
+    store.setCaptureOwner(ALICE)
+    check("bound but not confirmed: no capture", !store.capture(ev(30)) && store.captureOwner() == null)
+    check("bound owner reported", store.boundOwner() == ALICE)
+    check("lease renewed", store.renewLease(ALICE, now + 7 * DAY))
+    check("captures while the lease is valid", store.capture(ev(31)))
+    now += 7 * DAY + 1                                  // app not opened for a week
+    check("no capture after the lease ran out", !store.capture(ev(32)) && store.captureOwner() == null)
+    check("already captured events can still be drained", store.beginDrain(ALICE).events.map { it.key } == listOf("k31"))
+    check("renewal resumes capture", store.renewLease(ALICE, now + DAY) && store.capture(ev(33)))
+  }
+
+  test("lease rules: owner must match, deadline in the future, capped at 30 days") {
+    val owners = MemOwner()
+    val store = OwnedInboxStore(tempDir(), owners, clock)
+    store.signIn(ALICE)
+    check("other account cannot renew", !store.renewLease(BOB, now + DAY))
+    check("past deadline refused", !store.renewLease(ALICE, now - 1))
+    store.renewLease(ALICE, Long.MAX_VALUE)
+    check("capped at 30 days", owners.value!!.untilMs == now + OwnedInboxStore.MAX_LEASE_MS) { "${owners.value}" }
+    store.setCaptureOwner(ALICE)
+    check("re-binding the same account keeps its lease", store.captureOwner() == ALICE)
+    store.setCaptureOwner(BOB)
+    check("a different account starts without a lease", store.captureOwner() == null && store.boundOwner() == BOB)
+    check("grant saved without a lease (earlier builds) authorises nothing",
+      OwnedInboxStore(tempDir(), MemOwner(CaptureGrant(ALICE, 0L)), clock).captureOwner() == null)
+  }
+
+  test("a process started without JS honours the persisted lease, then stops") {
+    val dir = tempDir()
+    val owners = MemOwner()
+    OwnedInboxStore(dir, owners, clock).signIn(ALICE)
+    now += 3 * DAY
+    val listenerOnly = OwnedInboxStore(dir, owners, clock)   // app closed; listener running
+    check("still within the lease", listenerOnly.capture(ev(40)))
+    now += 5 * DAY
+    check("lease over: dropped", !listenerOnly.capture(ev(41)))
+    check("only the in-lease event kept", listenerOnly.pendingCount(ALICE) == 1)
   }
 
   println("native inbox tests: $passed checks passed, ${failures.size} failed")

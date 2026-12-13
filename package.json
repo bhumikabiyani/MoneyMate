@@ -22,6 +22,7 @@
     "expo-splash-screen": "~57.0.12",
     "expo-status-bar": "~57.0.1",
     "expo-updates": "~57.0.29",
+    "google-credential": "file:modules/google-credential",
     "nativewind": "^4.2.6",
     "react": "19.2.3",
     "react-native": "0.86.3",
@@ -45,13 +46,17 @@
     "ios": "expo run:ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "node scripts/inboxParse.test.mjs && npm run test:data && npm run test:screens && npm run test:gmail && npm run test:inbox && npm run test:config",
+    "test": "node scripts/inboxParse.test.mjs && npm run test:data && npm run test:screens && npm run test:gmail && npm run test:inbox && npm run test:config && npm run test:auth && npm run test:authui && npm run test:isolation && npm run test:signing",
     "test:data": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/dataLayer.test.mjs",
     "test:screens": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/screenLogic.test.mjs",
     "test:gmail": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/gmailRemoval.test.mjs",
     "test:inbox": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/inboxReliability.test.mjs",
-    "test:native": "scripts/native-inbox-tests.sh",
-    "test:config": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/buildConfig.test.mjs"
+    "test:native": "scripts/native-inbox-tests.sh && scripts/native-auth-tests.sh",
+    "test:config": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/buildConfig.test.mjs",
+    "test:auth": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/auth.test.mjs",
+    "test:authui": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/authUi.test.mjs",
+    "test:isolation": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/isolation.test.mjs",
+    "test:signing": "node --test scripts/debugSigning.test.mjs"
   },
   "private": true
 }

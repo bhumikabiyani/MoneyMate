@@ -14,8 +14,11 @@ object InboxCapturePolicy {
   private val IGNORE_HINT =
     Regex("\\b(failed|declined|reversed|reversal|cancelled|unsuccessful)\\b", RegexOption.IGNORE_CASE)
 
-  // (?U): Unicode-aware \s like JavaScript (e.g. NBSP in bank emails)
-  private val WHITESPACE = Regex("(?U)\\s+")
+  // Exactly JavaScript's \s (so native and JS haystacks match), spelled out as a
+  // character class: Android's ICU regex engine rejects the (?U) /
+  // UNICODE_CHARACTER_CLASS flag, which made this class fail to initialise on
+  // devices and silently dropped every notification.
+  private val WHITESPACE = Regex("[\\s\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF]+")
 
   /**
    * The text the JS parser will look at: title + text, whitespace-collapsed and

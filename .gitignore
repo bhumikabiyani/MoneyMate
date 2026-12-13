@@ -32,6 +32,7 @@ yarn-error.*
 
 # local env files
 .env*.local
+/env.share.local
 
 # typescript
 *.tsbuildinfo
@@ -44,3 +45,6 @@ modules/*/android/.gradle/
 
 # Firebase config (per developer / per environment; use an EAS file variable for builds)
 google-services.json
+
+# Signing keys (MoneyMate keeps its debug key outside the repo; never commit keystores)
+*.keystore

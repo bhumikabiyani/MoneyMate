@@ -9,20 +9,27 @@ export type RawInboxEvent = {
   postTime: number;
 };
 
+/**
+ * Native surface. Captured notifications are stored per account (capture owner);
+ * nothing is captured while no owner is set. Binaries built before per-account
+ * queues lack these functions: then the inbox does not sync at all, because their
+ * single device-wide queue cannot be attributed to an account.
+ */
 type ExpenseInboxNative = {
   isListenerEnabled(): boolean;
   openAccessSettings(): Promise<boolean>;
-  drainEvents(): Promise<RawInboxEvent[]>;
-  // Added with the two-phase queue; absent in older installed binaries
-  beginDrain?(): Promise<{ batchId: string | null; events: RawInboxEvent[] }>;
-  ackDrain?(batchId: string): Promise<boolean>;
+  setCaptureOwner?(owner: string | null): Promise<boolean>;
+  renewCaptureLease?(owner: string, untilMs: number): Promise<boolean>;
+  getCaptureOwner?(): Promise<string | null>;
+  beginOwnedDrain?(owner: string): Promise<{ batchId: string | null; events: RawInboxEvent[] }>;
+  ackOwnedDrain?(owner: string, batchId: string): Promise<boolean>;
 };
 
 export type DrainBatch = {
   /** Pass to ackDrain() once the events are persisted; null = nothing to acknowledge. */
   batchId: string | null;
   events: RawInboxEvent[];
-  /** The native call failed; events (if any) are still safely on disk. */
+  /** The native call failed (or is unsupported); events (if any) are still safely on disk. */
   failed: boolean;
 };
 
@@ -37,6 +44,16 @@ if (Platform.OS === 'android') {
 }
 
 export const isInboxNativeAvailable = native !== null;
+
+/** True if the installed binary keeps captured notifications per account. */
+export function supportsOwnedQueues(): boolean {
+  return (
+    typeof native?.setCaptureOwner === 'function' &&
+    typeof native?.renewCaptureLease === 'function' &&
+    typeof native?.beginOwnedDrain === 'function' &&
+    typeof native?.ackOwnedDrain === 'function'
+  );
+}
 
 export async function isListenerEnabled(): Promise<boolean> {
   try {
@@ -55,19 +72,42 @@ export async function openAccessSettings(): Promise<boolean> {
 }
 
 /**
- * Two-phase drain: the returned events stay on disk until ackDrain(batchId).
- * Falls back to the one-shot drainEvents() on binaries built before this API
- * (then batchId is null and the events are already removed natively).
- * Never throws.
+ * Binds the account new captures belong to (null = signed out: capture stops).
+ * Binding a different account does not authorise capture by itself; see
+ * renewCaptureLease. Resolves once durable natively. Never throws.
  */
-export async function beginDrain(): Promise<DrainBatch> {
-  if (!native) return { batchId: null, events: [], failed: false };
+export async function setCaptureOwner(owner: string | null): Promise<boolean> {
+  if (!supportsOwnedQueues()) return false;
   try {
-    if (typeof native.beginDrain !== 'function') {
-      const events = await native.drainEvents();
-      return { batchId: null, events: Array.isArray(events) ? events : [], failed: false };
-    }
-    const res = await native.beginDrain();
+    return Boolean(await native!.setCaptureOwner!(owner));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Authorises capture for the bound account until `untilMs` (natively capped at
+ * 30 days). Call only after the account's session was confirmed with the server.
+ * Never throws; false if refused.
+ */
+export async function renewCaptureLease(owner: string, untilMs: number): Promise<boolean> {
+  if (!supportsOwnedQueues()) return false;
+  try {
+    return Boolean(await native!.renewCaptureLease!(owner, untilMs));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Two-phase drain of `owner`'s queue: the returned events stay on disk until
+ * ackDrain(owner, batchId). Natively refused unless `owner` is the current
+ * capture owner. Never throws.
+ */
+export async function beginDrain(owner: string): Promise<DrainBatch> {
+  if (!supportsOwnedQueues()) return { batchId: null, events: [], failed: native !== null };
+  try {
+    const res = await native!.beginOwnedDrain!(owner);
     return {
       batchId: typeof res?.batchId === 'string' ? res.batchId : null,
       events: Array.isArray(res?.events) ? res.events : [],
@@ -79,19 +119,11 @@ export async function beginDrain(): Promise<DrainBatch> {
 }
 
 /** Deletes an acknowledged batch natively. Never throws; false if not acknowledged. */
-export async function ackDrain(batchId: string): Promise<boolean> {
+export async function ackDrain(owner: string, batchId: string): Promise<boolean> {
+  if (!supportsOwnedQueues()) return false;
   try {
-    return typeof native?.ackDrain === 'function' ? Boolean(await native.ackDrain(batchId)) : false;
+    return Boolean(await native!.ackOwnedDrain!(owner, batchId));
   } catch {
     return false;
-  }
-}
-
-/** @deprecated One-shot drain (events are removed before JS persists them). Use beginDrain/ackDrain. */
-export async function drainEvents(): Promise<RawInboxEvent[]> {
-  try {
-    return (await native?.drainEvents()) ?? [];
-  } catch {
-    return [];
   }
 }

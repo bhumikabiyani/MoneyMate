@@ -4,7 +4,9 @@
 // - Resolves extensionless relative imports (`../types`) like Metro does.
 // - Replaces `src/services/supabase.ts` with the in-memory fake, so tests never
 //   need network access, credentials or a real Supabase project.
-// - Replaces AsyncStorage and the native expense-inbox module with stubs.
+// - Replaces AsyncStorage, expo-secure-store, react-native (host components only),
+//   react-native-android-widget, react-native-svg and the native google-credential and
+//   expense-inbox modules with stubs.
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
@@ -14,6 +16,11 @@ const FAKE_SUPABASE_URL = new URL('./fakeSupabase.mjs', import.meta.url).href;
 const PACKAGE_STUBS = {
   '@react-native-async-storage/async-storage': new URL('./stubs/asyncStorage.mjs', import.meta.url).href,
   'expense-inbox': new URL('./stubs/expenseInbox.mjs', import.meta.url).href,
+  'expo-secure-store': new URL('./stubs/secureStore.mjs', import.meta.url).href,
+  'react-native': new URL('./stubs/reactNative.mjs', import.meta.url).href,
+  'react-native-android-widget': new URL('./stubs/androidWidget.mjs', import.meta.url).href,
+  'google-credential': new URL('./stubs/googleCredential.mjs', import.meta.url).href,
+  'react-native-svg': new URL('./stubs/reactNativeSvg.mjs', import.meta.url).href,
 };
 const EXTENSIONS = ['.ts', '.tsx', '/index.ts', '/index.tsx'];
 

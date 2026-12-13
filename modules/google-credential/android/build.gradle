@@ -1,0 +1,25 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.googlecredential'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.googlecredential"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+}
+
+dependencies {
+  // Google's official Sign in with Google stack (Credential Manager). Newest stable
+  // releases whose Kotlin metadata (2.1) the project's Kotlin 2.1 compiler can read:
+  // googleid 1.2.1 is built with Kotlin 2.4 and does not compile here. Raise both
+  // together with the React Native / Expo Kotlin version.
+  implementation "androidx.credentials:credentials:1.6.0"
+  implementation "androidx.credentials:credentials-play-services-auth:1.6.0"
+  implementation "com.google.android.libraries.identity.googleid:googleid:1.2.0"
+}
