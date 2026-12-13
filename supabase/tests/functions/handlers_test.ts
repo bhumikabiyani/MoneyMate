@@ -23,6 +23,7 @@ function request(
 ) {
   const deps: Services = {
     authenticate: (jwt) => Promise.resolve(jwt === "test" ? actor : null),
+    deleteAuthUser: () => Promise.reject(Error("unexpected deletion")),
     rpc: () => Promise.reject(Error("unexpected RPC")),
     expo: () => Promise.reject(Error("unexpected Expo call")),
     scheduler: () => Promise.resolve(false),
@@ -37,7 +38,14 @@ function request(
   );
 }
 for (
-  const action of ["create", "preview", "accept", "revoke", "notify"] as const
+  const action of [
+    "create",
+    "preview",
+    "accept",
+    "revoke",
+    "notify",
+    "account-delete",
+  ] as const
 ) {
   Deno.test(
     action + " rejects missing and invalid sessions before service calls",
@@ -315,4 +323,65 @@ Deno.test("reassigned registration is skipped even when the claim originally inc
     },
   });
   check(res.ok && (await res.json()).sent === 0 && !sent);
+});
+
+Deno.test("account deletion requires exact confirmation and rejects supplied identities", async () => {
+  let calls = 0;
+  for (
+    const body of [{}, { confirm: true }, { confirm: "delete" }, {
+      confirm: "DELETE",
+      user_id: space,
+    }]
+  ) {
+    const result = await request("account-delete", body, {
+      rpc: () => {
+        calls++;
+        return Promise.resolve(true);
+      },
+      deleteAuthUser: () => {
+        calls++;
+        return Promise.resolve();
+      },
+    });
+    check(result.status === 400);
+    check(
+      (await result.json()).error.code ===
+        ("user_id" in body ? "invalid_input" : "confirmation_required"),
+    );
+  }
+  check(calls === 0);
+});
+
+Deno.test("cleanup must commit before Auth deletion, retry targets only the verified caller", async () => {
+  const order: string[] = [];
+  let committed = false;
+  let authFails = true;
+  const remove = () =>
+    request("account-delete", { confirm: "DELETE" }, {
+      authenticate: (_, action) =>
+        Promise.resolve(action === "account-delete" ? actor : null),
+      rpc: (name, args) => {
+        check(name === "edge_account_delete" && args.p_actor === actor);
+        order.push("rpc");
+        return Promise.resolve(committed);
+      },
+      deleteAuthUser: (id) => {
+        check(id === actor);
+        order.push("auth");
+        return authFails
+          ? Promise.reject(Error("private detail"))
+          : Promise.resolve();
+      },
+    });
+  check((await remove()).status === 503);
+  committed = true;
+  const pending = await remove();
+  check(
+    pending.status === 503 &&
+      !(await pending.text()).includes("private detail"),
+  );
+  authFails = false;
+  const result = await remove();
+  check(result.status === 200 && (await result.json()).deleted === true);
+  check(order.join() === "rpc,rpc,auth,rpc,auth");
 });

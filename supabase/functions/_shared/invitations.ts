@@ -22,7 +22,7 @@ function secrets() {
   return { token, code };
 }
 export async function invitation(
-  action: Exclude<Action, "notify">,
+  action: Exclude<Action, "notify" | "account-delete">,
   actor: string,
   body: Data,
   services: Services,

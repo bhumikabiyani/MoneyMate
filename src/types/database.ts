@@ -781,6 +781,12 @@ export type Database = {
                     isSetofReturn: false;
                 };
             };
+            "edge_account_delete": {
+                Args: {
+                    "p_actor": string;
+                };
+                Returns: boolean;
+            };
             "edge_claim_push": {
                 Args: {
                     "p_actor": string;

@@ -71,11 +71,12 @@ select is((select count(*) from generate_series(1,30) i
 select is(pg_temp.use_invite('b',200)->>'error','rate_limited','accept and preview share quota');
 update private.edge_limits set hits=array[now()-interval '61 minutes'] where bucket='redeem';
 select is(pg_temp.use_invite('b',200)->>'error','invitation_invalid','old hits expire');
+-- Simulate a previously registered device whose profile is now inactive.
+insert into public.push_tokens(user_id,token,platform)
+  select pg_temp.person(n),'ExpoPushToken['||n||']','android' from unnest(array['a','b','c']) n;
 update public.profiles set display_name=null,usage_intent=null,deleted_at=now() where id=pg_temp.person('c');
 select is(pg_temp.use_invite('c',6)->>'error','not_authenticated','deleted profile cannot redeem');
 
-insert into public.push_tokens(user_id,token,platform)
-  select pg_temp.person(n),'ExpoPushToken['||n||']','android' from unnest(array['a','b','c']) n;
 set local role authenticated;
 set local request.jwt.claim.sub='00000000-0000-4000-a000-00000000000a';
 create temp table saved as select gen_random_uuid() as key;
