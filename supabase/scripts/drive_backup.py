@@ -55,7 +55,7 @@ def upload(archive, env):
     if destination.get("mimeType") != "application/vnd.google-apps.folder":
         raise ValueError("Expected a folder")
 
-    name = f"beta-{env['GITHUB_RUN_ID']}-{env['GITHUB_RUN_ATTEMPT']}-{env['GITHUB_SHA']}.dump.age"
+    name = f"beta-{env['GITHUB_RUN_ID']}-{env['GITHUB_RUN_ATTEMPT']}-{env['GITHUB_SHA']}.sql.age"
     location, _ = request(API, "POST", f"/upload/drive/v3/files?uploadType=resumable&fields={FIELDS}",
                           {**headers, "Content-Type": "application/json",
                            "X-Upload-Content-Type": "application/octet-stream",

@@ -12,7 +12,10 @@ archive=${3:?encrypted backup required}
 # and rolls the transaction back, even if a truncated stream ends at valid SQL.
 {
   cat <<'SQL'
+\set mm_backup_complete false
 begin;
+set local datestyle = 'ISO';
+set local intervalstyle = 'postgres';
 set local lock_timeout = '5s';
 do $$
 begin
@@ -36,9 +39,12 @@ alter table public.expenses disable trigger reserve_expense_request;
 alter table public.settlements disable trigger reserve_settlement_request;
 \endif
 SQL
-  age --decrypt -i "$identity" "$archive" |
-    docker exec -i "$target" pg_restore --exit-on-error --no-owner --no-privileges --file=- || exit 1
+  age --decrypt -i "$identity" "$archive" || exit 1
   cat <<'SQL'
+\if :mm_backup_complete
+\else
+do $$ begin raise exception 'Incomplete backup'; end $$;
+\endif
 alter table auth.users enable trigger on_auth_user_created;
 \if :has_ledger
 alter table public.expenses enable trigger reserve_expense_request;

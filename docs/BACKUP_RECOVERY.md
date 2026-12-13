@@ -21,7 +21,7 @@ There is no manual backup command, alternate storage provider or artifact upload
 | Recovery point objective | At most 24 hours of lost writes when daily snapshots succeed |
 | Recovery time objective | Restore service within 4 hours of declaring an incident, subject to a hosted recovery rehearsal |
 | Storage | Restricted folder in a dedicated team-controlled Google account’s My Drive, with two-step verification |
-| Encryption | PostgreSQL 17 custom-format data streamed directly into age hybrid ML-KEM-768 + X25519 encryption. The runner only writes ciphertext. |
+| Encryption | PostgreSQL 17 COPY text streamed directly into age hybrid ML-KEM-768 + X25519 encryption. The runner only writes ciphertext. |
 | Retention | 30 days. The backup owner reviews and permanently purges expired copies daily, including Drive trash. This is an operational task, not automatic deletion. |
 | Access | Named recovery operators only. Keep the private key in the team vault separate from Drive and GitHub. The runner gets only the public recipient. |
 
@@ -63,7 +63,27 @@ and [PostgreSQL logical dumps](https://www.postgresql.org/docs/17/app-pgdump.htm
    {"name":"MoneyMate beta backups","mimeType":"application/vnd.google-apps.folder"}
    ```
 
-4. Create the GitHub Actions environment `beta-backup` and restrict deployment
+4. Create a fresh role with `CREATE ROLE moneymate_backup NOLOGIN NOINHERIT;`
+   if it does not already exist. As `postgres`, run
+   [setup-backup-views.sql](../supabase/scripts/setup-backup-views.sql)
+   once in the SQL editor. This transaction checks privileges before commit.
+   Leave login off until review. Never expose `mm_backup` via the Data API.
+   Its owner-rights views expose all users' data in the selected tables,
+   including sensitive Auth fields. Only the backup role gets SELECT.
+   It needs neither direct table grants nor BYPASSRLS. The read-only session
+   default is a precaution. Grants enforce the write restrictions.
+
+   The scheduled job uses psql COPY in one repeatable-read transaction because
+   pg_dump omits ordinary view contents. Generated columns are recomputed on
+   restore. If the table list or columns change, disable the job and login,
+   review the manifest and recreate the views before another drill. This
+   includes applying migrations eight and nine to the seven-migration database.
+   After review, set a random password using psql's `\password moneymate_backup`
+   over a verified admin connection. Set an expiry no later than the trial
+   cutoff with `ALTER ROLE moneymate_backup LOGIN VALID UNTIL '2026-12-20 00:00:00+00';`.
+   Disable login again at trial end. Password expiry does not end open sessions.
+
+5. Create the GitHub Actions environment `beta-backup` and restrict deployment
    to `main-revamp`. Review changes to the workflow and backup scripts before
    merging. Store the following values only as environment secrets. Do not
    paste secrets into issues, logs, YAML or shell command arguments.
@@ -71,16 +91,16 @@ and [PostgreSQL logical dumps](https://www.postgresql.org/docs/17/app-pgdump.htm
    | Secret | Value |
    | --- | --- |
    | `BACKUP_DB_HOST` | Supabase session pooler hostname ending in `.pooler.supabase.com`, port 5432, TLS hostname verification required |
-   | `BACKUP_DB_USER` | Pooler username for a role that can read every included table, including Auth and migration history, without RLS filtering |
-   | `BACKUP_DB_PASSWORD` | Database password |
+   | `BACKUP_DB_USER` | `moneymate_backup.<project-ref>` for the session pooler |
+   | `BACKUP_DB_PASSWORD` | Dedicated backup role password |
    | `BACKUP_AGE_RECIPIENT` | Verified public age recipient |
    | `BACKUP_DRIVE_CLIENT_ID`, `BACKUP_DRIVE_CLIENT_SECRET` | Dedicated Google OAuth client |
    | `BACKUP_DRIVE_REFRESH_TOKEN` | Offline grant for the backup account |
    | `BACKUP_DRIVE_FOLDER_ID` | Private folder created above |
 
-5. After merge and review, within the trial window only, set the **repository variable** `DB_BACKUP_ENABLED`
+6. After merge and review, within the trial window only, set the **repository variable** `DB_BACKUP_ENABLED`
    to `true`. Leave debug logging off. The next scheduled run must pass and
-   create a new `beta-<run>-<attempt>-<commit>.dump.age` file. The uploader
+   create a new `beta-<run>-<attempt>-<commit>.sql.age` file. The uploader
    verifies ownership, privacy, parent, byte count and SHA-256 reported by
    [Drive](https://developers.google.com/workspace/drive/api/reference/rest/v3/files).
    Verify that first file with a controlled restore before beta launch.
@@ -116,7 +136,7 @@ identities until every corresponding backup has expired.
    the scratch project and investigate the archive and migration versions.
 
    ```sh
-   bash supabase/scripts/restore-scratch.sh supabase_db_mmrestore7 /secure/beta.agekey /secure/snapshot.dump.age
+   bash supabase/scripts/restore-scratch.sh supabase_db_mmrestore7 /secure/beta.agekey /secure/snapshot.sql.age
    ```
 
 4. Compare counts and representative records with trusted pre-incident totals.
@@ -155,28 +175,22 @@ loss of older recovery points. Remove the replay entry when no affected copy rem
 
 ## Restore drill — 13 December 2026
 
-Two isolated Supabase Postgres 17.12 containers ran the nine migrations from
-`5f293c0`. The source used synthetic seed data plus fixtures for identities,
-savings, invitations, devices, receipts, quotas and a deleted request key.
-The drill used a local Docker connection instead of hosted TLS, the workflow’s
-dump options and a disposable age key. Recovery into an unseeded target matched
-all 54 rows across all 17 tables by count and sorted SHA-256 digests of every
-row, including all columns. A truncated archive failed without a partial import.
-A second restore into the populated target failed and left the data unchanged.
+The restricted-view export ran against two local Supabase Postgres 17
+projects with synthetic seed data and three synthetic Google identities.
+The source connected locally as `moneymate_backup` without BYPASSRLS.
+The target started unseeded. Using a disposable age key, the restore matched
+counts and sorted full-row SHA-256 digests, including generated Auth columns.
 
-| Tables | Rows in source and recovery |
-| --- | --- |
-| Auth users, identities, profiles | 3 each |
-| Spaces, memberships, invitations | 4, 5, 1 |
-| Categories, expenses, splits, settlements | 10, 2, 4, 1 |
-| Budgets, savings, push tokens | 1 each |
-| Financial request keys, rate limits, receipts | 4, 1, 1 |
-| Migration history | 9 |
+| Schema | Tables matched | Rows matched |
+| --- | ---: | ---: |
+| Seven migrations | 14 | 43 |
+| Nine migrations | 17 | 48 |
 
-A second drill used isolated seven- and nine-migration stacks. The same
-table selector captured all 14 tables before the financial and Edge
-migrations, then all 17 after them. Both matched on counts and row digests.
-Recovery skips the financial triggers on schemas that predate them.
+Some optional tables were empty in this drill. Direct Auth, profile and Vault
+reads, view writes and schema creation were denied. A missing view, an
+unexpected table and column drift each stopped export. Truncated ciphertext
+failed and the clean retry succeeded. A populated target rejected reimport.
+The drill did not exercise hosted TLS, Google Drive or a hosted recovery.
 
 Run `python3 -B supabase/tests/drive_backup_test.py` for the simulated Drive
 checks. They cover upload, plaintext refusal, folder privacy, redirect safety
