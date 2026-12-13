@@ -1,41 +1,87 @@
-// Stand-in for the native expense-inbox module (tests only). Mirrors the native
-// two-phase semantics of InboxEventLog: beginDrain() moves queued events into an
-// in-flight batch that is returned again until ackDrain(batchId).
+// Stand-in for the native expense-inbox module (tests only). Mirrors
+// OwnedInboxStore + InboxEventLog:
+// - capture happens only while an account is bound AND its lease is valid
+//   (renewCaptureLease after a confirmed session); otherwise events are dropped;
+//   re-binding the same account keeps its lease, a new account starts without;
+// - each owner has its own two-phase queue: beginDrain() moves queued events into
+//   an in-flight batch that is returned again until ackDrain(batchId);
+// - drains are honoured only for the current capture owner;
+// - `legacyQueue` is the device-wide queue of earlier binaries: never drained.
+// `native.queue = [...]` means "these notifications are captured now".
+const queues = new Map(); // owner -> { queue, inflight }
+const slot = (owner) => {
+  if (!queues.has(owner)) queues.set(owner, { queue: [], inflight: null });
+  return queues.get(owner);
+};
 export const native = {
-  queue: [],          // events captured natively, not yet handed out
-  inflight: null,     // { batchId, events }
+  owner: null,
+  leaseUntil: 0,
+  legacyQueue: [],
   enabled: true,
-  calls: { begin: 0, ack: 0 },
+  calls: { begin: 0, ack: 0, setOwner: 0, renew: 0 },
   failBegin: false,   // beginDrain fails (native error)
-  legacyBinary: false, // binary without beginDrain/ackDrain: one-shot drain
+  unsupported: false, // binary built before per-account queues
   beginDelayMs: 0,
+  /** True while the bound account may capture. */
+  get capturing() { return Boolean(this.owner) && this.leaseUntil > Date.now(); },
+  /** Events captured now go to the capturing account's queue (dropped otherwise). */
+  get queue() { return this.owner ? slot(this.owner).queue : []; },
+  set queue(events) { if (this.capturing) slot(this.owner).queue = events; },
+  get inflight() { return this.owner ? slot(this.owner).inflight : null; },
+  queueOf(owner) { return slot(owner).queue; },
+  inflightOf(owner) { return slot(owner).inflight; },
+  pendingOf(owner) { const s = slot(owner); return s.queue.length + (s.inflight ? s.inflight.events.length : 0); },
   reset() {
-    this.queue = []; this.inflight = null; this.enabled = true;
-    this.calls = { begin: 0, ack: 0 }; this.failBegin = false; this.legacyBinary = false; this.beginDelayMs = 0;
+    queues.clear();
+    this.owner = null; this.leaseUntil = 0; this.legacyQueue = []; this.enabled = true;
+    this.calls = { begin: 0, ack: 0, setOwner: 0, renew: 0 }; this.failBegin = false; this.unsupported = false; this.beginDelayMs = 0;
   },
 };
 let seq = 0;
 const sleep = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : null);
+const VALID_OWNER = /^[A-Za-z0-9-]{1,64}$/; // tests use short ids like 'alice'
 
-export async function beginDrain() {
+export function supportsOwnedQueues() { return !native.unsupported; }
+
+export async function setCaptureOwner(owner) {
+  if (native.unsupported) return false;
+  if (owner !== null && !VALID_OWNER.test(owner)) return false;
+  native.calls.setOwner++;
+  if (owner !== native.owner) native.leaseUntil = 0;
+  native.owner = owner;
+  return true;
+}
+
+const MAX_LEASE_MS = 30 * 24 * 60 * 60 * 1000;
+export async function renewCaptureLease(owner, untilMs) {
+  if (native.unsupported || !native.owner || owner !== native.owner) return false;
+  const now = Date.now();
+  const until = Math.min(untilMs, now + MAX_LEASE_MS);
+  if (until <= now) return false;
+  native.calls.renew++;
+  native.leaseUntil = until;
+  return true;
+}
+
+export async function beginDrain(owner) {
+  if (native.unsupported) return { batchId: null, events: [], failed: true };
   native.calls.begin++;
   await sleep(native.beginDelayMs);
   if (native.failBegin) return { batchId: null, events: [], failed: true };
-  if (native.legacyBinary) {
-    const events = native.queue; native.queue = [];
-    return { batchId: null, events, failed: false };
+  if (owner !== native.owner) return { batchId: null, events: [], failed: false };
+  const s = slot(owner);
+  if (!s.inflight && s.queue.length > 0) {
+    s.inflight = { batchId: `b${++seq}`, events: s.queue };
+    s.queue = [];
   }
-  if (!native.inflight && native.queue.length > 0) {
-    native.inflight = { batchId: `b${++seq}`, events: native.queue };
-    native.queue = [];
-  }
-  return native.inflight ? { batchId: native.inflight.batchId, events: [...native.inflight.events], failed: false } : { batchId: null, events: [], failed: false };
+  return s.inflight ? { batchId: s.inflight.batchId, events: [...s.inflight.events], failed: false } : { batchId: null, events: [], failed: false };
 }
-export async function ackDrain(batchId) {
+export async function ackDrain(owner, batchId) {
   native.calls.ack++;
-  if (native.inflight && native.inflight.batchId === batchId) { native.inflight = null; return true; }
+  if (native.unsupported || owner !== native.owner) return false;
+  const s = slot(owner);
+  if (s.inflight && s.inflight.batchId === batchId) { s.inflight = null; return true; }
   return false;
 }
-export async function drainEvents() { const b = await beginDrain(); if (b.batchId) await ackDrain(b.batchId); return b.events; }
 export async function isListenerEnabled() { return native.enabled; }
 export async function openAccessSettings() { return true; }

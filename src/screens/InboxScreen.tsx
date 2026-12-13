@@ -106,7 +106,7 @@ export const InboxScreen: React.FC = () => {
           text: 'Import',
           onPress: async () => {
             try {
-              await InboxService.importLegacyInbox();
+              await InboxService.importLegacyInbox({ userConfirmed: true });
               refresh();
             } catch {
               Alert.alert('Error', "Couldn't import. Please try again.");

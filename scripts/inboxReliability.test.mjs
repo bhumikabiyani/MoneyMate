@@ -21,17 +21,19 @@ const GMAIL = 'com.google.android.gm';
 const T0 = 1_780_000_000_000;
 let n = 0;
 const evt = (pkg, text, { t = T0, key, title = 'Payment' } = {}) => ({ key: key ?? `${pkg}|${++n}`, packageName: pkg, title, text, postTime: t });
-const keyFor = (u) => `expense.inbox.v2.${u}`;
+const keyFor = (u) => `expense.inbox.v3.${u}`;
+const CONSENT = { userConfirmed: true };
 const stored = (u) => JSON.parse(store.get(keyFor(u)) ?? '{"items":[],"seen":[]}');
 const deferred = () => { let resolve; const promise = new Promise((r) => (resolve = r)); return { promise, resolve }; };
 
-beforeEach(() => {
+beforeEach(async () => {
   store.clear();
   faults.failSetItem = null;
   faults.delayGetMs = 0;
   native.reset();
   __resetInboxForTests();
-  InboxService.setActiveUser('alice');
+  await InboxService.setActiveUser('alice');
+  await InboxService.renewCaptureLease('alice'); // session confirmed: capture authorised
 });
 
 // ==================================================================
@@ -197,11 +199,14 @@ describe('queue limits and preservation', () => {
     await InboxService.syncNow();
     assert.equal(store.has('expense.inbox.v1'), true, 'a sync does not touch it either');
 
-    InboxService.setActiveUser('bob');
-    assert.equal(await InboxService.importLegacyInbox(), 2, 'bob confirms they are his');
+    await InboxService.setActiveUser('bob');
+    await assert.rejects(InboxService.importLegacyInbox(), /confirmation/, 'never without consent');
+    await assert.rejects(InboxService.importLegacyInbox({ userConfirmed: 'yes' }), /confirmation/);
+    assert.equal(store.has('expense.inbox.v1'), true);
+    assert.equal(await InboxService.importLegacyInbox(CONSENT), 2, 'bob confirms they are his');
     assert.equal(store.has('expense.inbox.v1'), false, 'moved, not copied');
     assert.deepEqual((await InboxService.getPending()).map((p) => [p.id, p.source]), [['L1', 'Gmail']]);
-    InboxService.setActiveUser('alice');
+    await InboxService.setActiveUser('alice');
     assert.ok(!(await InboxService.getPending()).some((p) => p.id === 'L1'), "alice never sees bob's import");
     assert.deepEqual(await InboxService.getLegacyInboxSummary(), { pending: 0, total: 0 });
   });
@@ -209,16 +214,16 @@ describe('queue limits and preservation', () => {
   test('legacy import: the legacy copy is kept if writing the profile fails', async () => {
     store.set('expense.inbox.v1', JSON.stringify([{ id: 'L1', amount: 1, payee: 'p', source: 'SMS', whenMs: T0, status: 'pending' }]));
     faults.failSetItem = () => true;
-    await assert.rejects(InboxService.importLegacyInbox());
+    await assert.rejects(InboxService.importLegacyInbox(CONSENT));
     faults.failSetItem = null;
     assert.equal(store.has('expense.inbox.v1'), true);
-    assert.equal(await InboxService.importLegacyInbox(), 1);
+    assert.equal(await InboxService.importLegacyInbox(CONSENT), 1);
   });
 
   test('legacy import: a user switch mid-import imports nothing and keeps the legacy copy', async () => {
     store.set('expense.inbox.v1', JSON.stringify([{ id: 'L1', amount: 1, payee: 'p', source: 'SMS', whenMs: T0, status: 'pending' }]));
     faults.delayGetMs = 15;
-    const importing = InboxService.importLegacyInbox();
+    const importing = InboxService.importLegacyInbox(CONSENT);
     await new Promise((r) => setTimeout(r, 5));
     InboxService.setActiveUser('bob');
     assert.equal(await importing, 0);
@@ -230,7 +235,7 @@ describe('queue limits and preservation', () => {
 
   test('legacy import skips items the profile already has, and unreadable legacy data is left alone', async () => {
     store.set('expense.inbox.v1', 'not json');
-    assert.equal(await InboxService.importLegacyInbox(), 0);
+    assert.equal(await InboxService.importLegacyInbox(CONSENT), 0);
     assert.equal(store.get('expense.inbox.v1'), 'not json');
   });
 
@@ -238,7 +243,7 @@ describe('queue limits and preservation', () => {
     store.set('expense.inbox.v1', JSON.stringify([
       { id: 'OLD', amount: 1, payee: 'p', source: 'SMS', whenMs: T0 - 5, rawText: 'kept as is', status: 'ignored' },
     ]));
-    await InboxService.importLegacyInbox();
+    await InboxService.importLegacyInbox(CONSENT);
     native.queue = [evt(SMS, 'Rs 42 debited to CAFE')];
     await InboxService.syncNow();
     const item = (await InboxService.getPending())[0];
@@ -296,28 +301,37 @@ describe('concurrency', () => {
     assert.equal(InboxService.lastSyncFailed(), false);
   });
 
-  test('an older installed binary (one-shot drain only) still works', async () => {
-    native.legacyBinary = true;
-    native.queue = [evt(GPAY, 'You paid ₹15 to Z')];
-    assert.equal(await InboxService.syncNow(), 1);
+  test('a binary without per-account queues drains nothing (its device-wide queue has no owner)', async () => {
+    native.legacyQueue = [evt(GPAY, 'You paid ₹15 to Z')];
+    native.unsupported = true;
+    assert.equal(await InboxService.syncNow(), 0);
+    assert.equal(InboxService.lastSyncFailed(), true, 'reported as unavailable');
+    assert.equal(native.legacyQueue.length, 1, 'left untouched');
+    assert.equal(stored('alice').items.length, 0);
   });
 });
 
 // ==================================================================
 describe('user switching', () => {
-  test('a sync started for one user is abandoned if the user changes, and the events go to the next session', async () => {
-    native.queue = [evt(GPAY, 'You paid ₹16 to SHOP')];
+  test('a sync started for one user is abandoned if the user changes; the events stay with that user', async () => {
+    native.queue = [evt(GPAY, 'You paid ₹16 to SHOP')]; // captured while alice is signed in
     native.beginDelayMs = 20;
     const running = InboxService.syncNow(); // alice
     await new Promise((r) => setTimeout(r, 5));
-    InboxService.setActiveUser('bob'); // switch while draining
+    await InboxService.setActiveUser(null); // alice signs out while draining
+    await InboxService.setActiveUser('bob');
+    await InboxService.renewCaptureLease('bob');
     assert.equal(await running, 0);
-    assert.equal(stored('alice').items.length, 0, 'nothing written for alice');
+    assert.equal(stored('alice').items.length, 0, 'nothing written for alice by the stale run');
     assert.equal(stored('bob').items.length, 0, 'nothing written for bob by the stale run');
-    assert.ok(native.inflight, 'batch not acknowledged');
+    assert.equal(native.pendingOf('alice'), 1, "alice's events kept natively (not acknowledged)");
     native.beginDelayMs = 0;
-    assert.equal(await InboxService.syncNow(), 1, "imported in bob's own session");
-    assert.equal(stored('bob').items.length, 1);
+    assert.equal(await InboxService.syncNow(), 0, "bob never receives alice's notifications");
+    assert.equal(stored('bob').items.length, 0);
+    await InboxService.setActiveUser(null);
+    await InboxService.setActiveUser('alice');
+    assert.equal(await InboxService.syncNow(), 1, 'alice gets them when she is back');
+    assert.equal(stored('alice').items.length, 1);
   });
 
   test('a mutation started before a user switch does not touch the new user\'s queue', async () => {
@@ -334,12 +348,15 @@ describe('user switching', () => {
     assert.equal((await InboxService.getPending()).length, 1, 'alice item untouched');
   });
 
-  test('signed out: nothing is drained', async () => {
-    InboxService.setActiveUser(null);
-    native.queue = [evt(GPAY, 'You paid ₹18 to SHOP')];
+  test('signed out: capture is off and nothing is drained', async () => {
+    await InboxService.setActiveUser(null);
+    assert.equal(native.owner, null, 'native capture stopped');
+    native.queue = [evt(GPAY, 'You paid ₹18 to SHOP')]; // arrives while signed out: dropped natively
     assert.equal(await InboxService.syncNow(), 0);
     assert.equal(native.calls.begin, 0);
-    assert.equal(native.queue.length, 1);
+    await InboxService.setActiveUser('bob');
+    await InboxService.renewCaptureLease('bob');
+    assert.equal(await InboxService.syncNow(), 0, 'nothing captured while signed out reaches the next account');
   });
 });
 
@@ -443,5 +460,67 @@ describe('mergeEvents (pure)', () => {
     assert.equal(r1.added, 1);
     const r2 = mergeEvents(r1.store, [e, e]);
     assert.equal(r2.added, 0);
+  });
+});
+
+// ==================================================================
+describe('native sources are Android-compatible', () => {
+  test('the synthetic notification test mode is gated on a release-false compile-time flag', async () => {
+    const { readFileSync } = await import('node:fs');
+    const svc = readFileSync(new URL('../modules/expense-inbox/android/src/main/java/expo/modules/expenseinbox/InboxListenerService.kt', import.meta.url), 'utf8');
+    const gate = svc.slice(svc.indexOf('private fun syntheticOnly'), svc.indexOf('companion object'));
+    assert.match(gate, /BuildConfig\.DEBUG &&/, 'compile-time DEBUG flag (false in release variants)');
+    assert.match(gate, /FLAG_DEBUGGABLE/, 'runtime debuggable check');
+    assert.match(gate, /SYNTHETIC_ONLY_MARKER/, 'marker file');
+    assert.match(svc, /if \(syntheticOnly\(\)\) return pkg == SHELL_PACKAGE/);
+    const gradle = readFileSync(new URL('../modules/expense-inbox/android/build.gradle', import.meta.url), 'utf8');
+    assert.match(gradle, /buildConfig true/, 'BuildConfig generated for the library');
+  });
+
+  test('no regex flags that Android (ICU) rejects at runtime', async () => {
+    // The JVM accepts (?U) / UNICODE_CHARACTER_CLASS, so JVM tests pass, but on a
+    // device the class fails to initialise and every notification is dropped.
+    const { readdirSync, readFileSync } = await import('node:fs');
+    const dir = new URL('../modules/expense-inbox/android/src/main/java/expo/modules/expenseinbox/', import.meta.url);
+    const files = readdirSync(dir).filter((f) => f.endsWith('.kt'));
+    assert.ok(files.length >= 5);
+    for (const f of files) {
+      const src = readFileSync(new URL(f, dir), 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '') // block comments
+        .replace(/\/\/.*$/gm, ''); // line comments: only code is checked
+      assert.ok(!/\(\?[a-zA-Z]*U[a-zA-Z]*\)|UNICODE_CHARACTER_CLASS/.test(src), `${f} uses an Android-unsupported regex flag`);
+    }
+  });
+});
+
+// ==================================================================
+describe('capture lease', () => {
+  test('binding alone does not capture; a confirmed session does; the lease expires on its own', async () => {
+    await InboxService.setActiveUser(null);
+    await InboxService.setActiveUser('carol');
+    native.queue = [evt(GPAY, 'You paid ₹5 to UNCONFIRMED')];
+    assert.equal(native.pendingOf('carol'), 0, 'bound but not confirmed: dropped');
+    await InboxService.renewCaptureLease('carol');
+    native.queue = [evt(GPAY, 'You paid ₹6 to CONFIRMED')];
+    assert.equal(native.pendingOf('carol'), 1);
+    native.leaseUntil = Date.now() - 1; // lease ran out (app not opened for a week)
+    native.queue = [evt(GPAY, 'You paid ₹7 to AFTER EXPIRY')];
+    assert.equal(native.pendingOf('carol'), 1, 'nothing captured after expiry');
+    assert.equal(await InboxService.syncNow(), 1, 'what was captured can still be drained');
+  });
+
+  test('renewals are ignored for an account that is not bound, and throttled', async () => {
+    const before = native.calls.renew;
+    await InboxService.renewCaptureLease('mallory');
+    assert.equal(native.calls.renew, before);
+    await InboxService.renewCaptureLease('alice'); // renewed in beforeEach < 1 h ago
+    assert.equal(native.calls.renew, before, 'throttled');
+  });
+
+  test('the lease is requested for CAPTURE_LEASE_MS', async () => {
+    const { CAPTURE_LEASE_MS } = await import('../src/services/inbox.ts');
+    assert.equal(CAPTURE_LEASE_MS, 7 * 24 * 60 * 60 * 1000);
+    const remaining = native.leaseUntil - Date.now();
+    assert.ok(remaining > CAPTURE_LEASE_MS - 60_000 && remaining <= CAPTURE_LEASE_MS);
   });
 });

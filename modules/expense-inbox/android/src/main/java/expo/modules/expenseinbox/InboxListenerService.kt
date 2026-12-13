@@ -1,6 +1,7 @@
 package expo.modules.expenseinbox
 
 import android.app.Notification
+import android.content.pm.ApplicationInfo
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -10,6 +11,9 @@ import android.service.notification.StatusBarNotification
  * apps, bank apps, and SMS apps (bank SMS alerts surface as notifications)
  * and queues them on disk for the JS layer to consume.
  *
+ * Captures only while an account is signed in (see OwnedInboxStore); events
+ * arriving with no capture owner are dropped.
+ *
  * Never logs notification content.
  */
 class InboxListenerService : NotificationListenerService() {
@@ -17,7 +21,7 @@ class InboxListenerService : NotificationListenerService() {
   override fun onNotificationPosted(sbn: StatusBarNotification) {
     try {
       val pkg = sbn.packageName ?: return
-      if (!WATCHED_PACKAGES.contains(pkg)) return
+      if (!isCapturable(pkg)) return
 
       val notification = sbn.notification ?: return
       // Android's bundled group summary repeats its child alerts; skip it
@@ -59,7 +63,34 @@ class InboxListenerService : NotificationListenerService() {
     }
   }
 
+  /**
+   * Debug-only synthetic test mode: in a debuggable build, while the marker file
+   * `files/inbox_synthetic_only` exists, ONLY notifications posted from adb
+   * (`com.android.shell`) are considered and every real app is ignored, so device
+   * tests never capture real payment notifications. Release builds are never
+   * debuggable, so this path cannot activate there.
+   */
+  private fun isCapturable(pkg: String): Boolean {
+    if (syntheticOnly()) return pkg == SHELL_PACKAGE
+    return WATCHED_PACKAGES.contains(pkg)
+  }
+
+  /**
+   * Three independent conditions, all required:
+   * - BuildConfig.DEBUG: compile-time constant of this library, false in release
+   *   variants (the branch is dead code there);
+   * - FLAG_DEBUGGABLE: the installed app is a debuggable build;
+   * - the marker file, which only `adb shell run-as` (debuggable apps only) can create.
+   */
+  private fun syntheticOnly(): Boolean =
+    BuildConfig.DEBUG &&
+      (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
+      java.io.File(filesDir, SYNTHETIC_ONLY_MARKER).exists()
+
   companion object {
+    private const val SYNTHETIC_ONLY_MARKER = "inbox_synthetic_only"
+    private const val SHELL_PACKAGE = "com.android.shell"
+
     /** Shared across service instances; 10 s window, bounded. */
     private val RECENT = RecentSignatures(windowMs = 10_000L, capacity = 64)
 

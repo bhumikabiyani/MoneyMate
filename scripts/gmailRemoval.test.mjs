@@ -23,11 +23,12 @@ const notif = (packageName, title, text, offsetMs = 0, key = `${packageName}:${o
 
 describe('InboxService after Gmail API removal', () => {
   let fetchCalls;
-  beforeEach(() => {
+  beforeEach(async () => {
     store.clear();
     native.reset();
     __resetInboxForTests();
-    InboxService.setActiveUser('me');
+    await InboxService.setActiveUser('me'); // also points native capture at this account
+    await InboxService.renewCaptureLease('me');
     fetchCalls = [];
     globalThis.fetch = async (url) => { fetchCalls.push(String(url)); throw new Error('network must not be used'); };
   });
@@ -60,7 +61,7 @@ describe('InboxService after Gmail API removal', () => {
       packageName: 'gmail', rawTitle: 'AU Bank Credit Card Transaction Alert', rawText: 'INR 774.00 were spent ...', status: 'pending',
     };
     store.set(LEGACY_QUEUE_KEY, JSON.stringify([legacy])); // queue from before per-user queues
-    assert.equal(await InboxService.importLegacyInbox(), 1); // the user confirms the import in the Inbox
+    assert.equal(await InboxService.importLegacyInbox({ userConfirmed: true }), 1); // the user confirms the import in the Inbox
     native.queue = [notif('com.google.android.apps.nbu.paisa.user', 'Paid ₹10', 'You paid ₹10 to TEA STALL', 0)];
     await InboxService.syncNow();
     const pending = await InboxService.getPending();

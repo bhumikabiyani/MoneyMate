@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ackDrain, beginDrain, isListenerEnabled, openAccessSettings } from 'expense-inbox';
+import { Platform } from 'react-native';
+import { ackDrain, beginDrain, isListenerEnabled, openAccessSettings, renewCaptureLease, setCaptureOwner } from 'expense-inbox';
 import type { RawInboxEvent } from 'expense-inbox';
 import { parseEventToExpense, InboxItem } from './inboxParse';
 
@@ -23,11 +24,20 @@ import { parseEventToExpense, InboxItem } from './inboxParse';
  *   de-duplicated by id, so nothing is lost or imported twice.
  * - Ids of handled items are remembered (bounded) after the items themselves are
  *   trimmed, so a re-delivered old notification is not imported again.
- * - Queues are per user. Work started for one signed-in user is abandoned (not
- *   written, not acknowledged) if the active user changes before it commits.
- * - The device-wide queue from earlier versions has no known owner, so it is
- *   never assigned automatically: it stays untouched until a signed-in user
- *   explicitly imports it from the Inbox screen (only its size is shown first).
+ * - Queues are per account, natively and here. Natively, notifications are
+ *   captured only while an account is signed in and are stored under that
+ *   account (see OwnedInboxStore.kt); a drain is honoured only for the current
+ *   account. Nothing captured while signed out is kept, so it can never be
+ *   assigned to the next account.
+ * - Work started for one account is abandoned (not written, not acknowledged)
+ *   if the active account changes before it commits.
+ * - Quarantine (data from before accounts, owner unknown) is never read,
+ *   assigned or deleted automatically:
+ *     native   files/inbox_events*            device-wide queue of earlier binaries
+ *     JS       expense.inbox.v1                device-wide queue
+ *     JS       expense.inbox.v2.<device-id>    per device-id-profile queues
+ *   Only the v1 queue can be imported, and only with explicit user consent
+ *   (importLegacyInbox({ userConfirmed: true }) after a confirmation prompt).
  */
 
 export type { InboxItem } from './inboxParse';
@@ -41,7 +51,20 @@ export type PendingInboxItem = InboxItem & {
 export type ClaimResult = 'claimed' | 'already-added' | 'in-progress' | 'missing' | 'no-session';
 
 const LEGACY_STORAGE_KEY = 'expense.inbox.v1'; // single device-wide queue (before per-user queues)
-const storageKeyFor = (userId: string) => `expense.inbox.v2.${userId}`;
+/**
+ * How long native capture stays authorised after the account's session was last
+ * confirmed with the server. If the app is not opened (or cannot confirm the
+ * session) for this long, notifications stop being captured until it does.
+ */
+export const CAPTURE_LEASE_MS = 7 * 24 * 60 * 60 * 1000;
+/** Lease renewals are written natively at most this often. */
+const LEASE_RENEW_EVERY_MS = 60 * 60 * 1000;
+
+/** Per-account queue. (v2 keys belong to device-id profiles and are quarantined.) */
+const storageKeyFor = (userId: string) => `expense.inbox.v3.${userId}`;
+
+/** Proof that the user confirmed importing the pre-account inbox. */
+export type LegacyImportConsent = { userConfirmed: true };
 
 export const INBOX_LIMITS = {
   /** Handled items kept (newest first) for de-duplication and history. */
@@ -160,6 +183,30 @@ let sessionEpoch = 0;
 let queueTail: Promise<unknown> = Promise.resolve();
 let inFlightSync: { epoch: number; promise: Promise<number> } | null = null;
 let lastSyncFailed = false;
+// The last owner acknowledged by native storage. Undefined means the owner is unknown.
+let nativeOwnerApplied: string | null | undefined;
+let nativeOwnerChain: Promise<unknown> = Promise.resolve();
+let leaseRenewedFor: { userId: string; at: number } | null = null;
+
+/** Serializes native operations without letting a failed operation block later ones. */
+function withNativeOwnerLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = nativeOwnerChain.then(fn);
+  nativeOwnerChain = run.catch(() => undefined);
+  return run;
+}
+
+function syncNativeOwner(next: string | null): Promise<boolean> {
+  if (Platform.OS !== 'android') return Promise.resolve(true);
+  return withNativeOwnerLock(() => applyNativeOwner(next));
+}
+
+async function applyNativeOwner(next: string | null): Promise<boolean> {
+  if (nativeOwnerApplied === next) return true;
+  nativeOwnerApplied = undefined;
+  if (!(await setCaptureOwner(next))) return false;
+  nativeOwnerApplied = next;
+  return true;
+}
 
 type Session = { userId: string; epoch: number };
 
@@ -239,15 +286,42 @@ export const InboxService = {
   openAccessSettings,
 
   /**
-   * Binds the inbox to the signed-in user (null when signed out). Changing it
-   * invalidates any sync or mutation still running for the previous user.
+   * Binds the inbox to the signed-in account (null when signed out). Changing it
+   * invalidates any sync or mutation still running for the previous account, and
+   * points native capture at the new account (null stops capture). The returned
+   * promise reports whether Android acknowledged the change; sign-out awaits it.
    */
-  setActiveUser(userId: string | null): void {
+  setActiveUser(userId: string | null): Promise<boolean> {
     const next = userId || null;
-    if (next === activeUserId) return;
-    activeUserId = next;
-    sessionEpoch += 1;
-    inFlightSync = null;
+    if (next !== activeUserId) {
+      activeUserId = next;
+      sessionEpoch += 1;
+      inFlightSync = null;
+      leaseRenewedFor = null;
+    }
+    return syncNativeOwner(next);
+  },
+
+  /**
+   * Extends native capture for `userId` by CAPTURE_LEASE_MS. Call only when the
+   * account's session was just confirmed by sign-in, refresh, or server validation.
+   * Ignored unless
+   * `userId` is the bound account. Applied in order with owner changes.
+   */
+  renewCaptureLease(userId: string): Promise<void> {
+    if (Platform.OS !== 'android') return Promise.resolve();
+    const now = Date.now();
+    const epoch = sessionEpoch;
+    return withNativeOwnerLock(async () => {
+      if (epoch !== sessionEpoch || activeUserId !== userId) return;
+      if (leaseRenewedFor?.userId === userId && now - leaseRenewedFor.at < LEASE_RENEW_EVERY_MS) return;
+      if (!(await applyNativeOwner(userId)) || epoch !== sessionEpoch) return;
+      if (await renewCaptureLease(userId, now + CAPTURE_LEASE_MS)) {
+        leaseRenewedFor = { userId, at: now };
+      } else {
+        nativeOwnerApplied = undefined;
+      }
+    });
   },
 
   /** True if the last sync could not read the native queue (events stay safely on disk). */
@@ -270,7 +344,7 @@ export const InboxService = {
       let failed = false;
       for (let round = 0; round < INBOX_LIMITS.maxDrainRounds; round++) {
         assertSession(s);
-        const batch = await beginDrain();
+        const batch = await beginDrain(s.userId);
         if (batch.failed) {
           failed = true;
           break;
@@ -282,8 +356,9 @@ export const InboxService = {
         await writeStore(s, merged.store); // throws -> batch not acknowledged -> retried later
         added += merged.added;
 
-        if (!batch.batchId) break; // legacy one-shot drain: nothing to acknowledge, nothing more
-        if (!(await ackDrain(batch.batchId))) break; // will be re-delivered and de-duplicated
+        if (!batch.batchId) break;
+        assertSession(s);
+        if (!(await ackDrain(s.userId, batch.batchId))) break; // will be re-delivered and de-duplicated
       }
       lastSyncFailed = failed;
       return added;
@@ -377,11 +452,15 @@ export const InboxService = {
   },
 
   /**
-   * Moves the legacy device-wide queue into the signed-in user's queue. Only
-   * called after the user confirms in the Inbox. The legacy copy is removed only
-   * after the user's queue has been written. Returns the number of items imported.
+   * Moves the legacy device-wide queue into the signed-in user's queue. Requires
+   * explicit consent from a confirmation prompt; never called automatically. The
+   * legacy copy is removed only after the user's queue has been written.
+   * Returns the number of items imported.
    */
-  importLegacyInbox(): Promise<number> {
+  importLegacyInbox(consent: LegacyImportConsent): Promise<number> {
+    if (consent?.userConfirmed !== true) {
+      return Promise.reject(new Error('Importing the earlier inbox requires the user\'s confirmation'));
+    }
     return mutate(0, async (s, store) => {
       const legacy = await readLegacyItems();
       if (!legacy || legacy.length === 0) return 0;
@@ -434,4 +513,7 @@ export function __resetInboxForTests(): void {
   inFlightSync = null;
   queueTail = Promise.resolve();
   lastSyncFailed = false;
+  nativeOwnerApplied = undefined;
+  nativeOwnerChain = Promise.resolve();
+  leaseRenewedFor = null;
 }
