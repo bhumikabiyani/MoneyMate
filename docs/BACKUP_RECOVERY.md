@@ -83,7 +83,8 @@ and [PostgreSQL logical dumps](https://www.postgresql.org/docs/17/app-pgdump.htm
 
    Export and recovery both run [the stream validator](../supabase/scripts/validate-backup.py)
    with Python 3. It requires exactly 14, 15 or 17 ordered COPY sections for
-   the known seven, eight or nine migrations, including empty tables. An
+   seven, eight or nine migrations respectively, including empty tables.
+   Migration ten adds deletion logic and keeps the same 17 tables. An
    unknown version, missing section or duplicate section blocks upload or
    rolls back recovery. Review the version list with each migration.
    If the table list or columns change, disable the job and login,
@@ -180,10 +181,17 @@ identities until every corresponding backup has expired.
 ## Deletion requests
 
 Apply the account-deletion procedure in [the API contract](API_CONTRACT.md#account-delete)
-to live data, preserving de-identified shared financial history. Until #15 is
-available, do not treat this step as automated. Track the minimum identifiers
+to live data, preserving de-identified shared financial history. The endpoint
+does not modify existing encrypted files. Track the minimum identifiers
 and deletion times needed for replay in a restricted register separate from the
-database backups. Check that register during every recovery. Encrypted snapshots
+database backups. Check that register during every recovery. Before reopening
+access, migrate a restored instance through `20261213100000_account_delete.sql`.
+For each verified deletion after the snapshot, have a trusted operator run
+`edge_account_delete` for the original UUID when its profile exists. Verify
+success before removing the matching Auth user through the admin API.
+Also check for de-identified profiles with unfinished Auth cleanup. Never
+match on email or delete a new account created with a different UUID.
+This reconciliation is manual. Encrypted snapshots
 cannot be selectively edited in place. Keep affected files quarantined from
 normal use until expiry and verify permanent deletion, including trash and
 downloaded copies. If earlier removal is required, verify a clean post-deletion
@@ -210,6 +218,10 @@ reads, view writes and schema creation were denied. A missing view, an
 unexpected table and column drift each stopped export. Truncated ciphertext
 failed and the clean retry succeeded. A populated target rejected reimport.
 The drill did not exercise hosted TLS, Google Drive or a hosted recovery.
+
+A separate ten-migration recovery drill after two synthetic account deletions
+matched all 17 tables by count and digest. Both de-identified profiles remained
+and neither deleted Auth user was present.
 
 Run `python3 -B supabase/tests/backup_regression_test.py` with Docker to
 test schema, view and permission changes in an isolated Postgres container.

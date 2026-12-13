@@ -272,7 +272,7 @@ git grep -n -i 'finance-management' -- ':!docs/BACKEND_SETUP.md'
 Sign-in check on a preview build: a Google account signs in, a profile row is
 created, the session survives a restart, sign-out shows the account picker again.
 
-## 10. Invitations and push delivery (#6)
+## 10. Invitations, push delivery and account deletion (#6 and #15)
 
 ### Local checks
 
@@ -299,25 +299,39 @@ supabase status -o json | npx --yes deno@2.9.9 run \
   --allow-net=127.0.0.1 supabase/tests/edge_smoke.ts
 ```
 
-This exercises all five served routes, then runs the notification handler
+This exercises all six served routes and runs the notification handler
 against real local Auth and PostgREST with an in-memory Expo replacement.
 The notification test retries the same expense and checks one submission.
+The deletion test commits cleanup for a synthetic owner before retrying
+through the served endpoint. It verifies denial of other actions during
+that gap, account removal and rejection of old access and refresh tokens.
+It also tests the ordinary deletion path with the second account.
 
 ### Hosted rollout
 
 1. Verify the selected project. Apply migrations through
-   `20261212150000_edge_functions.sql` before deploying. The five
+   `20261213100000_account_delete.sql` before deploying. The six
    `edge_*` RPCs are service-only. Keep gateway JWT verification enabled.
 2. Confirm the runtime supplies `SUPABASE_URL`, `SUPABASE_ANON_KEY` and
    `SUPABASE_SERVICE_ROLE_KEY`. Store a unique random 32-byte hex value
    as the `PUSH_RECEIPT_SECRET` function secret. Set `EXPO_ACCESS_TOKEN`
    if Expo push access security is enabled. Keep FCM credentials in EAS.
    Never put privileged keys in the app, repository or logs.
-3. Deploy the five functions with `supabase functions deploy`. Leave the
+3. Deploy all six functions with `supabase functions deploy`. Leave the
    client switch to #11 and #12. Verify the invite link on a test device
    and check a notification with two test accounts before rollout.
 4. Configure the receipt schedule below. Without it, only immediate
    Expo errors are processed. An accepted ticket does not confirm delivery.
+
+### Deletion rollout
+
+Run the backup checks and review the [recovery procedure](BACKUP_RECOVERY.md#deletion-requests)
+before accepting live deletions. Verify the separate Settings confirmation,
+Google access revocation, local sign-out and deleted member labels on a test
+account. If Auth deletion fails, the de-identified account loses data access
+immediately. Have the same user retry the confirmed request. Investigate
+persistent failures with a trusted operator and never restore the profile
+to regain access.
 
 ### Delayed Expo receipts
 

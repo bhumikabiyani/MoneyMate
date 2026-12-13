@@ -1,13 +1,21 @@
 export type Data = Record<string, unknown>;
-export type Action = "create" | "preview" | "accept" | "revoke" | "notify";
+export type Action =
+  | "create"
+  | "preview"
+  | "accept"
+  | "revoke"
+  | "notify"
+  | "account-delete";
 export interface Services {
-  authenticate(jwt: string): Promise<string | null>;
+  authenticate(jwt: string, action: Action): Promise<string | null>;
+  deleteAuthUser(id: string): Promise<void>;
   rpc(name: string, args: Data): Promise<unknown>;
   expo(path: "send" | "getReceipts", body: unknown): Promise<unknown>;
   scheduler(key: string): Promise<boolean>;
 }
 
 const errors = {
+  confirmation_required: [400, "Confirm deletion with DELETE."],
   not_authenticated: [401, "Sign in to continue."],
   not_member: [403, "You are not a member of this space."],
   forbidden_role: [403, "Your role does not allow this action."],
@@ -65,7 +73,7 @@ export function production(): Services {
     "Content-Type": "application/json",
   });
   return {
-    async authenticate(jwt) {
+    async authenticate(jwt, action) {
       const options = {
         headers: headers(anon, jwt),
         signal: AbortSignal.timeout(8000),
@@ -76,6 +84,8 @@ export function production(): Services {
       if (!auth.ok) throw Error();
       const user = await auth.json();
       if (!uuid(user.id)) return null;
+      // Only this action can finish Auth cleanup after a committed deletion.
+      if (action === "account-delete") return user.id;
       // With the user's own JWT, RLS also rejects de-identified profiles.
       const profile = await fetch(
         base + "/rest/v1/profiles?select=id&id=eq." + user.id +
@@ -84,6 +94,20 @@ export function production(): Services {
       );
       if (!profile.ok) throw Error();
       return (await profile.json())[0]?.id === user.id ? user.id : null;
+    },
+    async deleteAuthUser(id) {
+      const service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+      const result = await fetch(base + "/auth/v1/admin/users/" + id, {
+        method: "DELETE",
+        headers: headers(service, service),
+        signal: AbortSignal.timeout(10000),
+        redirect: "error",
+      });
+      // Two requests can both verify before the first deletes the account.
+      if (
+        !result.ok && !(result.status === 404 &&
+          (await result.json()).code === "user_not_found")
+      ) throw Error();
     },
     async rpc(name, args) {
       const service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;

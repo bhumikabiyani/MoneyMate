@@ -135,3 +135,50 @@ if (sends !== 1) throw Error("Duplicate delivery");
 console.log(
   "Local Auth, invitation lifecycle, service permissions and one delivery after retry passed",
 );
+
+// Simulate the gap after the DB commit but before Auth cleanup. No other
+// endpoint may admit this still-signed-in, de-identified user.
+const deletion = { confirm: "DELETE" };
+await post(fn + "account-delete", {}, a.access_token, 400);
+await post(
+  fn + "account-delete",
+  { ...deletion, user_id: b.user.id },
+  a.access_token,
+  400,
+);
+await post(
+  rpc + "edge_account_delete",
+  { p_actor: b.user.id },
+  a.access_token,
+  403,
+);
+await post(rpc + "edge_account_delete", { p_actor: a.user.id });
+await post(fn + "invite-create", invite, a.access_token, 401);
+for (const session of [a, b]) {
+  const result = await post(
+    fn + "account-delete",
+    deletion,
+    session.access_token,
+  );
+  if (result.deleted !== true) throw Error("Missing deletion acknowledgement");
+  const gone = await fetch(
+    cfg.API_URL + "/auth/v1/admin/users/" + session.user.id,
+    {
+      headers: {
+        apikey: cfg.SERVICE_ROLE_KEY,
+        Authorization: "Bearer " + cfg.SERVICE_ROLE_KEY,
+      },
+    },
+  );
+  if (gone.status !== 404) throw Error("Auth account still exists");
+  await post(fn + "account-delete", deletion, session.access_token, 401);
+  await post(
+    "/auth/v1/token?grant_type=refresh_token",
+    {
+      refresh_token: session.refresh_token,
+    },
+    undefined,
+    400,
+  );
+}
+console.log("Local account deletion, identity isolation and retry passed");

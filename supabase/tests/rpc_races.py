@@ -196,7 +196,95 @@ def edge_races():
         """)
 
 
+def deletion_races():
+    # Keep the winner open after cleanup so every waiter starts with a
+    # snapshot in which this profile is still active.
+    for statement, error in [
+        ("select public.register_push_token('delete-{user}', 'android');", "MM001"),
+        ("insert into public.budgets(user_id,category_id,monthly_limit) values ('{user}','food',10);", "MM001"),
+        ("select public.create_space('Late', 'friends');", "MM001"),
+        ("insert into public.categories(space_id,name,icon,created_by) "
+         "values ('{shared}','Late','X','{user}');", "MM001"),
+        ("update public.spaces set name='Late' where id='{shared}';", "MM001"),
+        ("set local role service_role; select public.edge_invite('{user}', 'preview', "
+         "jsonb_build_object('code_hash','invalid'));", "MM001"),
+        ("set local role service_role; select public.edge_account_delete('{user}');", None),
+    ]:
+        user, shared = uuid.uuid4(), uuid.uuid4()
+        delete = f"set local role service_role; select public.edge_account_delete('{user}');"
+        query(f"""
+            begin;
+            insert into auth.users(id) values ('{user}');
+            insert into public.spaces(id,type,kind,name,created_by)
+              values ('{shared}','shared','friends','Unchanged','{owner}');
+            insert into public.space_members(space_id,user_id,role) values
+              ('{shared}','{owner}','owner'), ('{shared}','{user}','admin');
+            commit;
+        """)
+        try:
+            if race(delete, statement.format(user=user, shared=shared), error=error, waiter=user) != "t":
+                raise RuntimeError("Deletion did not commit")
+            if query(f"""
+                select exists(select from public.push_tokens where user_id='{user}')
+                    or exists(select from public.budgets where user_id='{user}')
+                    or exists(select from private.edge_limits where subject='{user}')
+                    or exists(select from public.categories where created_by='{user}')
+                    or exists(select from public.spaces where id='{shared}' and name <> 'Unchanged')
+                    or exists(select from public.spaces where created_by='{user}')
+                    or exists(select from public.profiles where id='{user}' and deleted_at is null)
+            """) != "f":
+                raise RuntimeError("Pending write resurrected deleted account data")
+        finally:
+            query(f"""
+                delete from public.push_tokens where user_id='{user}';
+                delete from public.budgets where user_id='{user}';
+                delete from public.spaces where created_by='{user}' or id='{shared}';
+                delete from private.edge_limits where subject='{user}';
+                delete from auth.users where id='{user}';
+                delete from public.profiles where id='{user}';
+            """)
+
+
+def overlapping_deletions():
+    a, b = uuid.uuid4(), uuid.uuid4()
+    x, y = uuid.uuid4(), uuid.uuid4()
+    query(f"""
+        begin;
+        insert into auth.users(id) values ('{a}'), ('{b}');
+        insert into public.spaces(id,type,kind,name,created_by) values
+          ('{x}','shared','friends','First','{a}'), ('{y}','shared','friends','Second','{b}');
+        insert into public.space_members(space_id,user_id,role) values
+          ('{x}','{a}','owner'), ('{y}','{b}','owner'),
+          ('{y}','{a}','admin'), ('{x}','{b}','admin');
+        commit;
+    """)
+    try:
+        def remove(user):
+            return f"set local role service_role; select public.edge_account_delete('{user}');"
+
+        # A new membership committed outside the initial lock set. Cleanup
+        # must roll back rather than silently miss the new space.
+        created = race("select (public.create_space('New', 'friends')).id;",
+                       remove(a), actor=a, error="40001")
+        if race(remove(a), remove(b), expected="t") != "t":
+            raise RuntimeError("Overlapping deletion failed")
+        if query(f"""
+            select count(*) from public.spaces where id in ('{x}','{y}','{created}') and is_archived
+              and not exists(select from public.space_members where space_id=spaces.id and status='active')
+        """) != "3":
+            raise RuntimeError("Missing archive after concurrent owner departures")
+    finally:
+        query(f"""
+            delete from public.spaces where created_by in ('{a}','{b}');
+            delete from auth.users where id in ('{a}','{b}');
+            delete from public.profiles where id in ('{a}','{b}');
+        """)
+
+
 if __name__ == "__main__":
+    overlapping_deletions()
+    deletion_races()
+    print("Concurrent deletion, private writes, shared writes and quotas passed")
     query(f"""
         begin;
         insert into public.spaces (id, type, kind, name, created_by)

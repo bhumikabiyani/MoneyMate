@@ -128,6 +128,8 @@ class BackupTest(unittest.TestCase):
                 self.assertNotIn(b"mm_backup_complete", result.stdout)
 
         check(archive, True)
+        # Account deletion adds triggers and an RPC but no new tables.
+        check(archive.replace(b"20261212150000\n", b"20261212150000\n20261213100000\n"), True)
         limits = b"COPY private.edge_limits (id) FROM stdin;\n42\n\\.\n"
         receipts = b"COPY private.push_receipts (id) FROM stdin;\n\\.\n"
         ledger = b"COPY private.financial_requests (id) FROM stdin;\n\\.\n"

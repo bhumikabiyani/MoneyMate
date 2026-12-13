@@ -3,6 +3,7 @@ import {
   failure,
   object,
   production,
+  response,
   type Services,
 } from "./api.ts";
 import { invitation } from "./invitations.ts";
@@ -21,7 +22,7 @@ export function handler(action: Action, services: Services = production()) {
       }
       const bearer = req.headers.get("Authorization")?.match(/^Bearer (\S+)$/i);
       if (!bearer) return failure("not_authenticated");
-      const actor = await services.authenticate(bearer[1]);
+      const actor = await services.authenticate(bearer[1], action);
       if (!actor) return failure("not_authenticated");
       if (Number(req.headers.get("content-length")) > 4096) {
         return failure("invalid_input");
@@ -35,6 +36,16 @@ export function handler(action: Action, services: Services = production()) {
         return failure("invalid_input");
       }
       if (!object(body)) return failure("invalid_input");
+      if (action === "account-delete") {
+        if (body.confirm !== "DELETE") return failure("confirmation_required");
+        if (Object.keys(body).length !== 1) return failure("invalid_input");
+        const committed = await services.rpc("edge_account_delete", {
+          p_actor: actor,
+        });
+        if (committed !== true) return failure("unavailable");
+        await services.deleteAuthUser(actor);
+        return response({ deleted: true });
+      }
       return action === "notify"
         ? await notify(actor, body, services)
         : await invitation(action, actor, body, services);

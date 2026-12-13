@@ -401,16 +401,17 @@ is returned. An empty result can mean the space is archived, access changed,
 or the row is already gone. Refresh the view before reporting the outcome.
 There is no `update_settlement` in the beta.
 
-## 7. Edge Functions (implemented in #6)
+## 7. Edge Functions (#6 and #15)
 
 Edge Functions must verify the caller has an active profile before using the
 service role. Only `account-delete` may resume a failed Auth deletion for the
 same verified user after de-identification.
 
-The five `edge_*` database functions are restricted to the service role even
+The six `edge_*` database functions are restricted to the service role even
 though type generation lists them. The HTTP handlers obtain the caller ID
-from Auth, read the active profile under the user’s RLS policies, and pass
-that ID to the database. The database rechecks authorization under lock.
+from Auth and pass that ID to the database. Invitation and push handlers
+also read the active profile under the user’s RLS policies. Account deletion
+checks the locked profile in the transaction so the same user can retry.
 The internal receipt worker uses a separate scheduler secret (BACKEND_SETUP.md).
 
 All app-facing functions take and return JSON, require the user's JWT
@@ -524,7 +525,9 @@ Sujal, blocked by #3, blocks #13); it is not part of #6.
      as in the §4 table, or archive the space if they are the only member.
   2. Set all their active memberships to `left`.
   3. Revoke pending invitations they created.
-  4. Delete their savings, budgets and push tokens.
+  4. Delete their savings, budgets, push tokens, pending push receipts and
+     user-specific rate-limit history. Preserve shared-space invitation limits
+     and devices that have since been registered by another account.
   5. Delete their personal space (its expenses, splits and custom categories
      cascade with it; nobody else can see it).
   6. De-identify the profile: `display_name = null`, `avatar` back to the default,
@@ -536,7 +539,14 @@ Sujal, blocked by #3, blocks #13); it is not part of #6.
      `paid_by` / `user_id` and other members' balances don't change.
 - If step 7 fails, the call returns an error and is safe to repeat: steps 1–6 are
   no-ops the second time.
-- **Errors:** `confirmation_required` 400.
+- **Errors** include `confirmation_required` (400) for a missing or incorrect
+  confirmation, `invalid_input` (400) for additional fields such as a target
+  ID, and `unavailable` (503) when cleanup cannot finish. Keep the session
+  for retry on a 503. If the Auth account is already gone, a stale token
+  cannot verify the caller and gets a 401. Clear local state and sign out.
+- In Settings send only the confirmation. Never call `edge_account_delete`
+  from the app. Show “Deleted user” when `deleted_at` is set, including
+  shared expense, settlement and membership history.
 
 Required tests:
 - Ordinary member of a shared space deletes their account: the space, its
@@ -676,7 +686,7 @@ codes, idempotency, and what it returns.
 - [ ] `create_space`, `leave_space`, `remove_member`, `change_role`, `list_space_invitations`
 - [ ] `create_expense`, `update_expense`, `create_settlement`
 - [x] `invite-create`, `invite-preview`, `invite-accept`, `invite-revoke`, `notify-space`
-- [ ] `account-delete` (#15)
+- [x] `account-delete` backend (#15)
 - [ ] Every screen need from #9, #10, #11, #12 is covered in §9
 - [ ] Ownership rule (§4), account deletion (§7) and notification dedup (§7) agreed
 - [ ] `src/types/database.ts` regenerated and `npm run typecheck` passes
