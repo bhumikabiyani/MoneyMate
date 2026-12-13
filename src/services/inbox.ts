@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
 import { ackDrain, beginDrain, isListenerEnabled, openAccessSettings, renewCaptureLease, setCaptureOwner } from 'expense-inbox';
 import type { RawInboxEvent } from 'expense-inbox';
 import { parseEventToExpense, InboxItem } from './inboxParse';
@@ -182,18 +183,29 @@ let sessionEpoch = 0;
 let queueTail: Promise<unknown> = Promise.resolve();
 let inFlightSync: { epoch: number; promise: Promise<number> } | null = null;
 let lastSyncFailed = false;
-// Native capture owner: requested value and the chain that applies changes in order.
-let nativeOwnerRequested: string | null | undefined;
+// The last owner acknowledged by native storage. Undefined means the owner is unknown.
+let nativeOwnerApplied: string | null | undefined;
 let nativeOwnerChain: Promise<unknown> = Promise.resolve();
 let leaseRenewedFor: { userId: string; at: number } | null = null;
 
-/** Applies capture-owner changes natively, strictly in call order. Resolves when durable. */
-function syncNativeOwner(next: string | null): Promise<void> {
-  if (nativeOwnerRequested !== next) {
-    nativeOwnerRequested = next;
-    nativeOwnerChain = nativeOwnerChain.then(() => setCaptureOwner(next)).catch(() => undefined);
-  }
-  return nativeOwnerChain.then(() => undefined);
+/** Serializes native operations without letting a failed operation block later ones. */
+function withNativeOwnerLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = nativeOwnerChain.then(fn);
+  nativeOwnerChain = run.catch(() => undefined);
+  return run;
+}
+
+function syncNativeOwner(next: string | null): Promise<boolean> {
+  if (Platform.OS !== 'android') return Promise.resolve(true);
+  return withNativeOwnerLock(() => applyNativeOwner(next));
+}
+
+async function applyNativeOwner(next: string | null): Promise<boolean> {
+  if (nativeOwnerApplied === next) return true;
+  nativeOwnerApplied = undefined;
+  if (!(await setCaptureOwner(next))) return false;
+  nativeOwnerApplied = next;
+  return true;
 }
 
 type Session = { userId: string; epoch: number };
@@ -277,9 +289,9 @@ export const InboxService = {
    * Binds the inbox to the signed-in account (null when signed out). Changing it
    * invalidates any sync or mutation still running for the previous account, and
    * points native capture at the new account (null stops capture). The returned
-   * promise resolves once the native capture owner is durable; sign-out awaits it.
+   * promise reports whether Android acknowledged the change; sign-out awaits it.
    */
-  setActiveUser(userId: string | null): Promise<void> {
+  setActiveUser(userId: string | null): Promise<boolean> {
     const next = userId || null;
     if (next !== activeUserId) {
       activeUserId = next;
@@ -292,21 +304,24 @@ export const InboxService = {
 
   /**
    * Extends native capture for `userId` by CAPTURE_LEASE_MS. Call only when the
-   * account's session has just been confirmed with the server (sign-in, online
-   * restore, token refresh), never for an offline restore. Ignored unless
+   * account's session was just confirmed by sign-in, refresh, or server validation.
+   * Ignored unless
    * `userId` is the bound account. Applied in order with owner changes.
    */
   renewCaptureLease(userId: string): Promise<void> {
-    if (!userId || userId !== activeUserId) return Promise.resolve();
+    if (Platform.OS !== 'android') return Promise.resolve();
     const now = Date.now();
-    if (leaseRenewedFor && leaseRenewedFor.userId === userId && now - leaseRenewedFor.at < LEASE_RENEW_EVERY_MS) {
-      return nativeOwnerChain.then(() => undefined);
-    }
-    leaseRenewedFor = { userId, at: now };
-    nativeOwnerChain = nativeOwnerChain
-      .then(() => (activeUserId === userId ? renewCaptureLease(userId, now + CAPTURE_LEASE_MS) : false))
-      .catch(() => undefined);
-    return nativeOwnerChain.then(() => undefined);
+    const epoch = sessionEpoch;
+    return withNativeOwnerLock(async () => {
+      if (epoch !== sessionEpoch || activeUserId !== userId) return;
+      if (leaseRenewedFor?.userId === userId && now - leaseRenewedFor.at < LEASE_RENEW_EVERY_MS) return;
+      if (!(await applyNativeOwner(userId)) || epoch !== sessionEpoch) return;
+      if (await renewCaptureLease(userId, now + CAPTURE_LEASE_MS)) {
+        leaseRenewedFor = { userId, at: now };
+      } else {
+        nativeOwnerApplied = undefined;
+      }
+    });
   },
 
   /** True if the last sync could not read the native queue (events stay safely on disk). */
@@ -498,7 +513,7 @@ export function __resetInboxForTests(): void {
   inFlightSync = null;
   queueTail = Promise.resolve();
   lastSyncFailed = false;
-  nativeOwnerRequested = undefined;
+  nativeOwnerApplied = undefined;
   nativeOwnerChain = Promise.resolve();
   leaseRenewedFor = null;
 }

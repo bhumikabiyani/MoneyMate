@@ -35,6 +35,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!active) return;
       setState(s);
       lastValidatedRef.current = Date.now();
+      if (s.status === 'signedIn' && !s.offline) void service.validateSession();
     });
     return () => {
       active = false;
@@ -49,9 +50,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!service) return;
     const sub = AppState.addEventListener('change', (next) => {
       if (next !== 'active') return;
-      const action = foregroundAction(stateRef.current, lastValidatedRef.current, Date.now());
+      const current = stateRef.current;
+      if (current.status === 'signedOut' && current.reason === 'captureCleanupPending') {
+        void service.signOut();
+        return;
+      }
+      const action = foregroundAction(current, lastValidatedRef.current, Date.now());
       if (action === 'restore') {
-        void service.getSession();
+        void service.getSession().then((s) => {
+          if (s.status === 'signedIn' && !s.offline) return service.validateSession();
+        });
       } else if (action === 'validate') {
         lastValidatedRef.current = Date.now();
         void service.validateSession();

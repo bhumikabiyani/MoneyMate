@@ -13,7 +13,7 @@ data class CaptureGrant(val owner: String, val untilMs: Long)
 /** Where the grant is persisted (SharedPreferences on Android, memory in tests). */
 interface OwnerStore {
   fun get(): CaptureGrant?
-  fun set(grant: CaptureGrant?)
+  fun set(grant: CaptureGrant?): Boolean
 }
 
 /**
@@ -55,17 +55,13 @@ class OwnedInboxStore(
   /**
    * Binds (or clears, with null) the account captures belong to. A different
    * account starts without a lease (no capture until renewLease); the same
-   * account keeps its lease. False if the id is invalid.
+   * account keeps its lease. False if the id is invalid or the write fails.
    */
   fun setCaptureOwner(next: String?): Boolean = synchronized(lock) {
-    if (next == null) {
-      saveLocked(null)
-      return@synchronized true
-    }
+    if (next == null) return@synchronized saveLocked(null)
     if (!isValidOwner(next)) return@synchronized false
     val current = grantLocked()
     saveLocked(if (current?.owner == next) current else CaptureGrant(next, 0L))
-    true
   }
 
   /**
@@ -80,7 +76,6 @@ class OwnedInboxStore(
     val until = minOf(untilMs, now + MAX_LEASE_MS)
     if (until <= now) return@synchronized false
     saveLocked(CaptureGrant(owner, until))
-    true
   }
 
   /** Listener entry point. Stores the event for the capturing account; false (dropped) otherwise. */
@@ -115,10 +110,14 @@ class OwnedInboxStore(
 
   private fun activeLocked(): CaptureGrant? = grantLocked()?.takeIf { it.untilMs > clock() }
 
-  private fun saveLocked(next: CaptureGrant?) {
-    owners.set(next)
-    grant = next
+  private fun saveLocked(next: CaptureGrant?): Boolean {
+    // Keep this process from capturing after a failed write. The caller must
+    // still retry, because a new process could otherwise read the old grant.
+    grant = null
     loaded = true
+    if (!owners.set(next)) return false
+    grant = next
+    return true
   }
 
   private fun logLocked(of: String): InboxEventLog =

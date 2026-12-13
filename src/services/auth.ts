@@ -55,6 +55,7 @@ import type { GoogleErrorKind, GoogleTokenResult } from './googleAuth';
 export type SignedOutReason =
   | 'none' // never signed in on this device (or nothing stored)
   | 'signedOut' // the user signed out
+  | 'captureCleanupPending' // native capture has yet to acknowledge clearing the grant
   | 'expired' // the session could not be renewed (refresh token rejected)
   | 'revoked'; // the server says the session or user no longer exists
 
@@ -77,6 +78,7 @@ export type AuthErrorKind =
   | 'sessionInvalid'
   | 'alreadySignedIn' // sign out first: switching accounts is explicit
   | 'storageError' // the session could not be cleared from secure storage
+  | 'captureCleanupPending' // notification capture could not be confirmed off
   | 'notConfigured'
   | 'unknown';
 
@@ -86,7 +88,7 @@ export type AuthResult<T = undefined> =
 
 /** Inputs to the session state machine. Carries identities only, never tokens. */
 export type AuthEvent =
-  | { type: 'session'; userId: string; email: string | null } // a valid session is in use
+  | { type: 'session'; userId: string; email: string | null; confirmed?: true } // only server-confirmed sessions renew capture
   | { type: 'offline'; userId: string; email: string | null } // stored session; renewal failed transiently
   | { type: 'noSession' } // nothing stored
   | { type: 'ended'; reason: Exclude<SignedOutReason, 'none'> };
@@ -106,11 +108,11 @@ export interface AuthServiceOptions {
    * about the new state; never while the session is still being restored.
    * Sign-out calls it with null first, before any network request.
    */
-  bindAccount?: (userId: string | null) => void | Promise<void>;
+  bindAccount?: (userId: string | null) => boolean | void | Promise<boolean | void>;
   /**
    * Called (inside the transition queue, after binding) each time the server has
-   * just confirmed the account's session: sign-in, online restore, token refresh.
-   * Not called for an offline restore. Used to renew the native capture lease.
+   * just confirmed the account's session by sign-in, token refresh or validation.
+   * Cached session restores do not confirm the account. Used to renew the native capture lease.
    */
   onSessionConfirmed?: (userId: string) => void | Promise<void>;
   /**
@@ -274,6 +276,7 @@ export function createAuthService(client: AuthClient, options: AuthServiceOption
   let state: AuthState = { status: 'loading' };
   const listeners = new Set<(s: AuthState) => void>();
   let authSubscription: { unsubscribe: () => void } | null = null;
+  let checkingPendingSignOut = false;
   let signingOut = false;
   /** Account device state is bound to: undefined = not decided yet (restoring). */
   let bound: string | null | undefined;
@@ -291,12 +294,14 @@ export function createAuthService(client: AuthClient, options: AuthServiceOption
     }
   };
   const bindTo = async (userId: string | null) => {
-    if (bound === userId) return;
-    bound = userId;
+    if (bound === userId) return true;
+    bound = undefined;
     try {
-      await bindAccount?.(userId);
+      if (await bindAccount?.(userId) === false) return false;
+      bound = userId;
+      return true;
     } catch {
-      // binding failures are retried on the next change
+      return false;
     }
   };
 
@@ -313,7 +318,7 @@ export function createAuthService(client: AuthClient, options: AuthServiceOption
     const run = queue.then(async () => {
       if (startedAt !== undefined && startedAt !== generation) return state; // stale read
       const prev = state;
-      const next = nextAuthState(prev, event);
+      let next = nextAuthState(prev, event);
       if (prev.status === 'signedIn' && next.status !== 'signedIn') generation += 1;
       const ended = endedUserId(prev, next);
       if (ended) {
@@ -321,8 +326,11 @@ export function createAuthService(client: AuthClient, options: AuthServiceOption
         else await runEndedHooks(ended);
       }
       if (next.status === 'signedIn') await bindTo(next.userId);
-      else if (next.status === 'signedOut') await bindTo(null);
-      if (event.type === 'session' && next.status === 'signedIn' && onSessionConfirmed) {
+      else if (next.status === 'signedOut' && !(await bindTo(null))) {
+        next = { status: 'signedOut', reason: 'captureCleanupPending' };
+      }
+      if (event.type === 'session' && event.confirmed && next.status === 'signedIn' &&
+          bound === next.userId && !signingOut && (startedAt === undefined || startedAt === generation) && onSessionConfirmed) {
         try {
           await onSessionConfirmed(next.userId);
         } catch {
@@ -401,7 +409,7 @@ export function createAuthService(client: AuthClient, options: AuthServiceOption
   };
 
   const onAuthChange = (event: string, session: Session | null) => {
-    if (event === 'INITIAL_SESSION') return; // start() computes the initial state itself
+    if (checkingPendingSignOut || event === 'INITIAL_SESSION') return;
     if (event === 'SIGNED_OUT') {
       // Our own sign-out publishes its state; otherwise supabase-js removed the
       // session because the server rejected its refresh token.
@@ -409,9 +417,10 @@ export function createAuthService(client: AuthClient, options: AuthServiceOption
       return;
     }
     const id = identityOf(session?.user);
-    if (signingOut) return; // a session event racing our own sign-out must not resurrect it
+    if (signingOut || (state.status === 'signedOut' && state.reason === 'captureCleanupPending')) return;
     if (id && (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED')) {
-      void transition({ type: 'session', ...id }, generation);
+      // Supabase can emit SIGNED_IN when loading a cached session.
+      void transition({ type: 'session', ...id, confirmed: event === 'TOKEN_REFRESHED' ? true : undefined }, generation);
     }
   };
 
@@ -431,6 +440,7 @@ export function createAuthService(client: AuthClient, options: AuthServiceOption
 
     /** Subscribes to Supabase auth events and resolves the initial state. Idempotent. */
     async start(): Promise<AuthState> {
+      checkingPendingSignOut = true;
       if (!authSubscription) {
         const { data } = client.auth.onAuthStateChange(onAuthChange);
         authSubscription = data.subscription;
@@ -440,13 +450,14 @@ export function createAuthService(client: AuthClient, options: AuthServiceOption
         pending = await storage.getItem(pendingSignOutKey);
       } catch {
         pending = null;
+      } finally {
+        checkingPendingSignOut = false;
       }
       if (pending) {
         // The app died during a sign-out: finish it instead of restoring the session.
         await service.signOut();
-        return state;
       }
-      return service.getSession();
+      return pending ? state : service.getSession();
     },
 
     stop(): void {
@@ -502,17 +513,22 @@ export function createAuthService(client: AuthClient, options: AuthServiceOption
      */
     async validateSession(): Promise<AuthState> {
       // Captured first: supabase-js may emit SIGNED_OUT while getUser runs.
-      const wasSignedIn = state.status === 'signedIn';
+      if (signingOut || state.status !== 'signedIn') return state;
+      const userId = state.userId;
       const startedAt = generation;
       try {
         const { data, error } = await client.auth.getUser();
         const id = identityOf(data?.user);
-        if (!error && id) return transition({ type: 'session', ...id }, startedAt);
+        if (signingOut || (state.status === 'signedIn' &&
+            (state.userId !== userId || startedAt !== generation))) return state;
+        if (!error && id?.userId === userId) {
+          return transition({ type: 'session', ...id, confirmed: true }, startedAt);
+        }
         // `session_not_found` surfaces as AuthSessionMissingError (supabase-js has
         // then already removed the session); it is a revocation if we had one.
         if (error && (isAuthSessionMissingError(error) || isSessionRejected(error))) {
           await clearLocalSession();
-          return transition(wasSignedIn ? { type: 'ended', reason: 'revoked' } : { type: 'noSession' });
+          return transition({ type: 'ended', reason: 'revoked' });
         }
         if (error && isTransientAuthError(error) && state.status === 'signedIn') {
           return transition({ type: 'offline', userId: state.userId, email: state.email }, startedAt);
@@ -534,6 +550,10 @@ export function createAuthService(client: AuthClient, options: AuthServiceOption
       if (signInInFlight) return signInInFlight;
       const run = (async (): Promise<AuthResult<{ userId: string }>> => {
         if (!google?.isConfigured) return fail('notConfigured');
+        if (state.status === 'signedOut' && state.reason === 'captureCleanupPending') {
+          const cleanup = await service.signOut();
+          if (!cleanup.ok) return cleanup;
+        }
         const startedAt = generation;
         const result = await google.requestIdToken();
         if (result.type === 'cancelled') return fail('cancelled');
@@ -577,7 +597,7 @@ export function createAuthService(client: AuthClient, options: AuthServiceOption
           } catch {
             // harmless: at worst the next launch asks to sign in again
           }
-          await transition({ type: 'session', ...id }, startedAt);
+          await transition({ type: 'session', ...id, confirmed: true }, startedAt);
           if (signingOut || startedAt !== generation) {
             // sign-out raced the final step: undo
             await signOutInFlight?.catch(() => undefined);
@@ -631,7 +651,7 @@ export function createAuthService(client: AuthClient, options: AuthServiceOption
           // 4. Publish signed out.
           await transition({ type: 'ended', reason: 'signedOut' });
           endedHooksDoneFor = null;
-          if (clearedLocally) {
+          if (clearedLocally && bound === null) {
             try {
               await storage.removeItem(pendingSignOutKey);
             } catch {
@@ -639,6 +659,7 @@ export function createAuthService(client: AuthClient, options: AuthServiceOption
             }
           }
           if (!clearedLocally) return fail('storageError');
+          if (bound !== null) return fail('captureCleanupPending');
           return { ok: true, value: { revokedOnServer } };
         } finally {
           signingOut = false;

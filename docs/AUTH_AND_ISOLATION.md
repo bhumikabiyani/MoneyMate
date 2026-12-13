@@ -157,7 +157,7 @@ The API contract still references the retired Google sign-in library and its `re
 
 | Situation | Result |
 |---|---|
-| Cold start, valid token | Signed in from storage, no network needed. The splash stays up until this is known (no sign-in flash). |
+| Cold start, valid token | Signed in from storage without waiting for the network. A background server check can then confirm the session and renew capture. |
 | Cold start, expired token | Refreshed (rotated) before the app shows. |
 | No network or a gateway error while refreshing | Stays signed in with `offline: true`. The session is kept. Retried in the background and when the app returns to the foreground. `getSession` answers within 6 s instead of waiting out supabase-js's ~30 s retry loop. |
 | Refresh token rejected (revoked, reused, expired) | Session wiped, state `signedOut` / `expired`. |
@@ -180,7 +180,7 @@ The API contract still references the retired Google sign-in library and its `re
 3. Run the cleanup hooks (delete widget selections, blank placed widgets).
 4. Revoke this device's session on the server (`scope: local`).
 5. Delete the session and any PKCE verifier from SecureStore.
-6. Show the sign-in screen and clear the marker.
+6. Show the sign-in screen. Clear the marker once both local session removal and native capture cleanup are confirmed.
 
 If the app dies part-way, the next start sees the marker and finishes the sign-out instead of restoring the session.
 
@@ -193,6 +193,7 @@ If the app dies part-way, the next start sees the marker and finishes the sign-o
 - The app does not retry the revocation later because it deleted the on-device token. A hosted inactivity timeout is tracked as a follow-up outside Issue #8.
 
 If SecureStore cannot delete the session, sign-out reports `storageError` (the user is still shown as signed out).
+If native capture cannot confirm the clear, sign-out still removes the local session and reports `captureCleanupPending`. MoneyMate retries on launch, foregrounding, or before another sign-in. A failed Android disk write stops capture in the running process, but a restart can still see the previously persisted grant until cleanup succeeds or the lease expires.
 
 ## Expense Inbox isolation
 
@@ -211,11 +212,11 @@ Payment notifications are captured natively, so isolation is enforced natively (
 
 The notification listener runs even when the app is closed, and cannot check a session by itself. Capture is therefore authorised by a **lease**:
 
-- **What renews it.** Each time the account's session is confirmed, capture is authorised for 7 more days (`CAPTURE_LEASE_MS`, renewed at most hourly). Confirmations are a sign-in, a restore with a valid access token, or a token refresh.
-- **What doesn't.** An offline restore, a session that is only stored, or binding the account alone.
+- **What renews it.** A successful sign-in, token refresh, or server validation for the same account authorises capture for 7 more days (`CAPTURE_LEASE_MS`, renewed at most hourly).
+- **Cached restores.** Restoring an unexpired token or binding the account preserves the existing deadline. A failed server check leaves the deadline in place.
 - **Cap.** Native code caps any lease at 30 days (`MAX_LEASE_MS`), whatever JavaScript asks for.
 - **When capture stops.** If the app is not opened, or cannot confirm the session, for 7 days, capture stops by itself. Events captured before that stay in the account's queue and are drained normally.
-- **Remaining limitation.** If a session is revoked or expires on the server while the app stays closed, capture can continue until the lease runs out, at most 7 days after the last confirmation. When the app next opens, an expired or revoked session clears the grant immediately; the running app also re-checks the session at least every 5 minutes in the foreground.
+- **Remaining limitation.** If a session is revoked or expires on the server while the app stays closed, capture can continue until the lease runs out, at most 7 days after the last confirmation. The app checks the session on startup and when it returns to the foreground after the validation interval. Once the server rejects the session, the app clears the grant or keeps cleanup pending until the native write succeeds.
 - **Old binaries.** A binary without per-account queues syncs nothing, because its device-wide queue has no owner.
 
 ### Quarantine of pre-account data

@@ -36,11 +36,11 @@ private class PrefsOwnerStore(context: Context) : OwnerStore {
     // A grant saved without a lease (earlier builds) authorises nothing until renewed.
     return CaptureGrant(owner, prefs.getLong(KEY_UNTIL, 0L))
   }
-  override fun set(grant: CaptureGrant?) {
+  override fun set(grant: CaptureGrant?): Boolean {
     val edit = prefs.edit()
     if (grant == null) edit.remove(KEY_OWNER).remove(KEY_UNTIL)
     else edit.putString(KEY_OWNER, grant.owner).putLong(KEY_UNTIL, grant.untilMs)
-    edit.commit() // synchronous: durable before JS continues
+    return edit.commit() // synchronous: report a failed disk write to the caller
   }
 
   companion object {

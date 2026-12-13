@@ -37,6 +37,8 @@ export function signInErrorMessage(kind: AuthErrorKind, retryAfterSeconds?: numb
       return 'Your session has ended. Please sign in again.';
     case 'storageError':
       return "We couldn't fully clear this device's session. Please restart the app.";
+    case 'captureCleanupPending':
+      return "You're signed out. MoneyMate is still trying to stop notification capture. You can also turn off notification access in Android settings.";
     default:
       return 'Something went wrong. Please try again.';
   }
@@ -46,6 +48,7 @@ export function signInErrorMessage(kind: AuthErrorKind, retryAfterSeconds?: numb
 export function signedOutNotice(reason: SignedOutReason): string | null {
   if (reason === 'expired') return 'Your session expired. Please sign in again.';
   if (reason === 'revoked') return 'You were signed out. Please sign in again.';
+  if (reason === 'captureCleanupPending') return signInErrorMessage(reason);
   return null;
 }
 

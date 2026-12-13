@@ -245,8 +245,13 @@ fun main() {
   val ALICE = "00000000-0000-4000-8000-00000000000a"
   val BOB = "00000000-0000-4000-8000-00000000000b"
   class MemOwner(var value: CaptureGrant? = null) : OwnerStore {
+    var failWrite = false
     override fun get() = value
-    override fun set(grant: CaptureGrant?) { value = grant }
+    override fun set(grant: CaptureGrant?): Boolean {
+      if (failWrite) return false
+      value = grant
+      return true
+    }
   }
   var now = 1_800_000_000_000L
   val clock = { now }
@@ -259,6 +264,21 @@ fun main() {
     check("dropped while signed out", !store.capture(ev(1)))
     store.signIn(ALICE)
     check("nothing from before sign-in reaches alice", store.beginDrain(ALICE).events.isEmpty())
+  }
+
+  test("failed durable clear stops this process and can be retried") {
+    val owners = MemOwner()
+    val dir = tempDir()
+    val store = OwnedInboxStore(dir, owners, clock)
+    store.signIn(ALICE)
+    owners.failWrite = true
+    check("clear failure reported", !store.setCaptureOwner(null))
+    check("current process drops captures", !store.capture(ev(1)))
+    check("old grant remains on disk", owners.value?.owner == ALICE)
+    owners.failWrite = false
+    val restarted = OwnedInboxStore(dir, owners, clock)
+    check("retry clears the grant durably", restarted.setCaptureOwner(null))
+    check("restart after retry drops captures", !OwnedInboxStore(dir, owners, clock).capture(ev(2)))
   }
 
   test("each account drains only its own events") {

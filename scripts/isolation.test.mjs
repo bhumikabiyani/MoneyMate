@@ -70,8 +70,9 @@ function bootApp(gotrue, { sessionTimeoutMs = 300 } = {}) {
     storageKey: AUTH_STORAGE_KEY,
     sessionTimeoutMs,
     bindAccount: async (u) => {
-      await InboxService.setActiveUser(u);
+      const bound = await InboxService.setActiveUser(u);
       order.push(u ? `bound:${u}` : `unbound:owner=${native.owner}`);
+      return bound;
     },
     onSessionConfirmed: (u) => InboxService.renewCaptureLease(u),
     onSessionEnded: [
@@ -215,6 +216,29 @@ describe('Expense Inbox isolation across accounts', () => {
     assert.equal((await bootApp(g).start()).status, 'signedOut');
   });
 
+  test('failed native clear removes the session and keeps cleanup pending across restart', async () => {
+    const g = makeGoTrue();
+    const first = bootApp(g);
+    await first.start();
+    const user = await signIn(g, first, 'alice@example.test');
+    native.unsupported = true;
+    const failed = { ok: false, error: 'captureCleanupPending' };
+    assert.deepEqual(await first.service.signOut(), failed);
+    assert.deepEqual(first.service.getState(), { status: 'signedOut', reason: 'captureCleanupPending' });
+    assert.equal(native.owner, user, 'native did not acknowledge that the grant was cleared');
+    assert.equal(await secureSessionStorage.getItem(AUTH_STORAGE_KEY), null);
+    assert.equal(await secureSessionStorage.getItem(`${AUTH_STORAGE_KEY}-signout-pending`), '1');
+    assert.deepEqual(await first.service.signInWithGoogle(), failed, 'cannot switch while cleanup is pending');
+    first.kill();
+    __resetInboxForTests();
+    native.unsupported = false;
+    const app = bootApp(g);
+    assert.deepEqual(await app.start(), { status: 'signedOut', reason: 'signedOut' });
+    assert.equal(native.owner, null);
+    assert.equal(await secureSessionStorage.getItem(`${AUTH_STORAGE_KEY}-signout-pending`), null);
+    assert.notEqual(await signIn(g, app, 'bob@example.test'), user);
+  });
+
   test('an inbox sync running for A when A signs out writes nothing and acknowledges nothing', async () => {
     const g = makeGoTrue();
     const app = bootApp(g);
@@ -343,6 +367,27 @@ describe('Google account switching', () => {
 
 // ==================================================================
 describe('capture lease across the auth lifecycle', () => {
+  test('an unexpired cached session keeps its deadline until the server confirms it', async () => {
+    const g = makeGoTrue();
+    g.accessTtl = 3600;
+    const first = bootApp(g);
+    await first.start();
+    const user = await signIn(g, first, 'alice@example.test');
+    const previous = native.leaseUntil;
+    const renewals = native.calls.renew;
+    first.kill();
+    __resetInboxForTests();
+    g.offline = true;
+    const app = bootApp(g);
+    assert.equal((await app.start()).userId, user);
+    await app.service.validateSession();
+    assert.equal(native.calls.renew, renewals);
+    assert.equal(native.leaseUntil, previous);
+    g.offline = false;
+    assert.equal((await app.service.validateSession()).userId, user);
+    assert.equal(native.calls.renew, renewals + 1, 'server confirmation can renew capture');
+  });
+
   test('sign-in authorises capture; an offline restore does not extend the lease; it runs out', async () => {
     const g = makeGoTrue();
     g.accessTtl = -10;
