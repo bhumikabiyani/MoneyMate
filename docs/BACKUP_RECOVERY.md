@@ -87,9 +87,11 @@ and [PostgreSQL logical dumps](https://www.postgresql.org/docs/17/app-pgdump.htm
    Migration ten adds deletion logic and keeps the same 17 tables. An
    unknown version, missing section or duplicate section blocks upload or
    rolls back recovery. Review the version list with each migration.
-   If the table list or columns change, disable the job and login,
-   review the manifest and recreate the views before another drill. This
-   includes applying migrations eight and nine to the seven-migration database.
+   If the table list or columns change, upgrade the views in place as
+   described in [Upgrading the backup views](#upgrading-the-backup-views)
+   before another drill. This includes applying migrations eight to ten to
+   the seven-migration database. Never rerun the provisioning script on a
+   provisioned environment.
    After review, set a random password using psql's `\password moneymate_backup`
    over a verified admin connection. The database password has no expiry
    (`ALTER ROLE moneymate_backup LOGIN VALID UNTIL 'infinity';`). The Drive
@@ -131,6 +133,40 @@ Resolve the cause and verify the next scheduled upload. Pause new beta writes
 if the recovery objective cannot be met. Do not count an unverified file as a backup.
 Rotate a compromised grant or DB password immediately. Retain previous age
 identities until every corresponding backup has expired.
+
+## Upgrading the backup views
+
+Each view lists its source columns explicitly, so a migration that adds a
+table or column leaves the views stale. The export then stops with
+`Backup manifest mismatch` and uploads nothing. To bring the views up to date
+without touching the role's password, its expiry or the GitHub secrets:
+
+1. Set the repository variable `DB_BACKUP_ENABLED` to `false` and confirm no
+   backup run is in progress. Record the previous value.
+2. Over a verified admin connection, as `postgres`, disable the backup login.
+   This keeps the password and `VALID UNTIL 'infinity'`:
+
+   ```sql
+   ALTER ROLE moneymate_backup NOLOGIN;
+   ```
+
+3. Apply the migrations. Then run
+   [upgrade-backup-views.sql](../supabase/scripts/upgrade-backup-views.sql)
+   as `postgres`. In one transaction it checks that the login is disabled, no
+   backup session is connected, `mm_backup` holds only the owner-rights views
+   and nothing depends on them. It drops the views (never the schema, never
+   `CASCADE`), recreates one security-barrier view per source table from the
+   current columns, re-grants only `SELECT` to the backup role and verifies
+   effective privileges and the export manifest before `COMMIT`. Any failed
+   check rolls back the whole upgrade, leaving the previous views in place.
+4. Re-enable the login with `ALTER ROLE moneymate_backup LOGIN;` and restore
+   `DB_BACKUP_ENABLED` if the trial window is still open. Every scheduled run
+   rechecks permissions and the manifest before exporting a row.
+
+`python3 -B supabase/tests/backup_regression_test.py` covers the upgrade from
+the seven-migration shape (14 views) to all ten migrations (17 views), the
+unchanged password hash and expiry, a no-op rerun, and rollback when a
+dependent object, an extra object, an unreviewed table or a wider grant exists.
 
 ## Recovery
 

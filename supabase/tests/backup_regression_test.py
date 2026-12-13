@@ -145,5 +145,149 @@ class BackupTest(unittest.TestCase):
         check(eight.replace(ledger, b"").replace(b"20261212140000\n", b""), True)
 
 
+UPGRADE = (SCRIPTS / "upgrade-backup-views.sql").read_text()
+# The hosted seven-migration shape: the private schema exists but has no
+# tables yet, so the provisioning script creates 14 views.
+SEVEN = """
+create schema auth;
+create schema private;
+create schema supabase_migrations;
+create table auth.users (id int);
+create table auth.identities (id int);
+create table public.profiles (id int, display_name text);
+create table public.spaces (id int);
+create table public.space_members (id int);
+create table public.space_invitations (id int);
+create table public.categories (id int);
+create table public.expenses (id int);
+create table public.expense_splits (id int);
+create table public.settlements (id int);
+create table public.savings (id int);
+create table public.budgets (id int);
+create table public.push_tokens (id int);
+create table supabase_migrations.schema_migrations (version text);
+insert into supabase_migrations.schema_migrations values
+ ('20261212130000'),('20261212130100'),('20261212130200'),('20261212130300'),
+ ('20261212130400'),('20261212130500'),('20261212130600');
+"""
+# Migrations eight to ten add three private tables and no columns elsewhere.
+LATER = """
+create table private.financial_requests (id int);
+create table private.edge_limits (id int);
+create table private.push_receipts (id int);
+insert into private.edge_limits values (7);
+insert into supabase_migrations.schema_migrations values
+ ('20261212140000'),('20261212150000'),('20261213100000');
+"""
+RESET = """
+drop schema if exists mm_backup, private, auth, supabase_migrations cascade;
+drop table if exists public.profiles, public.spaces, public.space_members,
+  public.space_invitations, public.categories, public.expenses, public.expense_splits,
+  public.settlements, public.savings, public.budgets, public.push_tokens, public.depends,
+  public.unreviewed cascade;
+drop role if exists moneymate_backup;
+create role moneymate_backup noinherit;
+"""
+
+
+class UpgradeTest(unittest.TestCase):
+    """Upgrade the views of an already provisioned seven-migration database."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.container = subprocess.check_output([
+            "docker", "run", "--rm", "-d", "--network", "none",
+            "-e", "POSTGRES_HOST_AUTH_METHOD=trust", IMAGE,
+        ], text=True).strip()
+        cls.addClassCleanup(subprocess.run, ["docker", "stop", cls.container],
+                            stdout=subprocess.DEVNULL)
+        for _ in range(60):
+            if subprocess.run(["docker", "exec", cls.container, "pg_isready",
+                               "-h", "127.0.0.1", "-U", "postgres"],
+                              stdout=subprocess.DEVNULL).returncode == 0:
+                break
+            time.sleep(0.5)
+        cls.admin("create role anon; create role authenticated; create role service_role;")
+
+    # Reuse the helpers, bound to this class's own container.
+    query = BackupTest.__dict__["query"]
+    admin = BackupTest.__dict__["admin"]
+
+    def setUp(self):
+        self.admin(RESET + SEVEN + (SCRIPTS / "setup-backup-views.sql").read_text()
+                   + "alter role moneymate_backup login password 'test-only' valid until 'infinity';")
+
+    def sections(self):
+        result = self.query("moneymate_backup", STREAM)
+        return result.returncode, re.findall(rb"^COPY (\S+)", result.stdout, re.M), result.stderr
+
+    def credentials(self):
+        return self.query("postgres", b"select rolpassword, rolvaliduntil from pg_authid"
+                                      b" where rolname = 'moneymate_backup'").stdout
+
+    def upgrade(self):
+        return self.query("postgres", UPGRADE.encode())
+
+    def views(self):
+        return self.query("postgres", b"select string_agg(c.relname || pg_get_viewdef(c.oid), '|'"
+                                      b" order by c.relname) from pg_class c"
+                                      b" where c.relnamespace = 'mm_backup'::regnamespace").stdout
+
+    def test_upgrade_after_migrations(self):
+        code, tables, _ = self.sections()
+        self.assertEqual((code, len(tables)), (0, 14))
+        self.admin(LATER + "alter table public.profiles add column usage_intent text;")
+        code, _, err = self.sections()
+        self.assertNotEqual(code, 0)
+        self.assertIn(b"Backup manifest mismatch", err)
+
+        before = self.credentials()
+        self.assertIn(b"isolated backup role with login disabled", self.upgrade().stderr)
+        self.admin("alter role moneymate_backup nologin;")
+        result = self.upgrade()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.credentials(), before, "Password or expiry changed")
+        self.admin("alter role moneymate_backup login;")
+
+        code, tables, err = self.sections()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(tables), 17)
+        archive = self.query("moneymate_backup", STREAM).stdout
+        self.assertIn(b"COPY public.profiles (id, display_name, usage_intent) FROM stdin;", archive)
+        self.assertIn(b"COPY private.edge_limits (id) FROM stdin;\n7\n", archive)
+        checked = subprocess.run(["python3", VALIDATOR], input=archive, capture_output=True)
+        self.assertEqual(checked.returncode, 0)
+
+        # A second run with nothing to change is a no-op.
+        self.admin("alter role moneymate_backup nologin;")
+        views = self.views()
+        self.assertEqual(self.upgrade().returncode, 0)
+        self.assertEqual(self.views(), views)
+
+    def test_upgrade_rolls_back(self):
+        self.admin(LATER + "alter role moneymate_backup nologin;")
+        views = self.views()
+        for change, undo, reason in (
+            ("create view public.depends as select * from mm_backup.profiles;",
+             "drop view public.depends;", b"depends on a backup view"),
+            ("create table mm_backup.extra (id int);", "drop table mm_backup.extra;",
+             b"Unexpected objects in mm_backup"),
+            ("create table public.unreviewed (id int);", "drop table public.unreviewed;",
+             b"Backup manifest mismatch"),
+            ("grant select on public.spaces to moneymate_backup;",
+             "revoke select on public.spaces from moneymate_backup;",
+             b"Unexpected backup table privileges"),
+        ):
+            with self.subTest(reason=reason):
+                self.admin(change)
+                try:
+                    result = self.upgrade()
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(reason, result.stderr)
+                    self.assertEqual(self.views(), views, "Views changed despite rollback")
+                finally:
+                    self.admin(undo)
+
+
 if __name__ == "__main__":
     unittest.main()

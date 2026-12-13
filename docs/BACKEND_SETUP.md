@@ -312,6 +312,10 @@ It also tests the ordinary deletion path with the second account.
 1. Verify the selected project. Apply migrations through
    `20261213100000_account_delete.sql` before deploying. The six
    `edge_*` RPCs are service-only. Keep gateway JWT verification enabled.
+   These migrations add three private tables, so follow
+   [Upgrading the backup views](BACKUP_RECOVERY.md#upgrading-the-backup-views)
+   around the migration: pause the backup job and login first, upgrade the
+   views afterwards.
 2. Confirm the runtime supplies `SUPABASE_URL`, `SUPABASE_ANON_KEY` and
    `SUPABASE_SERVICE_ROLE_KEY`. Store a unique random 32-byte hex value
    as the `PUSH_RECEIPT_SECRET` function secret. Set `EXPO_ACCESS_TOKEN`
