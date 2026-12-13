@@ -62,10 +62,22 @@ begin
       and n.nspname in ('auth','public','private','storage','vault','mm_backup','supabase_migrations')
       and (has_table_privilege(reader,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES')
         or has_table_privilege(reader,c.oid,'SELECT') <> (n.nspname='mm_backup'))
-  ) or exists (
+  ) then raise exception 'Unexpected backup table privileges'; end if;
+
+  if exists (
     select from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+    join pg_language l on l.oid=p.prolang
     where n.nspname in ('public','private','mm_backup') and p.prosecdef
       and has_schema_privilege(reader,n.oid,'usage') and has_function_privilege(reader,p.oid,'execute')
-  ) then raise exception 'Unexpected table or privileged function access'; end if;
+      -- Hosted RLS automation has a PUBLIC execute ACL. PL/pgSQL rejects
+      -- direct calls to event triggers. Keep checking all callable overloads.
+      and not (
+        n.nspname='public' and p.proname='rls_auto_enable' and p.pronargs=0
+        and p.prorettype='event_trigger'::regtype and l.lanname='plpgsql'
+        and p.proowner='postgres'::regrole
+        and exists (select from pg_event_trigger e where e.evtfoid=p.oid
+          and e.evtname='ensure_rls' and e.evtevent='ddl_command_end')
+      )
+  ) then raise exception 'Unexpected privileged function access'; end if;
 end $$;
 commit;
