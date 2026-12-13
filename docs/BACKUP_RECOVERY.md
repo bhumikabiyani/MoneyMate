@@ -1,17 +1,24 @@
 # MoneyMate beta backup and recovery
 
-**Trial only.** The workflow allows scheduled runs on 13–19 December 2026 UTC
+**Trial only.** The workflow allows runs on 13–19 December 2026 UTC
 (14–20 December at 01:47 IST). Outside the window it skips all credentialed
 steps, even if the switch is on. A late merge or missing secret shortens the
 trial. After the trial turn off the repository switch, revoke the OAuth grant
 and remove the trial Drive credentials. Keep the recovery key for retained copies.
 No ongoing access or publication of the Google OAuth app is authorized.
 
-**Status — prepared, inactive.** The hosted login passed a TLS and metadata check.
+**Status — verification pending.** The hosted login passed a TLS and metadata check.
 Drive upload and production recovery have not been exercised. Complete the activation checks
-before collecting beta data. The only backup path is the scheduled GitHub
+before collecting beta data. The only backup path is the GitHub
 Actions workflow in [.github/workflows/db-backup.yml](../.github/workflows/db-backup.yml).
-There is no manual backup command, alternate storage provider or artifact upload.
+For a manual trial verification, temporarily set repository variable
+`DB_BACKUP_VERIFY_SHA` to the full reviewed commit at the tip of
+`main-revamp`. Dispatch `db-backup.yml` on that branch with `verify=true`.
+Remove the variable as soon as the job starts, including on failure or
+cancellation. Only the first attempt of a dispatch is eligible. The same
+trial dates, master switch, environment, encryption and private Drive checks
+apply. Confirm the upload step succeeded. A skipped job proves nothing.
+There is no alternate storage provider or artifact upload.
 
 ## Operating targets
 
@@ -73,7 +80,7 @@ and [PostgreSQL logical dumps](https://www.postgresql.org/docs/17/app-pgdump.htm
    It needs neither direct table grants nor BYPASSRLS. The read-only session
    default is a precaution. Grants enforce the write restrictions.
 
-   The scheduled job uses psql COPY in one repeatable-read transaction because
+   The backup job uses psql COPY in one repeatable-read transaction because
    pg_dump omits ordinary view contents. Generated columns are recomputed on
    restore. Before exporting any rows, the job checks the role's effective
    permissions and compares each view with the PostgreSQL 17 definition of
@@ -116,7 +123,7 @@ and [PostgreSQL logical dumps](https://www.postgresql.org/docs/17/app-pgdump.htm
    | `BACKUP_DRIVE_FOLDER_ID` | Private folder created above |
 
 6. After merge and review, within the trial window only, set the **repository variable** `DB_BACKUP_ENABLED`
-   to `true`. Leave debug logging off. The next scheduled run must pass and
+   to `true`. Leave debug logging off. The first backup run must pass and
    create a new `beta-<run>-<attempt>-<commit>.sql.age` file. The uploader
    verifies ownership, privacy, parent, byte count and SHA-256 reported by
    [Drive](https://developers.google.com/workspace/drive/api/reference/rest/v3/files).

@@ -1,6 +1,13 @@
 name: Encrypted beta backup to Google Drive
 
 on:
+  workflow_dispatch:
+    inputs:
+      verify:
+        description: Create a real encrypted beta backup in the configured private Drive folder
+        required: true
+        type: boolean
+        default: false
   schedule:
     - cron: '17 20 * * *'
 
@@ -16,7 +23,10 @@ jobs:
     if: >-
       github.repository == 'bhumikabiyani/MoneyMate' &&
       github.ref == 'refs/heads/main-revamp' &&
-      vars.DB_BACKUP_ENABLED == 'true'
+      vars.DB_BACKUP_ENABLED == 'true' &&
+      (github.event_name == 'schedule' ||
+       (github.event_name == 'workflow_dispatch' && inputs.verify &&
+        github.run_attempt == 1 && vars.DB_BACKUP_VERIFY_SHA == github.sha))
     runs-on: ubuntu-24.04
     environment: beta-backup
     timeout-minutes: 30
