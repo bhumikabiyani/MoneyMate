@@ -1,5 +1,5 @@
 import type { Database, Enums, Tables, TablesUpdate } from '../types/database';
-import type { LoadView } from '../utils/latestLoad';
+import type { LoadView, RunOptions } from '../utils/latestLoad';
 
 export type Space = Pick<Tables<'spaces'>, 'id' | 'name' | 'type' | 'kind' | 'is_archived' | 'archived_at'>;
 export type Membership = Pick<Tables<'space_members'>, 'space_id' | 'user_id' | 'role' | 'status'>;
@@ -41,6 +41,10 @@ export type SpaceAdapter = {
 };
 
 export class SpaceAccessError extends Error {}
+
+export const spaceRefreshOptions: Pick<RunOptions, 'discardCachedDataOnError'> = {
+  discardCachedDataOnError: (error) => error instanceof SpaceAccessError,
+};
 
 export type SpaceRead = { snapshot: SpaceSnapshot; revision: number };
 

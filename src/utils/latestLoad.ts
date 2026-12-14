@@ -97,6 +97,8 @@ export interface RunOptions {
   force?: boolean;
   /** Show the pull-to-refresh indicator for this request. */
   refreshing?: boolean;
+  /** Discard the cached result for this key when the current request has this error. */
+  discardCachedDataOnError?: (error: unknown) => boolean;
 }
 
 export class LatestLoadController<T> {
@@ -149,7 +151,12 @@ export class LatestLoadController<T> {
         this.set({ data, dataKey: key, error: null, errorKey: null });
       } catch (error) {
         if (!this.active || !this.gate.isCurrent(ticket)) return;
-        this.set({ error: error ?? new Error('Unknown error'), errorKey: key });
+        const discard = this.state.dataKey === key && opts.discardCachedDataOnError?.(error);
+        this.set({
+          error: error ?? new Error('Unknown error'),
+          errorKey: key,
+          ...(discard ? { data: null, dataKey: null } : {}),
+        });
       } finally {
         if (this.gate.isCurrent(ticket)) {
           this.gate.settle(ticket);

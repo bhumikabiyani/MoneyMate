@@ -315,6 +315,21 @@ describe('screenCalculations helpers', () => {
     assert.equal(range.start.getTime(), new Date(2025, 11, 1).getTime());
     assert.equal(prevRange.start.getTime(), new Date(2025, 10, 1).getTime());
   });
+  test('analytics selected and comparison periods include the final millisecond of the local day', () => {
+    const today = new Date(2026, 11, 31);
+    const start = new Date(2026, 2, 7, 15, 10);
+    const end = new Date(2026, 2, 8, 10, 30);
+    for (const [filter, nextDay, comparisonNextDay] of [
+      ['this_month', new Date(2027, 0, 1), new Date(2026, 11, 1)],
+      ['last_month', new Date(2026, 11, 1), new Date(2026, 10, 1)],
+      ['custom', new Date(2026, 2, 9), new Date(2026, 11, 1)],
+    ]) {
+      const { range, prevRange } = calc.getAnalyticsRanges(filter, start, end, today);
+      assert.equal(range.end.getTime(), nextDay.getTime() - 1, filter);
+      assert.equal(prevRange.end.getTime(), comparisonNextDay.getTime() - 1, filter);
+      if (filter === 'custom') assert.equal(range.start.getTime(), new Date(2026, 2, 7).getTime());
+    }
+  });
   test('sumSavingsForMonth', () => {
     const s = [{ amount_saved: 10, date: new Date(2026, 5, 1).toISOString() }, { amount_saved: 5, date: new Date(2026, 4, 30).toISOString() }, { amount_saved: '2.5', date: new Date(2026, 5, 30).toISOString() }];
     assert.equal(calc.sumSavingsForMonth(s, TODAY), 12.5);
@@ -661,7 +676,7 @@ describe('identity and context isolation', () => {
 // ------------------------------------------------------------------
 // Issue #10. The signed-in development workspace uses these v2 fixtures and selectors.
 const { createSpaceFixture } = await import('../src/services/spaceFixtures.ts');
-const { activeSpaceSelection, loadSpaceSnapshot, spacePermissions, validateSnapshot, visibleSpaceSnapshot, SpaceAccessError } = await import('../src/services/spaces.ts');
+const { activeSpaceSelection, loadSpaceSnapshot, spacePermissions, spaceRefreshOptions, validateSnapshot, visibleSpaceSnapshot, SpaceAccessError } = await import('../src/services/spaces.ts');
 const { analyticsSummary, buildSpaceHistoryCsv, dashboardSummary, indexSpaceData, spaceHistory, spaceLedger, spendByCategory } =
   await import('../src/services/spaceCalculations.ts');
 
@@ -814,7 +829,21 @@ describe('personal and shared spaces', () => {
     const filtered = spaceHistory(index, house, { search: 'groceries', categoryId: 'food', payerId: '', min: '1000', max: '1500' });
     assert.equal(filtered.length, 1);
     assert.doesNotMatch(buildSpaceHistoryCsv(index, house, filtered, false), /"Settlement","Household"/);
+    assert.doesNotMatch(buildSpaceHistoryCsv(index, null, spaceHistory(index, null), false), /Made coffee at home/);
     assert.match(buildSpaceHistoryCsv(index, null, spaceHistory(index, null), true), /Made coffee at home/);
+  });
+
+  test('Analytics, Dashboard and Budgets agree at the end of December and exclude next-day midnight', async () => {
+    const end = new Date(2026, 11, 31, 23, 59, 59, 999);
+    const data = await createSpaceFixture(account, end).load(account);
+    const [lunch] = data.expenses;
+    data.expenses.push({ ...lunch, id: 'next-day', date: new Date(2027, 0, 1).toISOString() });
+    data.splits.push({ ...data.splits[0], expense_id: 'next-day' });
+    const index = indexSpaceData(data);
+    const { range, prevRange } = calc.getAnalyticsRanges('this_month', end, end, end);
+    assert.equal(analyticsSummary(index, null, range, prevRange, () => '#000').totalSpend, 1450);
+    assert.equal(dashboardSummary(index, end).spend, 1450);
+    assert.deepEqual([...spendByCategory(index, null, calc.monthRange(2026, 11))], [['food', 650], ['travel', 800]]);
   });
 
   test('access rejection hides cached data even when the required refresh fails', async () => {
@@ -824,6 +853,34 @@ describe('personal and shared spaces', () => {
     assert.equal(visibleSpaceSnapshot(content, 2), null, 'a known membership change invalidates the previous read');
     assert.equal(visibleSpaceSnapshot({ ...content, staleError: new SpaceAccessError() }, 0), null);
     assert.equal(visibleSpaceSnapshot({ ...content, data: { revision: 2, snapshot }, staleError: null }, 2), snapshot);
+  });
+
+  test('an offline retry after a denied read cannot show or export the cached spaces', async () => {
+    const api = fixture();
+    const controller = new LatestLoadController(() => undefined);
+    let revision = 0;
+    const refresh = (load = api.load) => controller.run(account, async () => ({
+      revision: ++revision,
+      snapshot: await loadSpaceSnapshot(account, { ...api, load }, () => true),
+    }), { ...spaceRefreshOptions, force: true });
+    const view = () => deriveLoadView(controller.getState(), account);
+    const snapshot = () => visibleSpaceSnapshot(view(), 0);
+    const offline = async () => { throw new Error('Offline'); };
+
+    await refresh();
+    assert.equal(snapshot().spaces.length, 5);
+    await refresh(offline);
+    assert.equal(snapshot().spaces.length, 5, 'offline refresh keeps authorized data');
+    await refresh(async () => { throw new SpaceAccessError('Access denied'); });
+    assert.equal(snapshot(), null);
+    assert.equal(controller.getState().data, null, 'discarded rows cannot be used by an export');
+    await refresh(offline);
+    assert.equal(view().kind, 'error');
+    assert.equal(snapshot(), null, 'offline retry leaves all data and export unavailable');
+    await api.leave(account, { p_space_id: away });
+    await refresh();
+    assert.equal(snapshot().spaces.length, 4);
+    assert.equal(visibleSpaceSnapshot(view(), 0).spaces.some((space) => space.id === away), false);
   });
 
   test('a slow authorized read cannot replace a newer result after space access changes', async () => {

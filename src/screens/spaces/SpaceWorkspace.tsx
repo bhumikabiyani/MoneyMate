@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState,
 import { AppState } from 'react-native';
 import { useLatestLoad } from '../../hooks/useLatestLoad';
 import { deriveLoadView, type RunOptions } from '../../utils/latestLoad';
-import { activeSpaceSelection, loadSpaceSnapshot, SpaceAccessError, visibleSpaceSnapshot, type SpaceAdapter, type SpaceRead } from '../../services/spaces';
+import { activeSpaceSelection, loadSpaceSnapshot, SpaceAccessError, spaceRefreshOptions, visibleSpaceSnapshot, type SpaceAdapter, type SpaceRead } from '../../services/spaces';
 import { indexSpaceData } from '../../services/spaceCalculations';
 
 function useWorkspace(accountId: string, adapter: SpaceAdapter, isCurrentAccount: () => boolean) {
@@ -19,7 +19,7 @@ function useWorkspace(accountId: string, adapter: SpaceAdapter, isCurrentAccount
     const revision = ++snapshotVersion.current;
     const snapshot = await loadSpaceSnapshot(accountId, adapter, isCurrentAccount);
     return { revision, snapshot };
-  }, options), [accountId, adapter, isCurrentAccount, run]);
+  }, { ...options, ...spaceRefreshOptions }), [accountId, adapter, isCurrentAccount, run]);
 
   useEffect(() => {
     active.current = true;

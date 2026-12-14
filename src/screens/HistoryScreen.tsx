@@ -36,9 +36,9 @@ export function HistoryScreen() {
   const memberName = (id: string) => id === accountId ? 'You' : index?.profiles.get(id)?.display_name ?? 'Unknown member';
   const hasSavings = scope === null && !hasFilters && !!index?.data.savings.length;
 
-  async function exportCsv() {
+  async function exportCsv(includeSavings: boolean) {
     if (!index || !canExport || exportLock.current || !isCurrentSnapshot()) return;
-    if (!rows.length && !hasSavings) {
+    if (!rows.length && !(includeSavings && hasSavings)) {
       Alert.alert('No data', 'There are no matching transactions to export.');
       return;
     }
@@ -53,7 +53,7 @@ export function HistoryScreen() {
         return;
       }
       uri = `${FileSystem.cacheDirectory}MoneyMate_Export_${Date.now()}.csv`;
-      await FileSystem.writeAsStringAsync(uri, buildSpaceHistoryCsv(index, scope, rows, hasSavings), {
+      await FileSystem.writeAsStringAsync(uri, buildSpaceHistoryCsv(index, scope, rows, includeSavings && hasSavings), {
         encoding: FileSystem.EncodingType.UTF8,
       });
       if (isCurrentSnapshot()) await Sharing.shareAsync(uri, {
@@ -68,6 +68,19 @@ export function HistoryScreen() {
     }
   }
 
+  function chooseExport() {
+    if (!canExport || exportLock.current || !isCurrentSnapshot()) return;
+    if (!hasSavings) {
+      void exportCsv(false);
+      return;
+    }
+    Alert.alert('Export CSV', 'Choose whether to include your private Saved Instead entries in this file.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Transactions only', onPress: () => void exportCsv(false) },
+      { text: 'Include savings', onPress: () => void exportCsv(true) },
+    ]);
+  }
+
   return <View className="flex-1 bg-slate-50">
     <View className="pt-4 pb-3 bg-white border-b border-slate-100">
       <View className="px-6 mb-3 flex-row justify-between items-center">
@@ -75,7 +88,7 @@ export function HistoryScreen() {
           <Text className="text-slate-500 text-xs font-semibold uppercase tracking-wider">Transactions</Text>
           <Text className="text-2xl font-black text-slate-800 tracking-tight">Search &amp; Export</Text>
         </View>
-        <Button title="Export CSV" size="sm" variant="secondary" disabled={!canExport} loading={exporting} onPress={() => void exportCsv()} />
+        <Button title="Export CSV" size="sm" variant="secondary" disabled={!canExport} loading={exporting} onPress={chooseExport} />
       </View>
       <SpaceSwitcher onSwitch={() => setFilters((previous) => ({ ...previous, categoryId: '', payerId: '' }))} />
     </View>

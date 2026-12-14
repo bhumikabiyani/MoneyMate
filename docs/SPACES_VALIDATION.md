@@ -8,8 +8,8 @@ The Android development client exposes **Preview spaces** after the signed-in ac
 | --- | --- |
 | Dashboard | Monthly spending, outstanding balances and personal savings across all of the user's accessible spaces. The space list distinguishes active and archived spaces. |
 | Space Details | The selected space's activity and balances. Balances include former members with historical transactions. Archived spaces remain readable. |
-| History | All accessible spaces or the selected space. Search, category, payer and amount filters apply to displayed activity and the CSV. Account-only savings are included in the unfiltered all-spaces export. |
-| Analytics | The user's splits in the selected space or all accessible spaces, using the current and comparison periods. |
+| History | All accessible spaces or the selected space. Search, category, payer and amount filters apply to displayed activity and the CSV. In an unfiltered all-spaces export, users choose whether to include private savings. |
+| Analytics | The user's splits in the selected space or all accessible spaces, using the current and comparison periods. Date ranges include the full final local calendar day. |
 | Budgets | The account's category limits and its own splits this month across all accessible spaces. |
 
 The fixture adapter mirrors the generated v2 types and the contract for shared-space creation, owner/admin updates and leaving. The workspace checks active membership, verifies the account before and after a load, and discards stale reads. A known access change requires a fresh read before financial data can reappear. The app retains the account gate, native capture lease and notification consent behavior from Issues #8 and #9.
@@ -18,7 +18,7 @@ Issue #12 can inject an authenticated adapter at `SpaceWorkspaceProvider` while 
 
 ## Completed automated checks
 
-- 399 JavaScript tests passed. Ten new spaces tests cover switching, account and membership isolation, owner/admin/member permissions, archive and leave rules, scoped calculations, CSV and stale reads. The import-graph regression still excludes the legacy database modules and screens that depend on them.
+- 402 JavaScript tests passed. Coverage includes switching, account and membership isolation, owner/admin/member permissions, archive and leave rules, scoped calculations, CSV and stale reads. Review regressions verify that an offline retry cannot restore denied data, Analytics includes the last millisecond of the selected and comparison days, and the CSV can exclude private savings. The import-graph regression still excludes the legacy database modules and screens that depend on them.
 - 134 native checks, TypeScript and all 21 Expo Doctor checks passed.
 - Android development and release bundle exports passed. The release bundle excludes the sample records.
 
@@ -28,6 +28,6 @@ Issue #12 can inject an authenticated adapter at `SpaceWorkspaceProvider` while 
 - Exercise shared-space creation, owner and admin rename/kind changes, archive and restore, member leave, and sole-owner leave. Confirm personal-space actions and owner leave with other active members are unavailable. Check that archived history remains readable.
 - After Issue #12 lands, repeat with real authorized roles. Revoke membership from a second approved account while the space is open. Verify that the access check removes that space from the switcher, Details, totals, and CSV. Confirm a failed refresh cannot restore data from a known revocation.
 - Switch Google accounts during a load and while preparing a CSV. Verify that the previous account's spaces, selection, filters and export cannot survive the switch. Confirm the onboarding gate still applies for a fresh account and capture remains scoped to the signed-in account.
-- Open the Android share sheet for a filtered CSV and an all-spaces export. Verify the requested scope, quoted text, settlement rows and savings scope in the receiving app. Repeat after changing space and after leaving a shared space.
+- Open the Android share sheet for a filtered CSV and for both all-spaces export choices. Verify the requested scope, quoted text, settlement rows and private savings choice in the receiving app. Repeat after changing space and after leaving a shared space.
 
 Issue #11 owns membership management, invitations and ownership transfer. Issue #12 owns authoritative Supabase reads and mutations, including pagination, date-scoped batching, transaction writes, and RLS verification. The fixture and automated suites exercise the UI contract. The device and hosted checks remain pending.

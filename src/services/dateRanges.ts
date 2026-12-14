@@ -13,39 +13,20 @@ export function monthRange(year: number, month: number): DateRange {
   };
 }
 
-/**
- * Selected range and comparison range for the Analytics screen, exactly as the
- * screen computed them (local time, end of range at hh:mm:ss = 23:59:59.000).
- * The comparison range is the previous calendar month, or the month before
- * last when "last month" is selected (also for custom ranges, as before).
- */
+/** Analytics uses inclusive local calendar days. Custom dates compare to the previous calendar month. */
 export function getAnalyticsRanges(
   filterType: AnalyticsFilterType,
   customStart: Date,
   customEnd: Date,
   today: Date = new Date()
 ): { range: DateRange; prevRange: DateRange } {
-  let start: Date;
-  let end: Date;
-  if (filterType === 'this_month') {
-    start = new Date(today.getFullYear(), today.getMonth(), 1);
-    end = new Date(today.getFullYear(), today.getMonth() + 1, 0, 23, 59, 59);
-  } else if (filterType === 'last_month') {
-    start = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-    end = new Date(today.getFullYear(), today.getMonth(), 0, 23, 59, 59);
-  } else {
-    start = new Date(customStart.getFullYear(), customStart.getMonth(), customStart.getDate(), 0, 0, 0);
-    end = new Date(customEnd.getFullYear(), customEnd.getMonth(), customEnd.getDate(), 23, 59, 59);
-  }
-
-  let prevStart = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-  let prevEnd = new Date(today.getFullYear(), today.getMonth(), 0, 23, 59, 59);
-  if (filterType === 'last_month') {
-    prevStart = new Date(today.getFullYear(), today.getMonth() - 2, 1);
-    prevEnd = new Date(today.getFullYear(), today.getMonth() - 1, 0, 23, 59, 59);
-  }
-
-  return { range: { start, end }, prevRange: { start: prevStart, end: prevEnd } };
+  const year = today.getFullYear();
+  const month = today.getMonth() - (filterType === 'last_month' ? 1 : 0);
+  const range = filterType === 'custom' ? {
+    start: new Date(customStart.getFullYear(), customStart.getMonth(), customStart.getDate()),
+    end: new Date(new Date(customEnd.getFullYear(), customEnd.getMonth(), customEnd.getDate() + 1).getTime() - 1),
+  } : monthRange(year, month);
+  return { range, prevRange: monthRange(year, month - 1) };
 }
 
 export function toIsoRange(r: DateRange): { startIso: string; endIso: string } {
