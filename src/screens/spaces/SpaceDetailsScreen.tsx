@@ -7,10 +7,13 @@ import { spaceHistory, spaceLedger } from '../../services/spaceCalculations';
 import { spaceKindLabels, spacePermissions } from '../../services/spaces';
 import { SpaceEditor, formatMoney, formatTransactionDate } from './SpaceControls';
 import { useSpaces } from './SpaceWorkspace';
+import { MembersScreen } from '../members/MembersScreen';
+import { LeaveSpaceButton } from '../members/LeaveSpaceButton';
 
 export function SpaceDetailsScreen({ spaceId, onBack }: { spaceId: string; onBack(): void }) {
-  const { accountId, adapter, index, canWrite, mutate, refresh, refreshing } = useSpaces();
+  const { accountId, adapter, index, memberAdapter, canWrite, mutate, refresh, refreshing } = useSpaces();
   const [editing, setEditing] = useState(false);
+  const [showMembers, setShowMembers] = useState(false);
   const [error, setError] = useState('');
   const space = index?.spaces.get(spaceId);
   const ledger = useMemo(() => index && space ? spaceLedger(index, space.id) : null, [index, space]);
@@ -23,9 +26,9 @@ export function SpaceDetailsScreen({ spaceId, onBack }: { spaceId: string; onBac
   const permissions = spacePermissions(space, members, accountId);
   const formerMembers = new Set(members.filter((member) => member.status !== 'active').map((member) => member.user_id));
   const memberName = (id: string) => id === accountId ? 'You' : index.profiles.get(id)?.display_name ?? 'Unknown member';
-  const run = (action: () => Promise<void>, membershipChanged = false) => {
+  const run = (action: () => Promise<void>) => {
     setError('');
-    void mutate(action, { membershipChanged }).catch(() => setError('Could not apply the change. Check your access and try again.'));
+    void mutate(action).catch(() => setError('Could not apply the change. Check your access and try again.'));
   };
 
   return <>
@@ -52,16 +55,9 @@ export function SpaceDetailsScreen({ spaceId, onBack }: { spaceId: string; onBac
               ]);
             }} />
         </View>}
-        {permissions.canLeave && <Button title="Leave space" size="sm" variant="outline" className="self-start mb-3" disabled={!canWrite}
-          onPress={() => Alert.alert('Leave this space?', permissions.soleOwner
-            ? 'You are the only active member. Leaving archives this space and permanently removes your access. You will not be able to restore it.'
-            : 'You will lose access to this space and its activity.', [
-              { text: 'Cancel', style: 'cancel' }, { text: 'Leave', style: 'destructive', onPress: () => run(async () => {
-                await adapter.leave(accountId, { p_space_id: space.id });
-                onBack();
-              }, true) },
-            ])} />}
-        {permissions.ownerMustTransfer && <Text className="text-slate-500 text-xs mb-3">Transfer ownership before leaving this space.</Text>}
+        {space.type === 'shared' && memberAdapter && <Button title="Members" size="sm" variant="outline"
+          className="self-start mb-3" onPress={() => setShowMembers(true)} />}
+        <LeaveSpaceButton space={space} {...permissions} onLeft={onBack} onError={setError} />
         {space.type === 'shared' && <Card variant="outline" className="mb-3">
           <Text className="text-slate-800 font-bold mb-2">Balances</Text>
           {ledger.balances.map((balance) => <View key={balance.user_id} className="flex-row items-center gap-2 mb-2">
@@ -83,6 +79,7 @@ export function SpaceDetailsScreen({ spaceId, onBack }: { spaceId: string; onBac
       </Card>}
       ListEmptyComponent={<Text className="text-slate-500 pb-4">No activity in this space yet.</Text>}
       ListFooterComponent={<View className="h-10" />} />
+    {showMembers && <MembersScreen spaceId={space.id} onClose={() => setShowMembers(false)} onLeft={onBack} />}
     {editing && permissions.canManage && <SpaceEditor space={space} enabled={canWrite} onClose={() => setEditing(false)}
       onSave={(name, kind) => mutate(async () => {
         await adapter.update(accountId, space.id, { name, kind });

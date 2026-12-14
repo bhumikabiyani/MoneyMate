@@ -4,6 +4,7 @@ import { useLatestLoad } from '../../hooks/useLatestLoad';
 import { deriveLoadView, type RunOptions } from '../../utils/latestLoad';
 import { activeSpaceSelection, loadSpaceSnapshot, SpaceAccessError, spaceRefreshOptions, visibleSpaceSnapshot, type SpaceAdapter, type SpaceRead } from '../../services/spaces';
 import { indexSpaceData } from '../../services/spaceCalculations';
+import type { MemberManagementAdapter } from '../../services/invitations';
 
 function useWorkspace(accountId: string, adapter: SpaceAdapter, isCurrentAccount: () => boolean) {
   const { state, run } = useLatestLoad<SpaceRead>();
@@ -20,6 +21,12 @@ function useWorkspace(accountId: string, adapter: SpaceAdapter, isCurrentAccount
     const snapshot = await loadSpaceSnapshot(accountId, adapter, isCurrentAccount);
     return { revision, snapshot };
   }, { ...options, ...spaceRefreshOptions }), [accountId, adapter, isCurrentAccount, run]);
+
+  const refreshAccess = React.useCallback(() => {
+    if (!active.current || !isCurrentAccount()) return Promise.resolve();
+    setMinimumRevision(snapshotVersion.current + 1);
+    return refresh({ force: true });
+  }, [isCurrentAccount, refresh]);
 
   useEffect(() => {
     active.current = true;
@@ -62,13 +69,10 @@ function useWorkspace(accountId: string, adapter: SpaceAdapter, isCurrentAccount
     setMutationPending(true);
     try {
       await action();
-      if (options?.membershipChanged && active.current && isCurrentAccount()) setMinimumRevision(snapshotVersion.current + 1);
-      await refresh({ force: true });
+      if (options?.membershipChanged) await refreshAccess();
+      else await refresh({ force: true });
     } catch (error) {
-      if (error instanceof SpaceAccessError && active.current && isCurrentAccount()) {
-        setMinimumRevision(snapshotVersion.current + 1);
-        await refresh({ force: true });
-      }
+      if (error instanceof SpaceAccessError) await refreshAccess();
       throw error;
     } finally {
       mutating.current = false;
@@ -77,7 +81,7 @@ function useWorkspace(accountId: string, adapter: SpaceAdapter, isCurrentAccount
   }
 
   return {
-    accountId, adapter, index, view, scope, refreshing: state.refreshing, pending: state.pending, refresh, mutate,
+    accountId, adapter, index, view, scope, refreshing: state.refreshing, pending: state.pending, refresh, refreshAccess, mutate,
     canWrite: !!data && view.kind === 'content' && !view.staleError && !state.pending && !mutationPending,
     canExport: !!data && view.kind === 'content' && !view.staleError && !state.pending && !mutationPending,
     select(id: string | null) {
@@ -90,13 +94,13 @@ function useWorkspace(accountId: string, adapter: SpaceAdapter, isCurrentAccount
   };
 }
 
-const SpaceContext = createContext<ReturnType<typeof useWorkspace> | null>(null);
+const SpaceContext = createContext<(ReturnType<typeof useWorkspace> & { memberAdapter?: MemberManagementAdapter }) | null>(null);
 
-export function SpaceWorkspaceProvider({ accountId, adapter, isCurrentAccount, children }: {
-  accountId: string; adapter: SpaceAdapter; isCurrentAccount(): boolean; children: ReactNode;
+export function SpaceWorkspaceProvider({ accountId, adapter, memberAdapter, isCurrentAccount, children }: {
+  accountId: string; adapter: SpaceAdapter; memberAdapter?: MemberManagementAdapter; isCurrentAccount(): boolean; children: ReactNode;
 }) {
   const workspace = useWorkspace(accountId, adapter, isCurrentAccount);
-  return <SpaceContext.Provider value={workspace}>{children}</SpaceContext.Provider>;
+  return <SpaceContext.Provider value={{ ...workspace, memberAdapter }}>{children}</SpaceContext.Provider>;
 }
 
 export function useSpaces() {

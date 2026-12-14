@@ -1,10 +1,12 @@
+import type { MemberManagementAdapter } from './invitations';
+import { createMemberFixtures } from './memberFixtures';
 import {
   SpaceAccessError, spaceKinds, spacePermissions, validateSnapshot, validateSpaceName,
   type Space, type SpaceAdapter, type SpaceKind, type SpaceSnapshot,
 } from './spaces';
 
 /** In-memory sample data. The signed-in ID partitions the fixture without using any account profile data. */
-export function createSpaceFixture(accountId: string, today = new Date()): SpaceAdapter {
+export function createSpaceFixture(accountId: string, today = new Date()): SpaceAdapter & { members: MemberManagementAdapter } {
   const partner = 'sample-riley';
   const third = 'sample-sam';
   const former = 'sample-jamie';
@@ -72,6 +74,8 @@ export function createSpaceFixture(accountId: string, today = new Date()): Space
     budgets: [{ id: 'sample-budget', user_id: accountId, category_id: 'food', monthly_limit: 2500 }],
   };
 
+  const memberFixture = createMemberFixtures(data);
+
   function requireAccount(requester: string) {
     if (requester !== accountId) throw new SpaceAccessError('This workspace belongs to another account.');
   }
@@ -86,6 +90,7 @@ export function createSpaceFixture(accountId: string, today = new Date()): Space
   }
 
   return {
+    members: memberFixture.adapter,
     async load(requester) {
       requireAccount(requester);
       return validateSnapshot(accountId, {
@@ -121,6 +126,7 @@ export function createSpaceFixture(accountId: string, today = new Date()): Space
         ? 'Transfer ownership before leaving this space.' : 'You cannot leave your personal space.');
       const member = data.memberships.find((row) => row.space_id === p_space_id && row.user_id === requester)!;
       member.status = 'left';
+      memberFixture.revokeForSpace(space.id);
       if (permissions.soleOwner) {
         space.is_archived = true;
         space.archived_at = new Date().toISOString();

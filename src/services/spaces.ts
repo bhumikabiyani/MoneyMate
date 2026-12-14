@@ -3,7 +3,7 @@ import type { LoadView, RunOptions } from '../utils/latestLoad';
 
 export type Space = Pick<Tables<'spaces'>, 'id' | 'name' | 'type' | 'kind' | 'is_archived' | 'archived_at'>;
 export type Membership = Pick<Tables<'space_members'>, 'space_id' | 'user_id' | 'role' | 'status'>;
-export type SpaceProfile = Pick<Tables<'profiles'>, 'id' | 'display_name' | 'avatar'>;
+export type SpaceProfile = Pick<Tables<'profiles'>, 'id' | 'display_name' | 'avatar'> & Partial<Pick<Tables<'profiles'>, 'deleted_at'>>;
 export type SpaceExpense = Pick<Tables<'expenses'>, 'id' | 'space_id' | 'category_id' | 'paid_by' | 'amount' | 'date' | 'title' | 'notes'>;
 export type SpaceSplit = Tables<'expense_splits'>;
 export type SpaceSettlement = Pick<Tables<'settlements'>, 'id' | 'space_id' | 'paid_by' | 'paid_to' | 'amount' | 'date' | 'note'>;

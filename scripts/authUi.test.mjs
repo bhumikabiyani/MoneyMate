@@ -196,11 +196,14 @@ describe('v1 screens and data layer are unreachable', () => {
       assert.ok(graph.includes(f), `${f} reachable`);
     }
     assert.ok(graph.includes('src/screens/onboarding/OnboardingScreen.tsx'), 'signed-in onboarding gate is reachable');
-    for (const f of ['spaces/SpacesPreview', 'DashboardScreen', 'HistoryScreen', 'AnalyticsScreen', 'BudgetsScreen', 'spaces/SpaceDetailsScreen']) {
+    for (const f of ['spaces/SpacesPreview', 'DashboardScreen', 'HistoryScreen', 'AnalyticsScreen', 'BudgetsScreen', 'spaces/SpaceDetailsScreen', 'members/MembersScreen']) {
       assert.ok(graph.includes(`src/screens/${f}.tsx`), `${f} reachable through the fixture preview`);
     }
     const onboarding = readFileSync(resolve(ROOT, 'src/screens/onboarding/OnboardingScreen.tsx'), 'utf8');
     assert.match(onboarding, /case 'ready':\s*if \(__DEV__ && showPreview\) \{\s*const \{ SpacesPreview \} = require\('\.\.\/spaces\/SpacesPreview'\)/);
+    assert.match(readFileSync(resolve(ROOT, 'src/navigation/AppNavigator.tsx'), 'utf8'), /<InviteIntentProvider enabled=\{__DEV__\}>/);
+    assert.ok(graph.includes('src/components/invite/InvitationReview.tsx'), 'review is mounted through the development spaces preview');
+    assert.ok(!graph.includes('src/services/remoteMembers.ts'), 'hosted membership adapter is reserved for Issue #12');
   });
 
   test('no v1 screen, v1 query module or push-registration module can be loaded', () => {
