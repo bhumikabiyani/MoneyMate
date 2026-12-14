@@ -18,7 +18,7 @@ Issue #12 can inject an authenticated adapter at `SpaceWorkspaceProvider` while 
 
 ## Completed automated checks
 
-- 402 JavaScript tests passed. Coverage includes switching, account and membership isolation, owner/admin/member permissions, archive and leave rules, scoped calculations, CSV and stale reads. Review regressions verify that an offline retry cannot restore denied data, Analytics includes the last millisecond of the selected and comparison days, and the CSV can exclude private savings. The import-graph regression still excludes the legacy database modules and screens that depend on them.
+- 404 JavaScript tests passed. Coverage includes switching, account and membership isolation, owner/admin/member permissions, archive and leave rules, scoped calculations, CSV and stale reads. Sequential and overlapping offline retries cannot restore denied data, and a late denial leaves newer authorized data visible. Analytics includes the last millisecond of the selected and comparison days, and users can exclude private savings from the CSV. The import-graph regression still excludes the legacy database modules and screens that depend on them.
 - 134 native checks, TypeScript and all 21 Expo Doctor checks passed.
 - Android development and release bundle exports passed. The release bundle excludes the sample records.
 

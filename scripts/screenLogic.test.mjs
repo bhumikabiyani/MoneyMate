@@ -691,6 +691,17 @@ describe('personal and shared spaces', () => {
   const range = calc.monthRange(TODAY.getFullYear(), TODAY.getMonth());
   const previous = calc.monthRange(TODAY.getFullYear(), TODAY.getMonth() - 1);
   const fixture = () => createSpaceFixture(account, TODAY);
+  function setupSpaceReads() {
+    const api = fixture();
+    const controller = new LatestLoadController(() => undefined);
+    let revision = 0;
+    const refresh = (load = api.load) => controller.run(account, async () => ({
+      revision: ++revision,
+      snapshot: await loadSpaceSnapshot(account, { ...api, load }, () => true),
+    }), { ...spaceRefreshOptions, force: true });
+    const view = () => deriveLoadView(controller.getState(), account);
+    return { api, controller, refresh, view, snapshot: () => visibleSpaceSnapshot(view(), 0) };
+  }
 
   test('selection is by space type and membership, independent of the displayed name', async () => {
     const api = fixture();
@@ -856,15 +867,7 @@ describe('personal and shared spaces', () => {
   });
 
   test('an offline retry after a denied read cannot show or export the cached spaces', async () => {
-    const api = fixture();
-    const controller = new LatestLoadController(() => undefined);
-    let revision = 0;
-    const refresh = (load = api.load) => controller.run(account, async () => ({
-      revision: ++revision,
-      snapshot: await loadSpaceSnapshot(account, { ...api, load }, () => true),
-    }), { ...spaceRefreshOptions, force: true });
-    const view = () => deriveLoadView(controller.getState(), account);
-    const snapshot = () => visibleSpaceSnapshot(view(), 0);
+    const { api, controller, refresh, view, snapshot } = setupSpaceReads();
     const offline = async () => { throw new Error('Offline'); };
 
     await refresh();
@@ -881,6 +884,53 @@ describe('personal and shared spaces', () => {
     await refresh();
     assert.equal(snapshot().spaces.length, 4);
     assert.equal(visibleSpaceSnapshot(view(), 0).spaces.some((space) => space.id === away), false);
+  });
+
+  test('an overlapping access denial clears old rows without taking over the pending refresh', async () => {
+    const { api, controller, refresh, view, snapshot } = setupSpaceReads();
+    await refresh();
+    assert.equal(snapshot().spaces.length, 5);
+    const first = deferred();
+    const second = deferred();
+    const denied = refresh(() => first.promise);
+    const pending = refresh(() => second.promise);
+
+    first.reject(new SpaceAccessError('Access denied'));
+    await denied;
+    assert.equal(controller.getState().pendingKey, account);
+    assert.equal(controller.getState().error, null);
+    assert.equal(view().kind, 'loading');
+    assert.equal(snapshot(), null);
+
+    const offline = new Error('Offline');
+    second.reject(offline);
+    await pending;
+    assert.equal(controller.getState().pending, false);
+    assert.deepEqual(view(), { kind: 'error', error: offline });
+    assert.equal(snapshot(), null);
+
+    await api.leave(account, { p_space_id: away });
+    await refresh();
+    assert.equal(snapshot().spaces.length, 4);
+    assert.ok(!snapshot().spaces.some((space) => space.id === away));
+  });
+
+  test('a late denial leaves a newer authorized result visible', async () => {
+    const { api, controller, refresh, view, snapshot } = setupSpaceReads();
+    await refresh();
+    const first = deferred();
+    const denied = refresh(() => first.promise);
+    await api.leave(account, { p_space_id: away });
+    await refresh();
+    const authorized = snapshot();
+    assert.equal(authorized.spaces.length, 4);
+
+    first.reject(new SpaceAccessError('Access denied'));
+    await denied;
+    assert.equal(snapshot(), authorized);
+    assert.equal(view().kind, 'content');
+    assert.equal(controller.getState().error, null);
+    assert.equal(controller.getState().pending, false);
   });
 
   test('a slow authorized read cannot replace a newer result after space access changes', async () => {
