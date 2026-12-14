@@ -90,7 +90,7 @@ function useWorkspace(accountId: string, adapter: SpaceAdapter, isCurrentAccount
       snapshotRef.current = { data, scope: id };
       setSelection(id);
     },
-    isCurrentSnapshot,
+    isCurrentAccount, isCurrentSnapshot,
   };
 }
 

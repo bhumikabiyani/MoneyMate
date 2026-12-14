@@ -30,7 +30,7 @@ export function InvitationReview({ accountId, intent, adapter, canContinue, onCl
     </>}
     {state.status === 'review' && <>
       <Text className="text-slate-800 text-xl font-bold">{state.preview.space_name}</Text>
-      <Text className="text-slate-600 mb-3">{spaceKindLabels[state.preview.space_kind]} · {state.preview.member_count}
+      <Text className="text-slate-600 mb-3">{state.preview.space_kind === null ? 'Shared space' : spaceKindLabels[state.preview.space_kind]} · {state.preview.member_count}
         {' '}{state.preview.member_count === 1 ? 'member' : 'members'}</Text>
       <View className="flex-row items-center gap-3 mb-3">
         <Avatar name={state.preview.invited_by.display_name ?? 'Member'} emoji={state.preview.invited_by.avatar ?? undefined} size="sm" />

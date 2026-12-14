@@ -21,9 +21,11 @@ The hosted adapter is typed against the generated RPCs and validates the Edge Fu
 
 Creation cannot be retried automatically after an uncertain response. The pending list is refreshed so the inviter can revoke an unshared invitation before creating another. An uncertain acceptance can be retried explicitly with the same single-use credential. An already-used reply after a timeout does not by itself prove which account accepted the invitation, so the UI asks the user to check their refreshed spaces.
 
+The members screen revalidates pending invitations after each workspace refresh and immediately before sharing. A delayed creation response stays in the same authorized panel until a fresh pending list verifies it. Revoked invitations lose their share controls, and an unavailable pending list keeps credentials hidden. Invitation previews show “Shared space” when the backend kind is null.
+
 ## Automated verification
 
-- All 423 JavaScript tests passed. The 19 new tests cover the member permission matrix, preview and acceptance, single-use handling, stale authentication and link responses, retries, RPC and Edge Function payloads, and pagination.
+- All 427 JavaScript tests passed. The 23 Issue #11 tests cover role permissions, preview and acceptance, single-use handling, overlapping workspace refreshes, share suppression after revocation or access loss, nullable space kinds, stale authentication, retries, RPC and Edge Function payloads, and pagination.
 - TypeScript, 134 native authentication and Inbox checks, all 21 Expo Doctor checks, and Android development and release bundle exports passed. The release bundle scan found neither the fixture records nor the invitation preview UI or hosted Edge Function adapter.
 - Legacy import-graph checks keep the legacy database services and the unactivated hosted membership adapter out of the app entry tree.
 

@@ -15,7 +15,7 @@ const roles: Record<Membership['role'], string> = { member: 'Member', admin: 'Ad
 const statuses: Record<Membership['status'], string> = { active: 'Active', left: 'Left', removed: 'Removed' };
 
 export function MembersScreen({ spaceId, onClose, onLeft }: { spaceId: string; onClose(): void; onLeft(): void }) {
-  const { accountId, index, memberAdapter, canWrite, isCurrentSnapshot, mutate, refreshAccess } = useSpaces();
+  const { accountId, index, view, memberAdapter, canWrite, isCurrentAccount, isCurrentSnapshot, mutate, refreshAccess } = useSpaces();
   const [error, setError] = useState('');
   const space = index?.spaces.get(spaceId);
   if (!index || !space || !memberAdapter) return null;
@@ -76,9 +76,10 @@ export function MembersScreen({ spaceId, onClose, onLeft }: { spaceId: string; o
       </Card>;
     })}
     <LeaveSpaceButton space={space} {...permissions} onLeft={onLeft} onError={setError} />
-    {(permissions.role === 'owner' || permissions.role === 'admin') && <SpaceInvitations key={permissions.role}
+    {(permissions.role === 'owner' || permissions.role === 'admin') && <SpaceInvitations key={JSON.stringify([accountId, spaceId, permissions.role])}
       accountId={accountId} spaceId={spaceId} role={permissions.role} adapter={memberAdapter}
+      workspaceRevision={view.kind === 'content' ? view.data.revision : null}
       canInvite={permissions.canInvite} canInviteAdmin={permissions.canInviteAdmin} enabled={canWrite}
-      isCurrentSnapshot={isCurrentSnapshot} onAccessChanged={refreshAccess} />}
+      isCurrentAccount={isCurrentAccount} isCurrentSnapshot={isCurrentSnapshot} onAccessChanged={refreshAccess} />}
   </Modal>;
 }

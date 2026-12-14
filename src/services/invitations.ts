@@ -6,7 +6,7 @@ export type InviteRole = 'member' | 'admin';
 export type InviteCredential = { token: string; code?: never } | { code: string; token?: never };
 export type InvitePreview = {
   space_name: string;
-  space_kind: SpaceKind;
+  space_kind: SpaceKind | null;
   invited_by: { display_name: string | null; avatar: string | null };
   role: InviteRole;
   member_count: number;

@@ -82,8 +82,8 @@ export function createRemoteMembers(client: SupabaseClient<Database>, isCurrentA
     },
     async previewInvite(accountId, credential) {
       return invoke(accountId, 'invite-preview', credentialBody(credential), (row): InvitePreview => {
-        const kind = spaceKinds.find((kind) => kind === row.space_kind);
-        if (typeof row.space_name !== 'string' || !kind || !isInviteRole(row.role) ||
+        const kind = row.space_kind === null ? null : spaceKinds.find((kind) => kind === row.space_kind);
+        if (typeof row.space_name !== 'string' || kind === undefined || !isInviteRole(row.role) ||
           !isDate(row.expires_at) || typeof row.member_count !== 'number' || !Number.isSafeInteger(row.member_count) ||
           row.member_count < 1 || !isObject(row.invited_by) || !isNullableText(row.invited_by.display_name) ||
           !isNullableText(row.invited_by.avatar)) throw new InvitationError('unavailable');

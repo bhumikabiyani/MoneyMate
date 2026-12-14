@@ -68,7 +68,7 @@ export function createMemberFixtures(data: SpaceSnapshot, now = Date.now): {
     const invitation = rows.find((row) => token !== undefined ? row.token === token : row.code === code);
     if (!invitation) throw new InvitationError('invitation_invalid');
     const space = data.spaces.find((space) => space.id === invitation.spaceId)!;
-    if (space.is_archived || !space.kind) throw new InvitationError('space_archived');
+    if (space.is_archived) throw new InvitationError('space_archived');
     if (invitation.status === 'used') throw new InvitationError('invitation_used');
     if (invitation.status === 'revoked' || !eligible(invitation)) throw new InvitationError('invitation_revoked');
     if (Date.parse(invitation.expires_at) <= now()) throw new InvitationError('invitation_expired');

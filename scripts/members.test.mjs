@@ -7,6 +7,7 @@ import { InvitationError, invitationError, invitationErrorMessage, normalizeInvi
 import { memberName, memberPermissions } from '../src/services/memberPermissions.ts';
 import { createSpaceFixture } from '../src/services/spaceFixtures.ts';
 import { createRemoteMembers } from '../src/services/remoteMembers.ts';
+import { invitationShareStatus, sharePendingInvitation } from '../src/services/invitationSharing.ts';
 
 const account = 'fixture-account';
 const other = 'other-account';
@@ -150,6 +151,78 @@ describe('invitation fixtures', () => {
     await assert.rejects(members.listInvites(account, { p_space_id: house }), codeIs('not_member'));
     await assert.rejects(members.revokeInvite(account, { invitation_id: memberInvite.invitation_id }), codeIs('invitation_invalid'));
     assert.ok(!(await workspace.load(account)).spaces.some((row) => row.id === house));
+  });
+});
+
+describe('invitation sharing verification', () => {
+  test('after a workspace refresh, a revoked invitation is hidden and cannot open the native share sheet', async () => {
+    const workspace = createSpaceFixture(account);
+    const { members } = workspace;
+    const invitation = await members.createInvite(account, { space_id: house, role: 'member' });
+    const created = { invitation, role: 'member', verifyFrom: 1 };
+    const pending = () => members.listInvites(account, { p_space_id: house });
+    assert.equal(invitationShareStatus(created, { sequence: 1, rows: await pending() }), 'pending');
+
+    await members.revokeInvite(account, { invitation_id: invitation.invitation_id });
+    await workspace.load(account);
+    const refreshed = { sequence: 2, rows: await pending() };
+    const opens = [];
+    assert.equal(invitationShareStatus(created, refreshed), 'missing');
+    assert.equal(await sharePendingInvitation(created, {
+      isAuthorized: () => true,
+      verifyPending: async () => refreshed,
+      share: async (message) => opens.push(message),
+    }), 'missing');
+    assert.deepEqual(opens, []);
+  });
+
+  test('a same-scope workspace refresh during creation can verify and share the delayed receipt', async () => {
+    const workspace = createSpaceFixture(account);
+    const { members } = workspace;
+    const response = deferred();
+    const pending = () => members.listInvites(account, { p_space_id: house });
+    const creating = members.createInvite(account, { space_id: house, role: 'member' }).then(async (receipt) => {
+      await response.promise;
+      return { invitation: receipt, role: 'member', verifyFrom: 2 };
+    });
+    await workspace.load(account);
+    const beforeReceipt = { sequence: 1, rows: await pending() };
+    response.resolve();
+    const created = await creating;
+    const opens = [];
+    assert.equal(invitationShareStatus(created, beforeReceipt), 'unverified');
+    assert.equal(invitationShareStatus(created, null), 'unverified');
+    await sharePendingInvitation(created, {
+      isAuthorized: () => true,
+      verifyPending: async () => null,
+      share: async (message) => opens.push(message),
+    });
+    assert.equal(opens.length, 0);
+    await sharePendingInvitation(created, {
+      isAuthorized: () => true,
+      verifyPending: async () => ({ sequence: 2, rows: await pending() }),
+      share: async (message) => opens.push(message),
+    });
+    assert.equal(opens.length, 1);
+    assert.ok(opens[0].includes(created.invitation.link));
+  });
+
+  test('authorization lost during verification prevents native sharing', async () => {
+    const { members } = createSpaceFixture(account);
+    const invitation = await members.createInvite(account, { space_id: house, role: 'member' });
+    const proof = { sequence: 1, rows: await members.listInvites(account, { p_space_id: house }) };
+    const waiting = deferred();
+    let authorized = true;
+    let opens = 0;
+    const sharing = sharePendingInvitation({ invitation, role: 'member', verifyFrom: 1 }, {
+      isAuthorized: () => authorized,
+      verifyPending: () => waiting.promise,
+      share: async () => { opens++; },
+    });
+    authorized = false;
+    waiting.resolve(proof);
+    await sharing;
+    assert.equal(opens, 0);
   });
 });
 
@@ -345,6 +418,16 @@ describe('hosted adapter wire contract', () => {
     assert.equal(invitationError('MM003').code, 'forbidden_role');
     assert.equal(invitationError(null, 401).code, 'not_authenticated');
     assert.ok(!invitationErrorMessage(new Error(link)).includes(token));
+  });
+
+  test('accepts a null space kind in preview while rejecting unknown or missing kinds', async () => {
+    let data = { ...preview, space_kind: null };
+    const adapter = createRemoteMembers(clientWith({ async invoke() { return { data, error: null }; } }), () => true);
+    assert.deepEqual(await adapter.previewInvite(account, entry), data);
+    data = { ...preview, space_kind: 'unknown' };
+    await assert.rejects(adapter.previewInvite(account, entry), codeIs('unavailable'));
+    delete data.space_kind;
+    await assert.rejects(adapter.previewInvite(account, entry), codeIs('unavailable'));
   });
 
   test('pending invites page in order and return each invitation once', async () => {
