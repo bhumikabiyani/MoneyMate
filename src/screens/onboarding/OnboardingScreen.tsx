@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -116,9 +116,16 @@ export function OnboardingScreen() {
 
 function AccountOnboarding({ accountId, signOut }: { accountId: string; signOut(): void }) {
   const { state, flow, notificationAccessAvailable } = useOnboarding(accountId);
+  const [showPreview, setShowPreview] = useState(false);
+  const openPreview = useCallback(() => setShowPreview(true), []);
+  const closePreview = useCallback(() => setShowPreview(false), []);
   switch (state.status) {
     case 'ready':
-      return <AccountScreen />;
+      if (__DEV__ && showPreview) {
+        const { SpacesPreview } = require('../spaces/SpacesPreview') as typeof import('../spaces/SpacesPreview');
+        return <SpacesPreview accountId={accountId} onExit={closePreview} />;
+      }
+      return <AccountScreen onOpenSpaces={__DEV__ ? openPreview : undefined} />;
     case 'loading':
       return (
         <OnboardingLayout title="Loading your profile">

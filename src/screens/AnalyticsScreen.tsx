@@ -1,26 +1,20 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   View,
   Text,
   ScrollView,
-  TouchableOpacity,
-  ActivityIndicator,
-  Dimensions
+  TouchableOpacity
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
-import { useUser } from '../hooks/useUser';
-import { DBService } from '../services/db';
-import { Group } from '../types';
 import { Card } from '../components/Card';
 import { DatePicker } from '../components/DatePicker';
 import { Modal } from '../components/Modal';
 import { Button } from '../components/Button';
-import { useIsFocused } from '@react-navigation/native';
-import { LoadErrorCard, StaleDataBanner } from '../components/LoadError';
-import { useLatestLoad } from '../hooks/useLatestLoad';
-import { dataForPrefix, deriveLoadView } from '../utils/latestLoad';
-import { AnalyticsData, fetchAnalyticsData } from '../services/screenData';
+import { useSpaces } from './spaces/SpaceWorkspace';
+import { SpaceLoadContent, SpaceSwitcher } from './spaces/SpaceControls';
+import { analyticsSummary } from '../services/spaceCalculations';
+import { getAnalyticsRanges } from '../services/dateRanges';
 
 const CATEGORY_COLORS: Record<string, string> = {
   food: '#F59E0B',           // Amber
@@ -46,62 +40,23 @@ const getCategoryColor = (id: string, index: number) => {
 };
 
 export const AnalyticsScreen: React.FC = () => {
-  const { user } = useUser();
-  const isFocused = useIsFocused();
-
-  // Filters state
+  const { index, scope } = useSpaces();
   const [filterType, setFilterType] = useState<'this_month' | 'last_month' | 'custom'>('this_month');
   const [customStart, setCustomStart] = useState(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [customEnd, setCustomEnd] = useState(new Date());
   const [customFilterModalVisible, setCustomFilterModalVisible] = useState(false);
-  const [selectedGroupId, setSelectedGroupId] = useState<string>('all');
-
-  // Data
-  const { state: loadState, run } = useLatestLoad<AnalyticsData>();
-  const userId = user?.id;
   const today = new Date();
-  const periodKey =
-    filterType === 'custom'
-      ? `${customStart.toDateString()}..${customEnd.toDateString()}`
-      : `${today.getFullYear()}-${today.getMonth()}`; // re-keys when the month rolls over
-  const loadKey = `analytics:${userId ?? ''}:${filterType}:${periodKey}:${selectedGroupId}`;
-
-  const loadAnalyticsData = useCallback(
-    (force = false) => {
-      if (!userId) return Promise.resolve();
-      return run(
-        loadKey,
-        () =>
-          fetchAnalyticsData({
-            userId,
-            filterType,
-            customStart,
-            customEnd,
-            selectedGroupId,
-            colorFor: getCategoryColor,
-          }),
-        { force }
-      );
-    },
-    // loadKey captures every input of the fetch
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [loadKey, run]
-  );
-
-  useEffect(() => {
-    if (userId && isFocused) {
-      loadAnalyticsData();
-    }
-  }, [userId, isFocused, loadAnalyticsData]);
-
-  const view = deriveLoadView(loadState, loadKey);
-  const summary = view.kind === 'content' ? view.data.summary : null;
+  const year = today.getFullYear();
+  const month = today.getMonth();
+  const summary = useMemo(() => {
+    if (!index) return null;
+    const { range, prevRange } = getAnalyticsRanges(filterType, customStart, customEnd, new Date(year, month, 1));
+    return analyticsSummary(index, scope, range, prevRange, getCategoryColor);
+  }, [index, scope, filterType, customStart, customEnd, year, month]);
   const totalSpend = summary?.totalSpend ?? 0;
   const prevMonthSpend = summary?.prevMonthSpend ?? 0;
   const highestCategory = summary?.highestCategory ?? null;
   const chartData = summary?.chartData ?? [];
-  // Group chips keep showing this user's last loaded groups while another filter loads
-  const userGroups: Group[] = dataForPrefix(loadState, `analytics:${userId ?? ''}:`)?.groups ?? [];
 
   const getMonthlyComparisonText = () => {
     if (totalSpend === 0 && prevMonthSpend === 0) return 'No spending data available';
@@ -133,33 +88,15 @@ export const AnalyticsScreen: React.FC = () => {
   let cumulativePercentage = 0;
 
   return (
-    <SafeAreaView className="flex-1 bg-slate-50">
-      {/* Header with Group Chips */}
+    <SafeAreaView edges={[]} className="flex-1 bg-slate-50">
+      {/* Header with space switcher */}
       <View className="pt-4 pb-3 bg-white border-b border-slate-100">
         <View className="px-6 mb-3">
           <Text className="text-slate-500 text-xs font-semibold uppercase tracking-wider">Analytics</Text>
           <Text className="text-2xl font-black text-slate-800 tracking-tight">Category Spending</Text>
         </View>
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} className="px-6 pb-2" contentContainerStyle={{ paddingRight: 40 }}>
-          <TouchableOpacity
-            onPress={() => setSelectedGroupId('all')}
-            className={`mr-2 px-4 py-1.5 rounded-full border ${selectedGroupId === 'all' ? 'bg-slate-800 border-slate-800' : 'bg-white border-slate-200'}`}
-          >
-            <Text className={`text-xs font-bold ${selectedGroupId === 'all' ? 'text-white' : 'text-slate-600'}`}>All Groups</Text>
-          </TouchableOpacity>
-          {userGroups.map((group) => (
-            <TouchableOpacity
-              key={group.id}
-              onPress={() => setSelectedGroupId(group.id)}
-              className={`mr-2 px-4 py-1.5 rounded-full border ${selectedGroupId === group.id ? 'bg-slate-800 border-slate-800' : 'bg-white border-slate-200'}`}
-            >
-              <Text className={`text-xs font-bold ${selectedGroupId === group.id ? 'text-white' : 'text-slate-600'}`}>
-                {group.name}{group.is_archived ? ' (Archived)' : ''}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
+        <SpaceSwitcher />
       </View>
 
       {/* Date Filter selector tabs */}
@@ -201,21 +138,8 @@ export const AnalyticsScreen: React.FC = () => {
         </TouchableOpacity>
       </View>
 
-      {view.kind === 'loading' ? (
-        <View className="flex-1 justify-center items-center">
-          <ActivityIndicator size="large" color="#22c55e" />
-        </View>
-      ) : view.kind === 'error' ? (
-        <View className="flex-grow px-5 pt-4">
-          <LoadErrorCard
-            title="Couldn't load your analytics"
-            error={view.error}
-            onRetry={() => loadAnalyticsData(true)}
-          />
-        </View>
-      ) : (
+      <SpaceLoadContent title="Couldn't load your analytics">
         <ScrollView showsVerticalScrollIndicator={false} className="flex-grow px-5 pt-4">
-          {view.staleError != null && <StaleDataBanner onRetry={() => loadAnalyticsData(true)} />}
 
           {/* SVG Donut Chart */}
           {chartData.length === 0 ? (
@@ -327,7 +251,7 @@ export const AnalyticsScreen: React.FC = () => {
           
           <View className="h-10" />
         </ScrollView>
-      )}
+      </SpaceLoadContent>
 
       {/* CUSTOM RANGE PICKER MODAL */}
       <Modal

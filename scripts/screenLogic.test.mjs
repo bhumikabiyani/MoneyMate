@@ -657,3 +657,188 @@ describe('identity and context isolation', () => {
     assert.equal(screenData.resolveGroupParamAction('error', null), 'wait');
   });
 });
+
+// ------------------------------------------------------------------
+// Issue #10. The signed-in development workspace uses these v2 fixtures and selectors.
+const { createSpaceFixture } = await import('../src/services/spaceFixtures.ts');
+const { activeSpaceSelection, loadSpaceSnapshot, spacePermissions, validateSnapshot, visibleSpaceSnapshot, SpaceAccessError } = await import('../src/services/spaces.ts');
+const { analyticsSummary, buildSpaceHistoryCsv, dashboardSummary, indexSpaceData, spaceHistory, spaceLedger, spendByCategory } =
+  await import('../src/services/spaceCalculations.ts');
+
+describe('personal and shared spaces', () => {
+  const account = 'space-test-account';
+  const other = 'other-space-account';
+  const personalId = 'sample-personal';
+  const house = 'sample-household';
+  const away = 'sample-trip';
+  const friends = 'sample-friends';
+  const old = 'sample-archived';
+  const range = calc.monthRange(TODAY.getFullYear(), TODAY.getMonth());
+  const previous = calc.monthRange(TODAY.getFullYear(), TODAY.getMonth() - 1);
+  const fixture = () => createSpaceFixture(account, TODAY);
+
+  test('selection is by space type and membership, independent of the displayed name', async () => {
+    const api = fixture();
+    const portfolio = await api.load(account);
+    assert.equal(activeSpaceSelection(portfolio.spaces, house).id, house);
+    assert.equal(activeSpaceSelection(portfolio.spaces, away).id, away);
+    assert.equal(activeSpaceSelection(portfolio.spaces, 'missing').id, personalId);
+    await api.update(account, house, { name: 'Personal' });
+    const renamed = await api.load(account);
+    assert.equal(renamed.spaces.find((row) => row.id === house).type, 'shared');
+    assert.equal(activeSpaceSelection(renamed.spaces, 'missing').id, personalId);
+    assert.throws(() => validateSnapshot(account, { ...renamed, spaces: renamed.spaces.filter((row) => row.id !== personalId) }), SpaceAccessError);
+  });
+
+  test('creation adds only a shared space and one active owner', async () => {
+    const api = fixture();
+    const before = await api.load(account);
+    const created = await api.create(account, { p_name: '  Shared expenses  ', p_kind: 'roommates' });
+    assert.equal(created.name, 'Shared expenses');
+    assert.equal(created.type, 'shared');
+    assert.equal(created.kind, 'roommates');
+    const after = await api.load(account);
+    assert.deepEqual(after.spaces.filter((row) => row.type === 'personal'), before.spaces.filter((row) => row.type === 'personal'));
+    assert.deepEqual(after.memberships.filter((row) => row.space_id === created.id), [
+      { space_id: created.id, user_id: account, role: 'owner', status: 'active' },
+    ]);
+    await assert.rejects(api.create(account, { p_name: '🙂'.repeat(61), p_kind: 'family' }));
+    await api.create(account, { p_name: '🙂'.repeat(60), p_kind: 'family' });
+  });
+
+  test('owner and admin can rename, change kind, archive and restore, while personal and member operations are rejected', async () => {
+    const api = fixture();
+    const data = await api.load(account);
+    const permissions = (id) => spacePermissions(data.spaces.find((row) => row.id === id), data.memberships, account);
+    assert.equal(permissions(house).canManage, true);
+    assert.equal(permissions(away).canManage, true);
+    assert.equal(permissions(friends).canManage, false);
+    assert.equal(permissions(old).readOnly, true);
+    assert.equal(permissions(personalId).canManage, false);
+    for (const id of [personalId, friends]) {
+      await assert.rejects(api.update(account, id, { name: 'Invalid' }), SpaceAccessError);
+      await assert.rejects(api.update(account, id, { archived_at: TODAY.toISOString() }), SpaceAccessError);
+    }
+    for (const id of [house, away]) {
+      await api.update(account, id, { name: 'Updated', kind: 'other', archived_at: TODAY.toISOString() });
+      const archivedData = await api.load(account);
+      const row = archivedData.spaces.find((space) => space.id === id);
+      assert.equal(row.kind, 'other');
+      assert.equal(row.name, 'Updated');
+      assert.equal(row.is_archived, true);
+      assert.equal(spacePermissions(row, archivedData.memberships, account).readOnly, true);
+      assert.ok(spaceHistory(indexSpaceData(archivedData), id).length, 'archive preserves read access');
+      await api.update(account, id, { archived_at: null });
+      assert.equal((await api.load(account)).spaces.find((space) => space.id === id).is_archived, false);
+    }
+  });
+
+  test('leaving follows ownership rules and removes the departed space from every scope', async () => {
+    const api = fixture();
+    await assert.rejects(api.leave(account, { p_space_id: personalId }), /personal space/);
+    await assert.rejects(api.leave(account, { p_space_id: house }), /Transfer ownership/);
+    await api.leave(account, { p_space_id: away });
+    await api.leave(account, { p_space_id: friends });
+    await api.leave(account, { p_space_id: old }); // sole owner, already archived
+    const solo = await api.create(account, { p_name: 'Solo test', p_kind: 'other' });
+    await api.leave(account, { p_space_id: solo.id });
+    const data = await api.load(account);
+    assert.deepEqual(data.spaces.map((space) => space.id), [personalId, house]);
+    assert.equal(activeSpaceSelection(data.spaces, away).id, personalId);
+    assert.ok(data.expenses.every((row) => row.space_id !== away));
+    assert.equal(spaceHistory(indexSpaceData(data), away).length, 0);
+    await assert.rejects(api.update(account, solo.id, { archived_at: null }), SpaceAccessError);
+  });
+
+  test('fixtures are isolated per signed-in account and authorization is rechecked after an in-flight read', async () => {
+    const api = fixture();
+    const otherApi = createSpaceFixture(other, TODAY);
+    await api.create(account, { p_name: 'First account only', p_kind: 'other' });
+    await assert.rejects(api.load(other), SpaceAccessError);
+    await assert.rejects(api.create(other, { p_name: 'No access', p_kind: 'other' }), SpaceAccessError);
+    assert.ok(!(await otherApi.load(other)).spaces.some((space) => space.name === 'First account only'));
+    assert.throws(() => validateSnapshot(account, { accountId: other }), SpaceAccessError);
+    let current = account;
+    const pending = deferred();
+    const load = loadSpaceSnapshot(account, { ...api, load: () => pending.promise }, () => current === account);
+    current = other;
+    pending.resolve(await api.load(account));
+    await assert.rejects(load, SpaceAccessError);
+  });
+
+  test('revocation strips stale rows, splits and custom metadata before calculating or exporting', async () => {
+    const original = await fixture().load(account);
+    original.categories.push({ id: 'house-only', name: 'Household private category', space_id: house, icon: '!' });
+    original.memberships = original.memberships.map((member) => member.space_id === house && member.user_id === account
+      ? { ...member, status: 'removed' } : member);
+    const data = validateSnapshot(account, original);
+    assert.ok(!data.spaces.some((space) => space.id === house));
+    for (const rows of [data.memberships, data.splits, data.expenses, data.settlements, data.categories]) {
+      assert.ok(rows.every((row) => row.space_id !== house));
+    }
+    const trusted = indexSpaceData(data);
+    const staleRows = spaceHistory(indexSpaceData(original), house);
+    assert.equal(spendByCategory(trusted, house, range).size, 0);
+    assert.equal(spaceHistory(trusted, house).length, 0);
+    assert.doesNotMatch(buildSpaceHistoryCsv(trusted, null, staleRows, false), /Groceries|Settlement|Household/);
+  });
+
+  test('dashboard, budgets and analytics count only my v2 splits and preserve former-member balances', async () => {
+    const api = fixture();
+    const data = await api.load(account);
+    const index = indexSpaceData(data);
+    assert.deepEqual([...spendByCategory(index, null, range)], [['food', 650], ['travel', 800]]);
+    const { balances, ...summary } = dashboardSummary(index, TODAY);
+    assert.deepEqual(summary, { spend: 1450, owe: 350, owed: 800, saved: 180 });
+    assert.equal(balances.get(house), -350);
+    assert.equal(balances.has(personalId), false);
+    assert.equal(analyticsSummary(index, personalId, range, previous, () => '#000').totalSpend, 250);
+    assert.equal(analyticsSummary(index, house, range, previous, () => '#000').totalSpend, 400);
+    assert.equal(analyticsSummary(index, old, range, previous, () => '#000').prevMonthSpend, 500);
+    assert.equal(spaceLedger(index, house).balances.find((balance) => balance.name === 'Jamie').net_balance, -100);
+    await api.saveBudget(account, { category_id: 'food', monthly_limit: 2200 });
+    assert.deepEqual((await api.load(account)).budgets, [{ id: 'sample-budget', user_id: account, category_id: 'food', monthly_limit: 2200 }]);
+    await assert.rejects(api.saveBudget(account, { category_id: 'food', monthly_limit: Infinity }));
+  });
+
+  test('history and CSV use the same scope and filters, with escaped text and account-only savings', async () => {
+    const data = await fixture().load(account);
+    data.expenses.find((row) => row.id === 'groceries').title = '="Groceries", weekly';
+    const index = indexSpaceData(data);
+    const rows = spaceHistory(index, house);
+    assert.deepEqual(rows.map((entry) => entry.kind).sort(), ['expense', 'settlement']);
+    const csv = buildSpaceHistoryCsv(index, house, spaceHistory(index, null), true);
+    assert.match(csv, /"'=""Groceries"", weekly"/);
+    assert.match(csv, /"Settlement","Household"/);
+    assert.doesNotMatch(csv, /Lunch|Train tickets|coffee/);
+    const filtered = spaceHistory(index, house, { search: 'groceries', categoryId: 'food', payerId: '', min: '1000', max: '1500' });
+    assert.equal(filtered.length, 1);
+    assert.doesNotMatch(buildSpaceHistoryCsv(index, house, filtered, false), /"Settlement","Household"/);
+    assert.match(buildSpaceHistoryCsv(index, null, spaceHistory(index, null), true), /Made coffee at home/);
+  });
+
+  test('access rejection hides cached data even when the required refresh fails', async () => {
+    const snapshot = await fixture().load(account);
+    const content = { kind: 'content', data: { revision: 1, snapshot }, staleError: new Error('Offline') };
+    assert.equal(visibleSpaceSnapshot(content, 0), snapshot, 'ordinary refresh failures preserve current data');
+    assert.equal(visibleSpaceSnapshot(content, 2), null, 'a known membership change invalidates the previous read');
+    assert.equal(visibleSpaceSnapshot({ ...content, staleError: new SpaceAccessError() }, 0), null);
+    assert.equal(visibleSpaceSnapshot({ ...content, data: { revision: 2, snapshot }, staleError: null }, 2), snapshot);
+  });
+
+  test('a slow authorized read cannot replace a newer result after space access changes', async () => {
+    const api = fixture();
+    const first = deferred();
+    const controller = new LatestLoadController(() => undefined);
+    const original = await api.load(account);
+    const slow = controller.run(account, () => loadSpaceSnapshot(account, { ...api, load: () => first.promise }, () => true));
+    await api.leave(account, { p_space_id: away });
+    await controller.run(account, () => loadSpaceSnapshot(account, api, () => true), { force: true });
+    first.resolve(original);
+    await slow;
+    const view = deriveLoadView(controller.getState(), account);
+    assert.equal(view.kind, 'content');
+    assert.equal(view.data.spaces.some((space) => space.id === away), false);
+    assert.deepEqual(spaceHistory(indexSpaceData(view.data), away), []);
+  });
+});

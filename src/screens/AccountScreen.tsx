@@ -3,6 +3,7 @@ import { View, Text, Alert, Pressable, ActivityIndicator, StyleSheet } from 'rea
 import { useAuth } from '../hooks/useAuth';
 import { authTheme } from '../theme/authTheme';
 import { AuthCard, AuthLayout, Banner, styles as shared } from './auth/AuthLayout';
+import { OnboardingAction } from '../components/onboarding/OnboardingControls';
 import { signInErrorMessage } from './auth/signInController';
 
 const { colors, radius, type } = authTheme;
@@ -12,7 +13,7 @@ const { colors, radius, type } = authTheme;
  * data layer (#12) land. Shows the account and offers sign-out; it loads no
  * financial data and mounts none of the v1 screens.
  */
-export const AccountScreen: React.FC = () => {
+export const AccountScreen: React.FC<{ onOpenSpaces?: () => void }> = ({ onOpenSpaces }) => {
   const { state, signOut } = useAuth();
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,6 +64,8 @@ export const AccountScreen: React.FC = () => {
         <Text style={shared.title}>Your spaces are on the way</Text>
         <Text style={shared.body}>Personal and shared spaces, budgets and history will appear here in the next update.</Text>
       </AuthCard>
+
+      {__DEV__ && onOpenSpaces && <OnboardingAction label="Preview spaces" onPress={onOpenSpaces} />}
 
       <View style={{ flex: 1 }} />
       <Pressable

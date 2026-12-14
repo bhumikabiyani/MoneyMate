@@ -18,10 +18,8 @@ import { authTheme } from '../theme/authTheme';
  * - signed in: only authenticated screens exist, keyed by user id so an account
  *   change remounts everything.
  *
- * The v1 (device-id) financial screens, their deep links and push-notification
- * taps are intentionally NOT imported or mounted: they read the v1 data layer.
- * They stay in src/screens for porting to schema v2 (#12). Push registration
- * stays off until the push_tokens table exists.
+ * The post-onboarding development preview uses a fixture adapter. Legacy
+ * financial data, its deep links, and push registration stay outside this tree.
  */
 
 // Temporary midnight-blue navigation theme (no white flashes between screens).
