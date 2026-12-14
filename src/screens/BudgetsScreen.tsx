@@ -1,112 +1,79 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   View,
   Text,
   ScrollView,
   TouchableOpacity,
-  ActivityIndicator,
-  Alert
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useUser } from '../hooks/useUser';
-import { DBService } from '../services/db';
 
 import { Card } from '../components/Card';
 import { Button } from '../components/Button';
-import { Input } from '../components/Input';
 import { Modal } from '../components/Modal';
 import { AmountInput } from '../components/AmountInput';
 import { CategorySelector } from '../components/CategorySelector';
-import { useIsFocused } from '@react-navigation/native';
-import { LoadErrorCard, StaleDataBanner } from '../components/LoadError';
-import { useLatestLoad } from '../hooks/useLatestLoad';
-import { dataForPrefix, deriveLoadView } from '../utils/latestLoad';
-import { BudgetsData, fetchBudgetsData } from '../services/screenData';
-
-const EMPTY_BUDGETS: BudgetsData = { budgets: [], categories: [], categorySpend: {} };
+import { useSpaces } from './spaces/SpaceWorkspace';
+import { SpaceLoadContent } from './spaces/SpaceControls';
+import { spendByCategory } from '../services/spaceCalculations';
+import { monthRange } from '../services/dateRanges';
 
 export const BudgetsScreen: React.FC = () => {
-  const { user } = useUser();
-  const isFocused = useIsFocused();
-
-  // Data
-  const { state: loadState, run } = useLatestLoad<BudgetsData>();
-  const userId = user?.id;
+  const { accountId, adapter, index, canWrite, mutate } = useSpaces();
   const now = new Date();
-  const loadKey = `budgets:${userId ?? ''}:${now.getFullYear()}-${now.getMonth()}`;
-  const view = deriveLoadView(loadState, loadKey);
-  const data = view.kind === 'content' ? view.data : EMPTY_BUDGETS;
-  const budgetsList = data.budgets;
-  const categorySpendMap = data.categorySpend;
-  // The category picker should work even while (re)loading
-  const categories = dataForPrefix(loadState, `budgets:${userId ?? ''}:`)?.categories ?? data.categories;
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const budgetsList = index?.data.budgets ?? [];
+  const categories = index?.data.categories ?? [];
+  const categorySpendMap = useMemo(() => index ? spendByCategory(index, null, monthRange(year, month)) : new Map(), [index, year, month]);
 
-  // Form State
   const [modalVisible, setModalVisible] = useState(false);
-  const [selectedCatId, setSelectedCatId] = useState('food');
+  const [selectedCatId, setSelectedCatId] = useState('');
   const [limitAmount, setLimitAmount] = useState('');
   const [formError, setFormError] = useState('');
 
-  const loadBudgetsData = useCallback(
-    (force = false) => {
-      if (!userId) return Promise.resolve();
-      return run(loadKey, () => fetchBudgetsData(userId), { force });
-    },
-    [userId, loadKey, run]
-  );
-
-  useEffect(() => {
-    if (userId && isFocused) {
-      loadBudgetsData();
-    }
-  }, [userId, isFocused, loadBudgetsData]);
-
   const handleSaveBudget = async () => {
-    if (!limitAmount || Number(limitAmount) <= 0) {
-      setFormError('Please enter a valid monthly limit.');
+    const limit = Number(limitAmount);
+    if (!Number.isFinite(limit) || limit <= 0 || !index?.categories.has(selectedCatId)) {
+      setFormError('Choose a category and enter a valid monthly limit.');
       return;
     }
     setFormError('');
-
     try {
-      await DBService.saveBudget({
-        user_id: user?.id || 'unknown_user',
-        category: selectedCatId,
-        monthly_limit: Number(limitAmount),
+      await mutate(async () => {
+        await adapter.saveBudget(accountId, { category_id: selectedCatId, monthly_limit: limit });
+        setModalVisible(false);
+        setLimitAmount('');
       });
-
-      // Clear
-      setModalVisible(false);
-      setLimitAmount('');
-
-      // Reload (fresh request so the new budget is reflected)
-      await loadBudgetsData(true);
-      Alert.alert('Success', 'Category budget saved! 🎯');
-    } catch (e) {
-      Alert.alert('Error', 'Failed to save budget.');
+    } catch {
+      setFormError('Could not save your budget. Please try again.');
     }
   };
 
-  const categoryById = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
+  const categoryById = index?.categories;
 
   const getCategoryName = (catId: string) => {
-    return categoryById.get(catId)?.name || 'Custom Category';
+    return categoryById?.get(catId)?.name || 'Custom Category';
   };
 
   const getCategoryIcon = (catId: string) => {
-    return categoryById.get(catId)?.icon || '🏷️';
+    return categoryById?.get(catId)?.icon || '🏷️';
   };
 
   return (
-    <SafeAreaView className="flex-1 bg-slate-50">
+    <SafeAreaView edges={[]} className="flex-1 bg-slate-50">
       {/* Header */}
       <View className="px-6 pt-4 pb-3 bg-white border-b border-slate-100 flex-row justify-between items-center">
         <View>
           <Text className="text-slate-500 text-xs font-semibold uppercase tracking-wider">Budgets 🎯</Text>
           <Text className="text-2xl font-black text-slate-800 tracking-tight">Monthly Limits</Text>
+          <Text className="text-slate-500 text-xs">Across all my spaces</Text>
         </View>
         <TouchableOpacity
+          accessibilityLabel="Add budget"
+          accessibilityRole="button"
+          disabled={!canWrite}
           onPress={() => {
+            setSelectedCatId(categories[0]?.id ?? '');
             setFormError('');
             setLimitAmount('');
             setModalVisible(true);
@@ -117,21 +84,8 @@ export const BudgetsScreen: React.FC = () => {
         </TouchableOpacity>
       </View>
 
-      {view.kind === 'loading' ? (
-        <View className="flex-1 justify-center items-center">
-          <ActivityIndicator size="large" color="#22c55e" />
-        </View>
-      ) : view.kind === 'error' ? (
-        <View className="flex-grow px-5 pt-4">
-          <LoadErrorCard
-            title="Couldn't load your budgets"
-            error={view.error}
-            onRetry={() => loadBudgetsData(true)}
-          />
-        </View>
-      ) : (
+      <SpaceLoadContent title="Couldn't load your budgets">
         <ScrollView showsVerticalScrollIndicator={false} className="flex-grow px-5 pt-4">
-          {view.staleError != null && <StaleDataBanner onRetry={() => loadBudgetsData(true)} />}
           {budgetsList.length === 0 ? (
             <Card variant="outline" className="items-center justify-center py-12 bg-white border-slate-200 border-dashed">
               <Text className="text-4xl mb-2">🎯</Text>
@@ -142,7 +96,7 @@ export const BudgetsScreen: React.FC = () => {
             </Card>
           ) : (
             budgetsList.map((budget) => {
-              const spent = categorySpendMap[budget.category] || 0;
+              const spent = categorySpendMap.get(budget.category_id) || 0;
               const limit = budget.monthly_limit;
               const pct = limit > 0 ? (spent / limit) * 100 : 0;
               
@@ -158,7 +112,7 @@ export const BudgetsScreen: React.FC = () => {
               } else if (pct >= 80) {
                 barColor = 'bg-brand-amber';
                 textColor = 'text-brand-amber';
-                warningMessage = `⚠️ You are close to your ${getCategoryName(budget.category).toLowerCase()} budget`;
+                warningMessage = `⚠️ You are close to your ${getCategoryName(budget.category_id).toLowerCase()} budget`;
               }
 
               return (
@@ -166,9 +120,9 @@ export const BudgetsScreen: React.FC = () => {
                   <View className="flex-row justify-between items-center mb-3">
                     <View className="flex-row items-center flex-1 mr-3">
                       <View className="w-9 h-9 rounded-full bg-slate-100 items-center justify-center mr-3">
-                        <Text className="text-lg">{getCategoryIcon(budget.category)}</Text>
+                        <Text className="text-lg">{getCategoryIcon(budget.category_id)}</Text>
                       </View>
-                      <Text className="text-slate-800 text-sm font-bold truncate flex-1">{getCategoryName(budget.category)}</Text>
+                      <Text className="text-slate-800 text-sm font-bold truncate flex-1">{getCategoryName(budget.category_id)}</Text>
                     </View>
                     <View className="items-end">
                       <Text className="text-[10px] text-slate-400 font-bold uppercase">Used</Text>
@@ -208,7 +162,7 @@ export const BudgetsScreen: React.FC = () => {
           )}
           <View className="h-10" />
         </ScrollView>
-      )}
+      </SpaceLoadContent>
 
       {/* CONFIGURE BUDGET MODAL */}
       <Modal
@@ -238,6 +192,7 @@ export const BudgetsScreen: React.FC = () => {
 
         <Button
           title="Save Budget"
+          disabled={!canWrite}
           onPress={handleSaveBudget}
           variant="primary"
           className="mt-4"

@@ -187,8 +187,7 @@ describe('v1 screens and data layer are unreachable', () => {
   const LEGACY = [
     'src/services/db.ts', 'src/services/screenData.ts', 'src/services/dataLayerCore.ts', 'src/services/screenCalculations.ts',
     'src/services/notification.ts', 'src/services/inboxExpense.ts',
-    'src/screens/DashboardScreen.tsx', 'src/screens/AnalyticsScreen.tsx', 'src/screens/SavedInsteadScreen.tsx',
-    'src/screens/BudgetsScreen.tsx', 'src/screens/HistoryScreen.tsx', 'src/screens/GroupScreen.tsx',
+    'src/screens/SavedInsteadScreen.tsx', 'src/screens/GroupScreen.tsx',
     'src/screens/SettleScreen.tsx', 'src/screens/InboxScreen.tsx',
   ];
 
@@ -197,6 +196,11 @@ describe('v1 screens and data layer are unreachable', () => {
       assert.ok(graph.includes(f), `${f} reachable`);
     }
     assert.ok(graph.includes('src/screens/onboarding/OnboardingScreen.tsx'), 'signed-in onboarding gate is reachable');
+    for (const f of ['spaces/SpacesPreview', 'DashboardScreen', 'HistoryScreen', 'AnalyticsScreen', 'BudgetsScreen', 'spaces/SpaceDetailsScreen']) {
+      assert.ok(graph.includes(`src/screens/${f}.tsx`), `${f} reachable through the fixture preview`);
+    }
+    const onboarding = readFileSync(resolve(ROOT, 'src/screens/onboarding/OnboardingScreen.tsx'), 'utf8');
+    assert.match(onboarding, /case 'ready':\s*if \(__DEV__ && showPreview\) \{\s*const \{ SpacesPreview \} = require\('\.\.\/spaces\/SpacesPreview'\)/);
   });
 
   test('no v1 screen, v1 query module or push-registration module can be loaded', () => {

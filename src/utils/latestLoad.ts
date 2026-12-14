@@ -97,12 +97,16 @@ export interface RunOptions {
   force?: boolean;
   /** Show the pull-to-refresh indicator for this request. */
   refreshing?: boolean;
+  /** Discard results for this key older than a request that returns this error. */
+  discardCachedDataOnError?: (error: unknown) => boolean;
 }
 
 export class LatestLoadController<T> {
   private gate = new RequestGate();
   private state: LoadState<T> = { ...initialLoadState };
   private active = true;
+  private lifetime = 0;
+  private dataSequence = 0;
 
   constructor(private readonly onChange: (state: LoadState<T>) => void) {}
 
@@ -118,6 +122,7 @@ export class LatestLoadController<T> {
   /** Stop all state updates and mark in-flight requests stale (unmount). */
   dispose(): void {
     this.active = false;
+    this.lifetime += 1;
     this.gate.invalidate();
   }
 
@@ -140,16 +145,29 @@ export class LatestLoadController<T> {
     }
 
     const ticket = this.gate.begin(key);
+    const lifetime = this.lifetime;
     this.set({ pending: true, pendingKey: key, refreshing: Boolean(opts.refreshing) });
 
     const promise = (async () => {
       try {
         const data = await fetcher();
         if (!this.active || !this.gate.isCurrent(ticket)) return;
+        this.dataSequence = ticket.seq;
         this.set({ data, dataKey: key, error: null, errorKey: null });
       } catch (error) {
-        if (!this.active || !this.gate.isCurrent(ticket)) return;
-        this.set({ error: error ?? new Error('Unknown error'), errorKey: key });
+        if (!this.active || lifetime !== this.lifetime) return;
+        const discard = this.state.dataKey === key && this.dataSequence < ticket.seq &&
+          opts.discardCachedDataOnError?.(error);
+        // An older denial can invalidate cached rows without taking over the latest request.
+        if (!this.gate.isCurrent(ticket)) {
+          if (discard) this.set({ data: null, dataKey: null });
+          return;
+        }
+        this.set({
+          error: error ?? new Error('Unknown error'),
+          errorKey: key,
+          ...(discard ? { data: null, dataKey: null } : {}),
+        });
       } finally {
         if (this.gate.isCurrent(ticket)) {
           this.gate.settle(ticket);

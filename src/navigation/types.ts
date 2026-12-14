@@ -31,3 +31,11 @@ export type AuthStackParamList = {
 export type AccountStackParamList = {
   AccountHome: undefined;
 };
+
+/** Fixture-backed, post-onboarding tabs. Production data is wired in Issue #12. */
+export type SpacesTabParamList = {
+  Dashboard: undefined;
+  History: undefined;
+  Analytics: undefined;
+  Budgets: undefined;
+};
