@@ -5,6 +5,7 @@ import { expenseFields, parsePaise, settlementFields } from '../src/services/fin
 import { createFinancialMutations } from '../src/services/financialMutations.ts';
 import { createChunkedSecureStorage } from '../src/services/secureSessionStorage.ts';
 import { SpaceAccessError } from '../src/services/spaces.ts';
+import { createExpenseEditorIntent } from '../src/screens/spaces/expenseEditorIntent.ts';
 
 const actor = 'alice';
 const space = 'space1';
@@ -194,4 +195,92 @@ test('recovery retires an edit of a deleted row only when the account still has 
   });
   await assert.rejects(fake.create().retry(destination, 'edit'), { code: 'edit_removed' });
   assert.deepEqual(await fake.create().pending(destination), []);
+});
+
+test('a rejected, reconciled edit releases the space edit slot without retiring a create on a role error', async () => {
+  const fake = harness();
+  const other = { ...baseline, created_by: 'bob' };
+  fake.stub.respond = (method) => {
+    if (method === 'expenses') return { status: 200, error: null, data: other };
+    throw new Error('response lost before the write');
+  };
+  const writer = fake.create();
+  await assert.rejects(writer.editExpense(destination, other, fields), { code: 'uncertain' });
+  await assert.rejects(writer.createExpense(destination, fields), { code: 'uncertain' });
+
+  const restarted = fake.create();
+  fake.stub.respond = (method) => method === 'expenses'
+    ? { status: 200, error: null, data: other }
+    : { status: 403, error: { code: 'MM003' }, data: null };
+  await assert.rejects(restarted.retry(destination, 'edit'), { code: 'MM003' });
+  await assert.rejects(restarted.retry(destination, 'expense'), { code: 'MM003' });
+  assert.deepEqual(await restarted.pending(destination), ['expense']);
+
+  const own = { ...baseline, id: 'own', created_by: actor };
+  fake.stub.respond = (method) => ({ status: 200, error: null, data: method === 'expenses' ? own : {
+    ...own, title: fields.p_title,
+  } });
+  await fake.create().editExpense(destination, own, fields);
+  assert.deepEqual(await fake.create().pending(destination), ['expense']);
+});
+
+test('an invalid existing manifest stops a protected replacement before any chunks are written', async () => {
+  const values = new Map();
+  const storage = createChunkedSecureStorage({
+    async getItem(key) { return values.get(key) ?? null; },
+    async setItem(key, value) { values.set(key, value); },
+    async deleteItem(key) { values.delete(key); },
+  }, { preserveUnreadable: true });
+  const original = JSON.stringify({ requestId: randomUUID(), payload: fields });
+  await storage.setItem('pending', original);
+  const manifest = values.get('pending.m');
+  values.set('pending.m', '{"v":1,"slot":"a","n":0}');
+  const before = [...values];
+
+  await assert.rejects(storage.setItem('pending', 'receipt'), /Secure data could not be read/);
+  assert.deepEqual([...values], before);
+  values.set('pending.m', manifest);
+  assert.equal(await storage.getItem('pending'), original);
+});
+
+test('a slow expense response cannot replace the newer editor or its draft', async () => {
+  const intent = createExpenseEditorIntent();
+  let finishA;
+  let finishB;
+  const a = new Promise((resolve) => { finishA = resolve; });
+  const b = new Promise((resolve) => { finishB = resolve; });
+  let draft;
+  const callbacks = {
+    isCurrent: () => true,
+    show: (expense) => { draft = { id: expense.id, title: expense.title }; },
+    fail: () => assert.fail('Unexpected load failure'),
+  };
+  const openA = intent.open('a', { ...callbacks, read: () => a });
+  const openB = intent.open('b', { ...callbacks, read: () => b });
+  finishB({ ...baseline, id: 'b' });
+  await openB;
+  draft.title = 'User draft';
+  finishA({ ...baseline, id: 'a' });
+  await openA;
+  assert.deepEqual(draft, { id: 'b', title: 'User draft' });
+});
+
+test('replacing or closing an editor discards pending load errors and successes', async () => {
+  const intent = createExpenseEditorIntent();
+  let rejectOld;
+  let finishClosed;
+  const old = new Promise((_, reject) => { rejectOld = reject; });
+  const closed = new Promise((resolve) => { finishClosed = resolve; });
+  const callbacks = {
+    isCurrent: () => true,
+    show: () => assert.fail('Stale expense opened'),
+    fail: () => assert.fail('Stale error was displayed'),
+  };
+  const pendingOld = intent.open('a', { ...callbacks, read: () => old });
+  const pendingClosed = intent.open('b', { ...callbacks, read: () => closed });
+  rejectOld(new Error('Late error for A'));
+  await pendingOld;
+  intent.cancel();
+  finishClosed({ ...baseline, id: 'b' });
+  await pendingClosed;
 });

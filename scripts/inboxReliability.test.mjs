@@ -547,15 +547,23 @@ describe('authenticated Inbox submission lifecycle', () => {
     const secure = new Map();
     const requests = [];
     let failSecureWrite = false;
+    let failManifest = false;
     const account = { id: 'alice', epoch: 1 };
     const backend = {
-      async getItem(key) { return secure.get(key) ?? null; },
-      async setItem(key, value) { if (failSecureWrite) throw new Error('disk unavailable'); secure.set(key, value); },
+      async getItem(key) {
+        if (failManifest && key.endsWith('.m')) throw new Error('manifest temporarily unreadable');
+        return secure.get(key) ?? null;
+      },
+      async setItem(key, value) {
+        if (failSecureWrite || (failManifest && key.endsWith('.m'))) throw new Error('disk unavailable');
+        secure.set(key, value);
+      },
       async deleteItem(key) { secure.delete(key); },
     };
     return {
       requests, secure, account,
       failSecure() { failSecureWrite = true; },
+      failManifest(value) { failManifest = value; },
       create(send = async () => {}) {
         const writer = {
           async sendInboxExpense(record, check) {
@@ -654,6 +662,26 @@ describe('authenticated Inbox submission lifecycle', () => {
     assert.equal(await fake.create().retry('alice', item.id), 'added');
     assert.equal(stored('alice').items[0].status, 'added');
     assert.equal(fake.requests.length, 1);
+  });
+
+  test('an unreadable manifest during the receipt write preserves the staged request for restart', async () => {
+    const fake = createHarness();
+    const item = await capture();
+    let staged;
+    const saver = fake.create(async () => {
+      staged = [...fake.secure];
+      fake.failManifest(true);
+    });
+    await assert.rejects(saver.confirm('alice', item.id, confirmed), { reason: 'unavailable' });
+    assert.deepEqual([...fake.secure], staged, 'replacement must not write any chunks');
+    assert.equal(stored('alice').items[0].status, 'adding');
+
+    fake.failManifest(false);
+    __resetInboxForTests();
+    await InboxService.setActiveUser('alice');
+    assert.equal(await fake.create().retry('alice', item.id), 'added');
+    assert.equal(fake.requests.length, 2);
+    assert.deepEqual(fake.requests[1], fake.requests[0], 'the replay preserves the request ID and submitted payload');
   });
 
   test('an account switch cannot mark another account’s matching notification or release the original claim', async () => {

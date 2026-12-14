@@ -12,6 +12,7 @@ import { LeaveSpaceButton } from '../members/LeaveSpaceButton';
 import { useHistoryPages, useSpaceRead } from './useSpaceRead';
 import type { ScreenReads } from '../../services/screenData';
 import { CategoryForm, ExpenseForm, SettlementForm } from './FinancialForms';
+import { createExpenseEditorIntent } from './expenseEditorIntent';
 import type { EditableExpense } from '../../services/financialInputs';
 import type { FinancialMutations } from '../../services/financialMutations';
 import type { HistoryCursor } from '../../services/db';
@@ -21,7 +22,14 @@ export function SpaceDetailsScreen({ spaceId, onBack, addShortcut, onShortcut }:
 }) {
   const { accountId, adapter, index, memberAdapter, canWrite, reads, mutate, refresh, refreshing,
     writer, canWriteFinancial, writeFinancial, writing, financialRevision, isCurrentSnapshot, isCurrentAccount } = useSpaces();
-  const [form, setForm] = useState<'expense' | 'settlement' | 'category' | EditableExpense | null>(null);
+  type Form = 'expense' | 'settlement' | 'category' | EditableExpense | null;
+  const [form, setFormState] = useState<Form>(null);
+  const editor = useMemo(createExpenseEditorIntent, []);
+  const setForm = useCallback((next: Form) => {
+    editor.cancel();
+    setFormState(next);
+  }, [editor]);
+  useEffect(() => () => editor.cancel(), [accountId, spaceId, editor]);
   const [pending, setPending] = useState<Awaited<ReturnType<FinancialMutations['pending']>> | null>(null);
   const [journalError, setJournalError] = useState(false);
   const [recheck, setRecheck] = useState(0);
@@ -60,9 +68,13 @@ export function SpaceDetailsScreen({ spaceId, onBack, addShortcut, onShortcut }:
     if (!addShortcut || !space || !pending || !request.data || !writer) return;
     if (!space.is_archived && !pending.includes('expense') && isCurrentSnapshot()) setForm('expense');
     onShortcut?.();
-  }, [addShortcut, space, pending, request.data, writer, isCurrentSnapshot, onShortcut]);
+  }, [addShortcut, space, pending, request.data, writer, isCurrentSnapshot, onShortcut, setForm]);
+  function goBack() {
+    editor.cancel();
+    onBack();
+  }
   if (!space || !index) return <View className="p-5">
-    <Text className="text-slate-600 mb-3">This space is unavailable.</Text><Button title="Back to spaces" onPress={onBack} />
+    <Text className="text-slate-600 mb-3">This space is unavailable.</Text><Button title="Back to spaces" onPress={goBack} />
   </View>;
   const members = request.data?.memberships ?? index.members.get(space.id) ?? [];
   const permissions = spacePermissions(space, members, accountId);
@@ -82,6 +94,7 @@ export function SpaceDetailsScreen({ spaceId, onBack, addShortcut, onShortcut }:
   const closeForm = () => { if (!writing) setForm(null); };
 
   async function apply(area: 'expense' | 'settlement' | 'category', action: (transport: FinancialMutations) => Promise<void>) {
+    editor.cancel();
     try {
       await writeFinancial(area, spaceId, action);
       if (isCurrentAccount()) setForm(null);
@@ -105,14 +118,16 @@ export function SpaceDetailsScreen({ spaceId, onBack, addShortcut, onShortcut }:
   function openEdit(id: string) {
     setError('');
     if (!enabled || !writer || !isCurrentSnapshot()) return;
-    void writer.expense(destination, id).then((baseline) => {
-      if (isCurrentSnapshot() && canManageEntry(baseline.created_by)) setForm(baseline);
-    }).catch((err) => {
-      if (isCurrentSnapshot()) setError(err instanceof Error ? err.message : 'Could not load this expense.');
+    void editor.open(id, {
+      read: () => writer.expense(destination, id),
+      isCurrent: isCurrentSnapshot,
+      show: (baseline) => { if (canManageEntry(baseline.created_by)) setForm(baseline); },
+      fail: (err) => setError(err instanceof Error ? err.message : 'Could not load this expense.'),
     });
   }
 
   function confirmDelete(table: 'expenses' | 'settlements' | 'categories', id: string, title: string) {
+    editor.cancel();
     const area = table === 'expenses' ? 'expense' : table === 'settlements' ? 'settlement' : 'category';
     Alert.alert(`Delete ${title}?`, undefined, [
       { text: 'Cancel', style: 'cancel' },
@@ -136,14 +151,14 @@ export function SpaceDetailsScreen({ spaceId, onBack, addShortcut, onShortcut }:
       ListHeaderComponent={<>
         <View className="flex-row justify-between items-center mb-3">
           <Text className="text-xl font-black text-slate-800 flex-1 mr-3">{space.name}</Text>
-          <Button title="Back to spaces" size="sm" variant="outline" onPress={onBack} />
+          <Button title="Back to spaces" size="sm" variant="outline" onPress={goBack} />
         </View>
         <Text className="text-slate-500 mb-3">{space.type === 'personal' ? 'Personal space'
           : `${space.kind ? spaceKindLabels[space.kind] : 'Shared space'} · ${permissions.role ?? ''}`}</Text>
         {space.is_archived && <Text className="text-amber-800 bg-amber-50 p-3 rounded-xl mb-3">Archived · Financial activity is read-only.</Text>}
         {error !== '' && <Text accessibilityRole="alert" className="text-brand-rose mb-3">{error}</Text>}
         {permissions.canManage && <View className="flex-row flex-wrap gap-2 mb-3">
-          <Button title="Edit space" size="sm" variant="outline" disabled={!canWrite} onPress={() => setEditing(true)} />
+          <Button title="Edit space" size="sm" variant="outline" disabled={!canWrite} onPress={() => { editor.cancel(); setEditing(true); }} />
           <Button title={space.is_archived ? 'Restore space' : 'Archive space'} size="sm" variant="outline" disabled={!canWrite}
             onPress={() => {
               if (space.is_archived) run(() => adapter.update(accountId, space.id, { archived_at: null }));
@@ -154,8 +169,8 @@ export function SpaceDetailsScreen({ spaceId, onBack, addShortcut, onShortcut }:
             }} />
         </View>}
         {space.type === 'shared' && memberAdapter && <Button title="Members" size="sm" variant="outline"
-          className="self-start mb-3" onPress={() => setShowMembers(true)} />}
-        <LeaveSpaceButton space={space} {...permissions} onLeft={onBack} onError={setError} />
+          className="self-start mb-3" onPress={() => { editor.cancel(); setShowMembers(true); }} />}
+        <LeaveSpaceButton space={space} {...permissions} onLeft={goBack} onError={setError} />
         {hasWriteAccess && <>
           <View className="flex-row flex-wrap gap-2 mb-3">
             <Button title="Add Expense" size="sm" disabled={!enabled || !pending || pending.includes('expense')}
@@ -215,7 +230,7 @@ export function SpaceDetailsScreen({ spaceId, onBack, addShortcut, onShortcut }:
       removable={categories.filter((category) => category.space_id === spaceId && canManageEntry(category.created_by))}
       onSave={(name, icon) => apply('category', (transport) => transport.createCategory(destination, name, icon))}
       onRemove={(category) => confirmDelete('categories', category.id, 'this category')} />}
-    {showMembers && <MembersScreen spaceId={space.id} onClose={() => setShowMembers(false)} onLeft={onBack} />}
+    {showMembers && <MembersScreen spaceId={space.id} onClose={() => setShowMembers(false)} onLeft={goBack} />}
     {editing && permissions.canManage && <SpaceEditor space={space} enabled={canWrite} onClose={() => setEditing(false)}
       onSave={(name, kind) => mutate(async () => {
         await adapter.update(accountId, space.id, { name, kind });

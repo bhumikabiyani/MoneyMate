@@ -150,6 +150,7 @@ export function createFinancialMutations(
       const { request, authorization, expense } = connection;
       if (serialized) await storage.setItem(key, serialized);
       owner.check();
+      let reconciledEdit = false;
       try {
         if (pending.kind === 'expense') {
           await sendExpense(pending, connection, 'manual');
@@ -172,6 +173,7 @@ export function createFinancialMutations(
           }
           if (!matchesExpense(saved, pending.fields)) {
             if (saved.updated_at !== pending.updatedAt) throw new FinancialMutationError('edit_conflict');
+            reconciledEdit = true;
             const row = await request((signal) => client.rpc('update_expense', {
               ...pending.fields, p_expense_id: pending.expenseId,
             }).setHeader('Authorization', authorization).abortSignal(signal));
@@ -179,8 +181,10 @@ export function createFinancialMutations(
           }
         }
       } catch (err) {
-        // A role, access, or archive error on replay cannot tell us whether an earlier request committed.
+        // A role rejection only retires an edit after we saw its unchanged baseline.
+        // Keep ambiguous creates and edits whose expense could not be reconciled.
         if (err instanceof FinancialMutationError && (terminalCodes.has(err.code) ||
+            (reconciledEdit && err.code === 'MM003') ||
             (!existing && ['MM001', 'MM002', 'MM003', 'MM004', 'MM005', 'MM015'].includes(err.code)))) {
           owner.check();
           await storage.removeItem(key);

@@ -228,6 +228,31 @@ const count = (await list('expenses', shared)).length;
 await writer.retry(sharedTarget, 'expense');
 assert.equal((await list('expenses', shared)).length, count);
 
+// A demoted admin cannot replay an unapplied edit of someone else's expense.
+check(await alice.client.rpc('change_role', { p_space_id: shared, p_user_id: bob.id, p_role: 'admin' }));
+await writer.createExpense(sharedTarget, { ...equal, p_title: 'Role downgrade baseline' });
+await bobWriter.createExpense(bobShared, { ...equal, p_title: 'Member-owned expense', p_paid_by: bob.id });
+const roleRows = check(await alice.client.from('expenses').select('id,title').eq('space_id', shared)
+  .in('title', ['Role downgrade baseline', 'Member-owned expense']));
+const original = await writer.expense(sharedTarget, roleRows.find((row) => row.title === 'Role downgrade baseline').id);
+const own = await bobWriter.expense(bobShared, roleRows.find((row) => row.title === 'Member-owned expense').id);
+const bobDropping = createClient(API_URL, ANON_KEY, { ...options, global: { fetch: filteredFetch } });
+check(await bobDropping.auth.setSession(bob.session));
+failBeforeWrite = true;
+await assert.rejects(writerFor(bob, bobDropping).editExpense(bobShared, original, {
+  ...equal, p_title: 'Unsent admin edit',
+}), { code: 'uncertain' });
+check(await alice.client.rpc('change_role', { p_space_id: shared, p_user_id: bob.id, p_role: 'member' }));
+assert.deepEqual(await writer.expense(sharedTarget, original.id), original);
+await assert.rejects(writerFor(bob).retry(bobShared, 'edit'), { code: 'MM003' });
+assert.deepEqual(await writerFor(bob).pending(bobShared), []);
+assert.deepEqual(await writer.expense(sharedTarget, original.id), original);
+await writerFor(bob).editExpense(bobShared, own, {
+  ...equal, p_paid_by: bob.id, p_title: 'Member edited their own expense',
+});
+assert.equal((await bobWriter.expense(bobShared, own.id)).title, 'Member edited their own expense');
+console.log('PASS: a role rejection retires the unchanged pending edit and the member can edit their own expense');
+
 check(await alice.client.rpc('remove_member', { p_space_id: shared, p_user_id: bob.id }));
 await assert.rejects(bobWriter.createSettlement(bobShared, payment), { code: 'MM002' });
 await assert.rejects(bobReads.details(bob.id, shared), SpaceAccessError);

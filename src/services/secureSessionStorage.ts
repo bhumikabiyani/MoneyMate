@@ -21,6 +21,7 @@
  * - Corrupted or incomplete data (unparseable manifest, missing chunk, length or
  *   checksum mismatch, a keystore read error) is never returned: everything under
  *   the key is wiped and the session is treated as absent (signed out).
+ *   Callers using preserveUnreadable fail closed without overwriting the value.
  * - SecureStore cannot list keys, so cleanup deletes the fixed key range
  *   [0, MAX_CHUNKS) of a slot; deleting a missing key is a no-op.
  * - Interrupted deletions: the manifest is removed first (the session is gone
@@ -196,13 +197,16 @@ export function createChunkedSecureStorage(
     }
   };
 
-  const readManifest = async (key: string): Promise<Manifest | null> => {
+  const readManifestForWrite = async (key: string): Promise<Manifest | null> => {
+    let raw: string | null;
     try {
-      const raw = await backend.getItem(manifestKey(key));
-      return raw === null ? null : parseManifest(raw);
+      raw = await backend.getItem(manifestKey(key));
     } catch {
-      return null;
+      return options.preserveUnreadable ? onReadFailure(key, 'unreadable') : null;
     }
+    if (raw === null) return null;
+    const manifest = parseManifest(raw);
+    return !manifest && options.preserveUnreadable ? onReadFailure(key, 'corrupt') : manifest;
   };
 
   return {
@@ -259,7 +263,7 @@ export function createChunkedSecureStorage(
           throw new SessionTooLargeError();
         }
 
-        const current = await readManifest(key);
+        const current = await readManifestForWrite(key);
         const target: Slot = current?.slot === 'a' ? 'b' : 'a';
         const previous: Slot = target === 'a' ? 'b' : 'a';
 
