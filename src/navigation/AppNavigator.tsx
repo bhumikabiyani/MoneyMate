@@ -7,7 +7,7 @@ import { AuthProvider, useAuth } from '../hooks/useAuth';
 import { navigationKeyFor, routeForAuth } from './authRoutes';
 import type { AccountStackParamList, AuthStackParamList } from './types';
 import { SignInScreen } from '../screens/auth/SignInScreen';
-import { AccountScreen } from '../screens/AccountScreen';
+import { OnboardingScreen } from '../screens/onboarding/OnboardingScreen';
 import { authTheme } from '../theme/authTheme';
 
 /*
@@ -57,7 +57,7 @@ const Root = () => {
     <NavigationContainer key={navigationKeyFor(state)} theme={navigationTheme}>
       {route === 'signedIn' ? (
         <AccountStack.Navigator screenOptions={{ headerShown: false }}>
-          <AccountStack.Screen name="AccountHome" component={AccountScreen} />
+          <AccountStack.Screen name="AccountHome" component={OnboardingScreen} />
         </AccountStack.Navigator>
       ) : (
         <AuthStack.Navigator screenOptions={{ headerShown: false }}>

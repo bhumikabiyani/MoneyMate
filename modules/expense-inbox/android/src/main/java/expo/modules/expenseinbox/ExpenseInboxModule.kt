@@ -41,6 +41,11 @@ class ExpenseInboxModule : Module() {
       InboxEventStore.store(ctx).captureOwner()
     }
 
+    AsyncFunction("setAccountCaptureConsent") { owner: String, allowed: Boolean ->
+      val ctx = appContext.reactContext ?: return@AsyncFunction false
+      InboxEventStore.store(ctx).setConsent(owner, allowed)
+    }
+
     /**
      * Two-phase drain of one account's queue: returns { batchId, events }. The
      * events stay on disk until ackOwnedDrain(owner, batchId). Only the current

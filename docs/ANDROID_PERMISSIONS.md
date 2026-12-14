@@ -9,8 +9,8 @@ installable APK (`eas build -p android --profile preview`).
 | Feature | Android permission / access | How it is granted | Without it |
 |---|---|---|---|
 | Sync with your Supabase database | `INTERNET` | Automatic | App cannot load or save data |
-| Expense alerts from group members (push) | `POST_NOTIFICATIONS` (Android 13+), `RECEIVE_BOOT_COMPLETED`, `VIBRATE` | Runtime prompt on first launch | No push alerts; everything else works |
-| **Expense Inbox** (auto-capture of payments) | Notification access (`BIND_NOTIFICATION_LISTENER_SERVICE`) | User enables **MoneyMate** in *Settings → Notifications → Device & app notifications → Notification access* (the Inbox screen opens this page) | Add expenses manually; nothing is captured |
+| Expense alerts from space members (push) | `POST_NOTIFICATIONS` (Android 13+), `RECEIVE_BOOT_COMPLETED`, `VIBRATE` | Push permission is deferred to a later, in-context action. | No push alerts |
+| **Expense Inbox** (auto-capture of payments) | Notification access (`BIND_NOTIFICATION_LISTENER_SERVICE`) | Onboarding explains what MoneyMate reads. **Allow notification access** opens Android settings if an OS grant is needed. **Not now** continues setup. | Nothing is captured |
 | CSV export from History | None (file is written to the app cache and shared through the system share sheet) | — | — |
 | Home-screen widget | None (widget host is the launcher) | — | See [Widget status](#widget-status) |
 
@@ -32,6 +32,11 @@ apps, SMS apps (for bank SMS alerts) and the **Gmail app** (bank and credit-card
 alert emails, from the notification preview only). Everything else is ignored,
 including personal chats.
 
+The listener reads notification content only with an active account lease, Android
+notification access, and an affirmative choice for that account on this device.
+Android's app-wide grant alone cannot enable capture when accounts switch. Turn
+it off under *Settings → Notifications → Device & app notifications → Notification access*.
+
 From those apps, the listener keeps only notifications that mention an amount in
 ₹ / Rs / INR, in a small queue in the app's private storage (at most 250 entries).
 When MoneyMate opens, the queue is emptied and each entry is parsed: incoming
@@ -40,8 +45,8 @@ suggested expenses stored **on this device only** (AsyncStorage, at most 100) un
 you add or ignore them. Nothing is uploaded until you choose a group and save the
 expense.
 
-There is **no Gmail account access**: MoneyMate no longer signs in to Google or calls
-the Gmail API. Earlier versions could; on first launch the app revokes and deletes
+Google sign-in authenticates the MoneyMate account. Gmail alert processing uses only
+the Android notification preview. On first launch the app revokes and deletes
 any Google token left on the device by that feature. You can also check
 <https://myaccount.google.com/permissions>.
 

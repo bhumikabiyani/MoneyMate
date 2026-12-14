@@ -21,6 +21,7 @@ type ExpenseInboxNative = {
   setCaptureOwner?(owner: string | null): Promise<boolean>;
   renewCaptureLease?(owner: string, untilMs: number): Promise<boolean>;
   getCaptureOwner?(): Promise<string | null>;
+  setAccountCaptureConsent?(owner: string, allowed: boolean): Promise<boolean>;
   beginOwnedDrain?(owner: string): Promise<{ batchId: string | null; events: RawInboxEvent[] }>;
   ackOwnedDrain?(owner: string, batchId: string): Promise<boolean>;
 };
@@ -66,6 +67,18 @@ export async function isListenerEnabled(): Promise<boolean> {
 export async function openAccessSettings(): Promise<boolean> {
   try {
     return (await native?.openAccessSettings()) ?? false;
+  } catch {
+    return false;
+  }
+}
+
+export function supportsAccountCaptureConsent(): boolean {
+  return supportsOwnedQueues() && typeof native?.setAccountCaptureConsent === 'function';
+}
+
+export async function setAccountCaptureConsent(owner: string, allowed: boolean): Promise<boolean> {
+  try {
+    return (await native?.setAccountCaptureConsent?.(owner, allowed)) === true;
   } catch {
     return false;
   }
