@@ -18,15 +18,6 @@ export const AmountInput: React.FC<AmountInputProps> = ({
   className = '',
   ...props
 }) => {
-  const handleChange = (text: string) => {
-    // Only allow numbers and one decimal point
-    const cleaned = text.replace(/[^0-9.]/g, '');
-    const parts = cleaned.split('.');
-    if (parts.length > 2) return; // Prevent multiple decimals
-    if (parts[1] && parts[1].length > 2) return; // Prevent more than 2 decimal places
-    onChangeText(cleaned);
-  };
-
   return (
     <View className="w-full mb-6 items-center">
       {label && (
@@ -38,7 +29,7 @@ export const AmountInput: React.FC<AmountInputProps> = ({
         <Text className="text-slate-800 text-4xl font-semibold mr-1.5">{currencySymbol}</Text>
         <TextInput
           value={value}
-          onChangeText={handleChange}
+          onChangeText={onChangeText}
           keyboardType="decimal-pad"
           placeholder="0"
           placeholderTextColor="#cbd5e1" // slate-300
@@ -48,7 +39,7 @@ export const AmountInput: React.FC<AmountInputProps> = ({
         />
       </View>
       {error && (
-        <Text className="text-brand-rose text-xs mt-2 font-medium">
+        <Text accessibilityRole="alert" className="text-brand-rose text-xs mt-2 font-medium">
           {error}
         </Text>
       )}

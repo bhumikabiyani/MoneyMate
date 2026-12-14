@@ -8,7 +8,7 @@ import { Modal } from '../components/Modal';
 import { AmountInput } from '../components/AmountInput';
 import { CategorySelector } from '../components/CategorySelector';
 import { DatePicker } from '../components/DatePicker';
-import { financialDate, financialText, parsePaise, validateCategory } from '../services/financialInputs';
+import { amountError, financialDate, financialText, parsePaise, validateCategory } from '../services/financialInputs';
 import { paise, rupees } from '../services/money';
 import { monthRange } from '../services/dateRanges';
 import type { ScreenReads } from '../services/screenData';
@@ -37,6 +37,7 @@ export function SavedInsteadScreen({ addShortcut, onShortcut }: { addShortcut?: 
   const [savedDate, setSavedDate] = useState(new Date());
   const [note, setNote] = useState('');
   const [formError, setFormError] = useState('');
+  const savingError = amountError(savedAmount);
 
   const initialCategory = categories.find((category) => category.id === 'shopping')?.id ?? categories[0]?.id ?? '';
   const openSaving = useCallback(() => {
@@ -175,7 +176,7 @@ export function SavedInsteadScreen({ addShortcut, onShortcut }: { addShortcut?: 
           value={savedAmount}
           onChangeText={setSavedAmount}
           label="Amount Saved"
-          error={formError && !savedAmount ? formError : undefined}
+          error={savingError}
         />
 
         <Input
@@ -210,7 +211,7 @@ export function SavedInsteadScreen({ addShortcut, onShortcut }: { addShortcut?: 
 
         <Button
           title="Log Savings"
-          disabled={!canSave}
+          disabled={!canSave || !!savingError}
           loading={writing}
           onPress={handleSave}
           variant="primary"

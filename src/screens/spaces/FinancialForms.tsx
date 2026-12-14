@@ -6,7 +6,7 @@ import { CategorySelector } from '../../components/CategorySelector';
 import { DatePicker } from '../../components/DatePicker';
 import { Input } from '../../components/Input';
 import { Modal } from '../../components/Modal';
-import { expenseFields, financialText, settlementFields, type EditableExpense, type ExpenseFields,
+import { amountError, expenseFields, financialText, parsePaise, settlementFields, splitTotalError, type EditableExpense, type ExpenseFields,
   type SettlementFields } from '../../services/financialInputs';
 import type { SpaceCategory } from '../../services/spaces';
 
@@ -31,7 +31,7 @@ export function ExpenseForm({ disabled, writing, onClose, onSave, baseline, dete
   categories: SpaceCategory[]; people: Person[];
 }) {
   const [title, setTitle] = useState(baseline?.title ?? detected?.title ?? '');
-  const [amount, setAmount] = useState((baseline?.amount ?? detected?.amount)?.toFixed(2) ?? '');
+  const [amount, setAmount] = useState(baseline?.amount.toFixed(2) ?? detected?.amount.toString() ?? '');
   const [categoryId, setCategory] = useState(baseline?.category_id ?? categories[0]?.id ?? '');
   const [payer, setPayer] = useState(baseline?.paid_by ?? people[0]?.id ?? '');
   const [date, setDate] = useState(baseline ? new Date(baseline.date) : detected?.date ?? new Date());
@@ -41,6 +41,12 @@ export function ExpenseForm({ disabled, writing, onClose, onSave, baseline, dete
     ? baseline.expense_splits.map((row) => ({ id: row.user_id, amount: row.amount_owed.toFixed(2) }))
     : people.map(({ id }) => ({ id, amount: '' })));
   const [error, setError] = useState('');
+  const paymentError = amountError(amount);
+  const customShares = !personalOwner && !equal ? shares : [];
+  const hasInvalidShare = customShares.some(({ amount: share }) => amountError(share, true));
+  const totalError = customShares.length && !paymentError && !hasInvalidShare
+    ? splitTotalError(parsePaise(amount), customShares.map(({ amount: share }) => parsePaise(share, true)))
+    : undefined;
 
   async function save() {
     setError('');
@@ -53,7 +59,7 @@ export function ExpenseForm({ disabled, writing, onClose, onSave, baseline, dete
 
   return <Modal visible onClose={onClose} title={baseline ? 'Edit Expense' : detected ? 'Review Detected Expense' : 'Add Expense'}>
     {detected && <Text className="mb-3 text-slate-600">Save to {detected.spaceName}</Text>}
-    <AmountInput label="Amount" value={amount} onChangeText={setAmount} />
+    <AmountInput label="Amount" value={amount} error={paymentError} onChangeText={setAmount} />
     <Input label="Title" value={title} onChangeText={setTitle} />
     <CategorySelector label="Category" categories={categories} selectedId={categoryId} onSelect={setCategory} />
     {!personalOwner && <>
@@ -71,13 +77,15 @@ export function ExpenseForm({ disabled, writing, onClose, onSave, baseline, dete
         key={id} title={`Remove unavailable share ${i + 1}`} size="sm" variant="outline"
         onPress={() => setShares((current) => current.filter((share) => share.id !== id))} />)}
       {!equal && shares.filter(({ id }) => people.some((person) => person.id === id)).map(({ id, amount: share }) =>
-        <Input key={id} label={people.find((person) => person.id === id)?.name} value={share} keyboardType="decimal-pad"
+        <Input key={id} label={people.find((person) => person.id === id)?.name} value={share} keyboardType="decimal-pad" error={amountError(share, true)}
           onChangeText={(value) => setShares((current) => current.map((entry) => entry.id === id ? { id, amount: value } : entry))} />)}
+      {totalError && <Text accessibilityRole="alert" className="text-brand-rose mb-3">{totalError}</Text>}
     </>}
     <DatePicker label="Date" value={date} onChange={setDate} />
     <Input label="Notes" value={notes} onChangeText={setNotes} />
     {error !== '' && <Text accessibilityRole="alert" className="text-brand-rose my-2">{error}</Text>}
-    <Button title={detected ? "Confirm Expense" : "Save Expense"} loading={writing} disabled={disabled} onPress={() => void save()} />
+    <Button title={detected ? "Confirm Expense" : "Save Expense"} loading={writing}
+      disabled={disabled || !!paymentError || hasInvalidShare || !!totalError} onPress={() => void save()} />
   </Modal>;
 }
 
@@ -90,6 +98,7 @@ export function SettlementForm({ disabled, writing, onClose, onSave, accountId, 
   const [date, setDate] = useState(new Date());
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
+  const paymentError = amountError(amount);
 
   async function save() {
     setError('');
@@ -98,13 +107,13 @@ export function SettlementForm({ disabled, writing, onClose, onSave, accountId, 
   }
 
   return <Modal visible onClose={onClose} title="Record Settlement">
-    <AmountInput label="Amount" value={amount} onChangeText={setAmount} />
+    <AmountInput label="Amount" value={amount} error={paymentError} onChangeText={setAmount} />
     <People label="Paid by" people={people} selected={(id) => id === from} choose={setFrom} />
     <People label="Paid to" people={people} selected={(id) => id === to} choose={setTo} />
     <DatePicker label="Date" value={date} onChange={setDate} />
     <Input label="Note" value={note} onChangeText={setNote} />
     {error !== '' && <Text accessibilityRole="alert" className="text-brand-rose my-2">{error}</Text>}
-    <Button title="Record Settlement" loading={writing} disabled={disabled} onPress={() => void save()} />
+    <Button title="Record Settlement" loading={writing} disabled={disabled || !!paymentError} onPress={() => void save()} />
   </Modal>;
 }
 
