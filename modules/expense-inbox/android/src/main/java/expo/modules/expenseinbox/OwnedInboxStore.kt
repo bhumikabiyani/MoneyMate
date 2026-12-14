@@ -1,6 +1,7 @@
 package expo.modules.expenseinbox
 
 import java.io.File
+import java.io.IOException
 
 /**
  * The account captures belong to, and until when capture is authorised.
@@ -14,12 +15,14 @@ data class CaptureGrant(val owner: String, val untilMs: Long)
 interface OwnerStore {
   fun get(): CaptureGrant?
   fun set(grant: CaptureGrant?): Boolean
+  fun hasConsent(owner: String): Boolean
+  fun setConsent(owner: String, allowed: Boolean): Boolean
 }
 
 /**
  * Per-account isolation of captured notifications (issue #8).
  *
- * - Capture happens only while an account is bound AND its lease is valid.
+ * - Capture requires account consent, Android access and a valid account lease.
  *   With no account (signed out, switch in progress) or an expired lease, events
  *   are dropped: nothing captured without a confirmed account is kept.
  * - Binding an account (setCaptureOwner) does not by itself authorise capture: a
@@ -39,14 +42,16 @@ interface OwnerStore {
 class OwnedInboxStore(
   private val filesDir: File,
   private val owners: OwnerStore,
-  private val clock: () -> Long = { System.currentTimeMillis() }
+  private val clock: () -> Long = { System.currentTimeMillis() },
+  private val hasAndroidAccess: () -> Boolean
 ) {
   private val lock = Any()
   private val logs = HashMap<String, InboxEventLog>()
   private var grant: CaptureGrant? = null
   private var loaded = false
+  private val blockedConsent = mutableSetOf<String>()
 
-  /** The account currently capturing (bound with a valid lease), or null. */
+  /** The account currently authorized to capture, or null. */
   fun captureOwner(): String? = synchronized(lock) { activeLocked()?.owner }
 
   /** The bound account, whether or not its lease is still valid. */
@@ -78,9 +83,30 @@ class OwnedInboxStore(
     saveLocked(CaptureGrant(owner, until))
   }
 
-  /** Listener entry point. Stores the event for the capturing account; false (dropped) otherwise. */
-  fun capture(event: InboxEvent): Boolean = synchronized(lock) {
+  /** An OS grant is app-wide, so only an explicit decision for the bound account can enable capture. */
+  fun setConsent(owner: String, allowed: Boolean): Boolean = synchronized(lock) {
+    if (grantLocked()?.owner != owner || (allowed && !hasAndroidAccess())) return@synchronized false
+    blockedConsent.add(owner)
+    val revoked = revocationFile(owner)
+    if (!allowed) {
+      // Record denial independently before touching preferences. A listener
+      // started before JS must still see the denial if that write fails.
+      try {
+        revoked.createNewFile()
+      } catch (_: IOException) {
+        // Still try to clear durable consent if the marker cannot be written.
+      }
+    }
+    if (!owners.setConsent(owner, allowed)) return@synchronized false
+    if (allowed && revoked.exists() && !revoked.delete()) return@synchronized false
+    blockedConsent.remove(owner)
+    true
+  }
+
+  /** Reads the alert and enqueues it under the same account lock. */
+  fun capture(readEvent: () -> InboxEvent?): Boolean = synchronized(lock) {
     val active = activeLocked() ?: return@synchronized false
+    val event = readEvent() ?: return@synchronized false
     logLocked(active.owner).append(event)
     true
   }
@@ -108,7 +134,12 @@ class OwnedInboxStore(
     return grant
   }
 
-  private fun activeLocked(): CaptureGrant? = grantLocked()?.takeIf { it.untilMs > clock() }
+  private fun activeLocked(): CaptureGrant? = grantLocked()?.takeIf {
+    it.untilMs > clock() && it.owner !in blockedConsent &&
+      !revocationFile(it.owner).exists() && owners.hasConsent(it.owner) && hasAndroidAccess()
+  }
+
+  private fun revocationFile(owner: String) = File(filesDir, "inbox_consent_revoked.$owner")
 
   private fun saveLocked(next: CaptureGrant?): Boolean {
     // Keep this process from capturing after a failed write. The caller must

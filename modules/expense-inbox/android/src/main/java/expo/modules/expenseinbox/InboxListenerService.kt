@@ -11,8 +11,8 @@ import android.service.notification.StatusBarNotification
  * apps, bank apps, and SMS apps (bank SMS alerts surface as notifications)
  * and queues them on disk for the JS layer to consume.
  *
- * Captures only while an account is signed in (see OwnedInboxStore); events
- * arriving with no capture owner are dropped.
+ * Reads payment content only for a signed-in account with consent and
+ * a valid capture lease (see OwnedInboxStore).
  *
  * Never logs notification content.
  */
@@ -23,44 +23,40 @@ class InboxListenerService : NotificationListenerService() {
       val pkg = sbn.packageName ?: return
       if (!isCapturable(pkg)) return
 
-      val notification = sbn.notification ?: return
-      // Android's bundled group summary repeats its child alerts; skip it
-      if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
-
-      val extras = notification.extras ?: return
-      val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
-      // Use EVERY text source the notification offers (expanded big text, the
-      // multi-line preview array, collapsed text), deduped and joined — email
-      // previews truncate, so more surface = fewer missed amounts/payees.
-      val textLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
-        ?.joinToString(" ") { it.toString() }
-      val text = listOfNotNull(
-        extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
-        textLines,
-        extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-      ).filter { it.isNotBlank() }.distinct().joinToString(" ").ifBlank { null }
-
-      // Needs an amount; failed / declined / reversed payments are never stored
-      if (!InboxCapturePolicy.shouldCapture(title, text)) return
-
-      val key = sbn.key ?: ""
-      // Apps often re-post or update the same alert within seconds; capture it once
-      val signature = InboxCapturePolicy.signature(pkg, key, notification.`when`, title, text)
-      if (!RECENT.firstSighting(signature, SystemClock.elapsedRealtime())) return
-
-      InboxEventStore.append(
-        applicationContext,
-        InboxEvent(
-          key = key,
-          packageName = pkg,
-          title = title,
-          text = text,
-          postTime = sbn.postTime
-        )
-      )
+      InboxEventStore.store(applicationContext).capture { readPayment(sbn, pkg) }
     } catch (t: Throwable) {
       // A listener must never crash; failures are swallowed.
     }
+  }
+
+  /** Called under the owner lock only after consent, Android access and the lease are verified. */
+  private fun readPayment(sbn: StatusBarNotification, pkg: String): InboxEvent? {
+    val notification = sbn.notification ?: return null
+    // Android's bundled group summary repeats its child alerts; skip it
+    if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return null
+
+    val extras = notification.extras ?: return null
+    val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+    // Use EVERY text source the notification offers (expanded big text, the
+    // multi-line preview array, collapsed text), deduped and joined — email
+    // previews truncate, so more surface = fewer missed amounts/payees.
+    val textLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+      ?.joinToString(" ") { it.toString() }
+    val text = listOfNotNull(
+      extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
+      textLines,
+      extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+    ).filter { it.isNotBlank() }.distinct().joinToString(" ").ifBlank { null }
+
+    // Needs an amount; failed / declined / reversed payments are never stored
+    if (!InboxCapturePolicy.shouldCapture(title, text)) return null
+
+    val key = sbn.key ?: ""
+    // Apps often re-post or update the same alert within seconds; capture it once
+    val signature = InboxCapturePolicy.signature(pkg, key, notification.`when`, title, text)
+    if (!RECENT.firstSighting(signature, SystemClock.elapsedRealtime())) return null
+
+    return InboxEvent(key, pkg, title, text, sbn.postTime)
   }
 
   /**

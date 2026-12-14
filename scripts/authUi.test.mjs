@@ -146,11 +146,11 @@ describe('messages', () => {
 
 // ==================================================================
 describe('legacy identity is gone', () => {
-  test('useUser never exposes a user, device id or profile creation', async () => {
+  test('useUser never exposes a user, device id or profile creation', () => {
     const legacy = useUser();
     assert.equal(legacy.user, null);
     assert.equal(legacy.deviceId, null);
-    await assert.rejects(legacy.createUserProfile('Test', '🦊', 'Partner'), /no longer supported/);
+    assert.equal(legacy.createUserProfile, undefined);
   });
 
   test('no device id, stored profile or fake Partner creation remains in the app source', () => {
@@ -189,13 +189,14 @@ describe('v1 screens and data layer are unreachable', () => {
     'src/services/notification.ts', 'src/services/inboxExpense.ts',
     'src/screens/DashboardScreen.tsx', 'src/screens/AnalyticsScreen.tsx', 'src/screens/SavedInsteadScreen.tsx',
     'src/screens/BudgetsScreen.tsx', 'src/screens/HistoryScreen.tsx', 'src/screens/GroupScreen.tsx',
-    'src/screens/SettleScreen.tsx', 'src/screens/InboxScreen.tsx', 'src/screens/WelcomeScreen.tsx',
+    'src/screens/SettleScreen.tsx', 'src/screens/InboxScreen.tsx',
   ];
 
   test('the walk covers the new auth modules', () => {
     for (const f of ['App.tsx', 'src/navigation/AppNavigator.tsx', 'src/hooks/useAuth.tsx', 'src/services/auth.ts', 'src/services/googleAuth.ts', 'src/screens/auth/SignInScreen.tsx', 'src/components/GoogleSignInButton.tsx', 'src/screens/AccountScreen.tsx', 'src/theme/authTheme.ts', 'src/widgets/GroupBalanceWidget.tsx']) {
       assert.ok(graph.includes(f), `${f} reachable`);
     }
+    assert.ok(graph.includes('src/screens/onboarding/OnboardingScreen.tsx'), 'signed-in onboarding gate is reachable');
   });
 
   test('no v1 screen, v1 query module or push-registration module can be loaded', () => {
@@ -204,6 +205,7 @@ describe('v1 screens and data layer are unreachable', () => {
 
   test('the legacy files themselves are preserved for porting', () => {
     for (const f of LEGACY) assert.ok(existsSync(resolve(ROOT, f)), `${f} still exists`);
+    assert.ok(!existsSync(resolve(ROOT, 'src/screens/WelcomeScreen.tsx')), 'two-person onboarding was retired');
   });
 });
 

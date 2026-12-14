@@ -10,6 +10,7 @@ export const AuthLayout: React.FC<{ children: React.ReactNode; centered?: boolea
   <SafeAreaView style={styles.safe}>
     <ScrollView
       contentContainerStyle={[styles.content, centered && styles.centered]}
+      keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
     >
       {children}

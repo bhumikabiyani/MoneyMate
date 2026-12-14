@@ -1,6 +1,5 @@
 /** v1 (device-id) screens. Not mounted since issue #8; kept for porting to schema v2. */
 export type RootStackParamList = {
-  Welcome: undefined;
   MainTabs: undefined;
   GroupDetails: {
     groupId: string;
@@ -28,7 +27,7 @@ export type AuthStackParamList = {
   SignIn: undefined;
 };
 
-/** Signed-in tree. Temporary until onboarding (#9) and the schema v2 screens (#12). */
+/** Signed-in profile gate, onboarding and temporary post-onboarding home. */
 export type AccountStackParamList = {
   AccountHome: undefined;
 };

@@ -15,7 +15,6 @@ interface LegacyUserContext {
   user: User | null;
   loading: boolean;
   deviceId: string | null;
-  createUserProfile: (name: string, avatarEmoji: string, secondPersonName?: string) => Promise<User>;
   clearUserProfile: () => Promise<void>;
 }
 
@@ -23,9 +22,6 @@ const LEGACY_USER: LegacyUserContext = {
   user: null,
   loading: false,
   deviceId: null,
-  createUserProfile: async () => {
-    throw new Error('Device-based profiles are no longer supported. Sign in with your email.');
-  },
   clearUserProfile: async () => {
     await authService?.signOut();
   },

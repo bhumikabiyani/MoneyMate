@@ -19,14 +19,14 @@ object InboxEventStore {
     synchronized(this) {
       instance?.let { return it }
       val app = context.applicationContext
-      val created = OwnedInboxStore(app.filesDir, PrefsOwnerStore(app))
+      val created = OwnedInboxStore(app.filesDir, PrefsOwnerStore(app)) {
+        isNotificationAccessEnabled(app)
+      }
       instance = created
       return created
     }
   }
 
-  /** Dropped (false) while no account is bound or its lease has expired. */
-  fun append(context: Context, event: InboxEvent): Boolean = store(context).capture(event)
 }
 
 private class PrefsOwnerStore(context: Context) : OwnerStore {
@@ -41,6 +41,14 @@ private class PrefsOwnerStore(context: Context) : OwnerStore {
     if (grant == null) edit.remove(KEY_OWNER).remove(KEY_UNTIL)
     else edit.putString(KEY_OWNER, grant.owner).putLong(KEY_UNTIL, grant.untilMs)
     return edit.commit() // synchronous: report a failed disk write to the caller
+  }
+
+  override fun hasConsent(owner: String): Boolean = prefs.getBoolean("capture_consent_v1.$owner", false)
+
+  override fun setConsent(owner: String, allowed: Boolean): Boolean {
+    val key = "capture_consent_v1.$owner"
+    val edit = prefs.edit()
+    return (if (allowed) edit.putBoolean(key, true) else edit.remove(key)).commit()
   }
 
   companion object {
