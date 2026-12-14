@@ -115,7 +115,10 @@ On a hosted instance with backups, follow [Upgrading the backup views](BACKUP_RE
 when applying `20261214100000_complete_onboarding.sql`. It adds a profile
 column and removes direct client updates to intent and completion time.
 Deploy the matching backup validator before re-enabling exports. Roll out
-the onboarding UI after the RPC is available.
+the onboarding UI only after confirming the hosted migration history,
+the authenticated RPC signature, and the nine profile columns in order
+in both the source and backup view. Verify backup login and scheduling
+have returned to their prior state within the trial window.
 
 ## 4. Hosted beta project (Supabase)
 

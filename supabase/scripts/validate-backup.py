@@ -24,17 +24,21 @@ EXPECTED = {
     VERSIONS[:10]: BASE + LEDGER + EDGE + (HISTORY,),
     VERSIONS: BASE + LEDGER + EDGE + (HISTORY,),
 }
+PROFILE_FIELDS_V11 = (
+    b"id, display_name, avatar, usage_intent, onboarding_completed_at, deleted_at, "
+    b"created_at, updated_at, onboarding_shared_space_id"
+)
 HEADER = re.compile(rb"COPY ([a-z_]+\.[a-z_]+) \(([a-z_]+(?:, [a-z_]+)*)\) FROM stdin;\n")
 END = b"\\set mm_backup_complete true\n"
 
 
 def validate(source, target):
     tables, versions = [], []
-    has_onboarding_id = False
+    profile_fields = None
     for line in source:
         if line == END:
             if (EXPECTED.get(tuple(sorted(versions))) != tuple(tables)
-                    or (b"20261214100000" in versions and not has_onboarding_id)
+                    or (b"20261214100000" in versions and profile_fields != PROFILE_FIELDS_V11)
                     or source.read(1)):
                 raise ValueError
             target.write(END)
@@ -48,7 +52,7 @@ def validate(source, target):
         tables.append(table)
         columns = fields.split(b", ")
         if table == b"public.profiles":
-            has_onboarding_id = b"onboarding_shared_space_id" in columns
+            profile_fields = fields
         if table == HISTORY:
             version_index = columns.index(b"version")
         target.write(line)

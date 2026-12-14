@@ -1,9 +1,9 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(26);
+select plan(32);
 
 insert into auth.users (id) select ('90000000-0000-4000-8000-00000000000' || n)::uuid
-  from generate_series(1, 7) n;
+  from generate_series(1, 8) n;
 delete from public.space_members where user_id = '90000000-0000-4000-8000-000000000006';
 update public.profiles set usage_intent='partner', onboarding_completed_at=now()
   where id='90000000-0000-4000-8000-000000000007';
@@ -23,6 +23,18 @@ select throws_ok($$ select public.complete_onboarding('A','X','just_me') $$, 'MM
 set local request.jwt.claim.sub = '90000000-0000-4000-8000-000000000007';
 select is((public.complete_onboarding('A','X','partner','Home')).shared_space_id, null, 'legacy completion has no inferred ID');
 select is((select count(*) from public.spaces), 1::bigint, 'legacy completion does not recreate a shared space');
+
+set local request.jwt.claim.sub = '90000000-0000-4000-8000-000000000008';
+select throws_ok($$ select public.complete_onboarding('A','','just_me') $$, 'MM040', 'invalid_input', 'empty avatar');
+select throws_ok($$ select public.complete_onboarding('A','   ','just_me') $$, 'MM040', 'invalid_input', 'blank avatar');
+select throws_ok($$ select public.complete_onboarding('A',repeat('a',17),'just_me') $$,
+  'MM040', 'invalid_input', '17 characters exceed the avatar limit');
+-- Each joined emoji contains three code points (woman, ZWJ, laptop).
+select throws_ok($$ select public.complete_onboarding('A',repeat('👩‍💻',6),'just_me') $$,
+  'MM040', 'invalid_input', 'six joined emoji exceed 16 code points');
+select lives_ok($$ select public.complete_onboarding('A',repeat('👩‍💻',5) || '🙂','just_me') $$,
+  'exactly 16 code points accepted');
+select is((public.get_my_profile()).avatar, repeat('👩‍💻',5) || '🙂', 'joined emoji stored intact');
 
 set local request.jwt.claim.sub = '90000000-0000-4000-8000-000000000001';
 select throws_ok($$ select public.complete_onboarding(E'\t','X','just_me') $$, 'MM040', 'invalid_input', 'blank name');

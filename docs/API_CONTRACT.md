@@ -357,7 +357,9 @@ const { data, error } = await supabase.rpc('complete_onboarding', {
 | `roommates` | Required | `roommates` |
 
 The server trims surrounding whitespace. Display name must be 1–40 characters,
-avatar 1–16 and shared name 1–60 when required. A blank shared name counts
+avatar 1–16 and shared name 1–60 when required. Count Unicode code points
+after trimming. Joined emoji can contain multiple code points. Pass `🙂`
+when the user skips avatar selection. A blank shared name counts
 as omitted. Invalid fields raise `MM040`. An unknown enum literal fails with
 `22P02` before the function runs. A missing or deleted profile raises `MM001`.
 A missing personal space or missing active ownership raises `MM004`.

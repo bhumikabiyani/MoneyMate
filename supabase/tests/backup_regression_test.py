@@ -154,7 +154,10 @@ create schema private;
 create schema supabase_migrations;
 create table auth.users (id int);
 create table auth.identities (id int);
-create table public.profiles (id int, display_name text);
+create table public.profiles (
+  id uuid, display_name text, avatar text, usage_intent text, onboarding_completed_at timestamptz,
+  deleted_at timestamptz, created_at timestamptz, updated_at timestamptz
+);
 create table public.spaces (id int);
 create table public.space_members (id int);
 create table public.space_invitations (id int);
@@ -256,13 +259,26 @@ class UpgradeTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(len(tables), 17)
         archive = self.query("moneymate_backup", STREAM).stdout
-        self.assertIn(b"COPY public.profiles (id, display_name, onboarding_shared_space_id) FROM stdin;", archive)
+        fields = (b"id, display_name, avatar, usage_intent, onboarding_completed_at, deleted_at, "
+                  b"created_at, updated_at, onboarding_shared_space_id")
+        self.assertIn(b"COPY public.profiles (" + fields + b") FROM stdin;", archive)
         self.assertIn(b"COPY private.edge_limits (id) FROM stdin;\n7\n", archive)
         checked = subprocess.run(["python3", VALIDATOR], input=archive, capture_output=True)
         self.assertEqual(checked.returncode, 0)
 
-        stale = archive.replace(b"onboarding_shared_space_id", b"other_id")
-        self.assertNotEqual(subprocess.run(["python3", VALIDATOR], input=stale, capture_output=True).returncode, 0)
+        # Empty profiles ensure rejection depends on the header alone.
+        for case, invalid in {
+            "missing": fields.replace(b"avatar, ", b""),
+            "missing receipt": fields.replace(b", onboarding_shared_space_id", b""),
+            "substituted": fields.replace(b"usage_intent", b"other_intent"),
+            "reordered": fields.replace(b"created_at, updated_at", b"updated_at, created_at"),
+            "extra": fields + b", extra",
+        }.items():
+            with self.subTest(case=case):
+                stale = archive.replace(fields, invalid)
+                result = subprocess.run(["python3", VALIDATOR], input=stale, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn(b"mm_backup_complete", result.stdout)
 
         # A second run with nothing to change is a no-op.
         self.admin("alter role moneymate_backup nologin;")

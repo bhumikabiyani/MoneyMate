@@ -88,12 +88,12 @@ and [PostgreSQL logical dumps](https://www.postgresql.org/docs/17/app-pgdump.htm
    (`20261214100000_complete_onboarding.sql`) adds
    `profiles.onboarding_shared_space_id`. Refresh the backup views during
    rollout even when upgrading from migration ten. The validator requires
-   this column for snapshots with migration eleven. An
+   all nine profile columns in schema order for migration eleven. An
    unknown version, missing section or duplicate section blocks upload or
    rolls back recovery. Review the version list with each migration.
    If the table list or columns change, upgrade the views in place as
    described in [Upgrading the backup views](#upgrading-the-backup-views)
-   before another drill. This includes applying migrations eight to ten to
+   before another drill. This includes applying migrations eight to eleven to
    the seven-migration database. Never rerun the provisioning script on a
    provisioned environment.
    After review, set a random password using psql's `\password moneymate_backup`
@@ -168,7 +168,7 @@ without touching the role's password, its expiry or the GitHub secrets:
    rechecks permissions and the manifest before exporting a row.
 
 `python3 -B supabase/tests/backup_regression_test.py` covers the upgrade from
-the seven-migration shape (14 views) to all ten migrations (17 views), the
+the seven-migration shape (14 views) to all eleven migrations (17 views), the
 unchanged password hash and expiry, a no-op rerun, and rollback when a
 dependent object, an extra object, an unreviewed table or a wider grant exists.
 
@@ -225,7 +225,7 @@ to live data, preserving de-identified shared financial history. The endpoint
 does not modify existing encrypted files. Track the minimum identifiers
 and deletion times needed for replay in a restricted register separate from the
 database backups. Check that register during every recovery. Before reopening
-access, migrate a restored instance through `20261213100000_account_delete.sql`.
+access, migrate a restored instance through `20261214100000_complete_onboarding.sql`.
 For each verified deletion after the snapshot, have a trusted operator run
 `edge_account_delete` for the original UUID when its profile exists. Verify
 success before removing the matching Auth user through the admin API.
