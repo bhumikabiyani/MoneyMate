@@ -22,11 +22,15 @@ export type InboxItem = {
   status: InboxStatus;
   /** Set while an expense is being created from this item ('adding'). */
   claimedAt?: number;
+  /** Reference to a confirmed submission. Its financial payload lives in SecureStore. */
+  submission?: { requestId: string; spaceId: string };
+  /** Kept through a definitive rejection so a corrected payment still uses the same UUID. */
+  expenseRequestId?: string;
   /** Other source packages already matched to this payment (cross-source de-dupe). */
   twinSources?: string[];
 };
 
-export type ParsedExpenseDraft = Omit<InboxItem, 'status' | 'claimedAt' | 'twinSources'>;
+export type ParsedExpenseDraft = Omit<InboxItem, 'status' | 'claimedAt' | 'submission' | 'expenseRequestId' | 'twinSources'>;
 
 /** Parsing looks at no more than this much text (must match the native capture policy). */
 export const MAX_HAYSTACK_LEN = 2000;

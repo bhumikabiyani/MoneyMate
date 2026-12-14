@@ -134,7 +134,7 @@ function parseManifest(raw: string): Manifest | null {
 
 export function createChunkedSecureStorage(
   backend: SecureKeyValueBackend,
-  options: { onIssue?: (issue: StorageIssue) => void } = {}
+  options: { onIssue?: (issue: StorageIssue) => void; preserveUnreadable?: boolean } = {}
 ): SessionStorage {
   const report = (issue: StorageIssue) => {
     try {
@@ -143,6 +143,14 @@ export function createChunkedSecureStorage(
       // diagnostics must never break storage
     }
   };
+
+  async function onReadFailure(key: string, issue: 'corrupt' | 'unreadable'): Promise<null> {
+    report(issue);
+    // Treating an unreadable journal as absent could replace an in-flight request ID.
+    if (options.preserveUnreadable) throw new Error('Secure data could not be read.');
+    await wipeQuietly(key);
+    return null;
+  }
 
   const manifestKey = (key: string) => `${key}.m`;
   /** Keys whose orphan chunks were already swept in this process. */
@@ -205,9 +213,7 @@ export function createChunkedSecureStorage(
         try {
           rawManifest = await backend.getItem(manifestKey(key));
         } catch {
-          report('unreadable');
-          await wipeQuietly(key);
-          return null;
+          return onReadFailure(key, 'unreadable');
         }
         if (rawManifest === null) {
           if (!swept.has(key)) {
@@ -220,9 +226,7 @@ export function createChunkedSecureStorage(
 
         const manifest = parseManifest(rawManifest);
         if (!manifest) {
-          report('corrupt');
-          await wipeQuietly(key);
-          return null;
+          return onReadFailure(key, 'corrupt');
         }
 
         let value = '';
@@ -231,22 +235,16 @@ export function createChunkedSecureStorage(
           try {
             chunk = await backend.getItem(chunkKey(key, manifest.slot, i));
           } catch {
-            report('unreadable');
-            await wipeQuietly(key);
-            return null;
+            return onReadFailure(key, 'unreadable');
           }
           if (chunk === null) {
-            report('corrupt');
-            await wipeQuietly(key);
-            return null;
+            return onReadFailure(key, 'corrupt');
           }
           value += chunk;
         }
 
         if (value.length !== manifest.len || checksum(value) !== manifest.sum) {
-          report('corrupt');
-          await wipeQuietly(key);
-          return null;
+          return onReadFailure(key, 'corrupt');
         }
         return value;
       });

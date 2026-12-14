@@ -21,6 +21,9 @@ export const fake = {
       users: [],
       groups: [],
       group_members: [],
+      spaces: [],
+      space_members: [],
+      profiles: [],
       expenses: [],
       expense_splits: [],
       settlements: [],
@@ -35,6 +38,23 @@ export const fake = {
     this.failures = [];
     this.delayBefore = null;
     this.delayAfter = null;
+    this.session = null;
+    this.generation = 0;
+    this.authenticatedReads = false;
+    this.tokens = new Map();
+    this.inFlight = 0;
+    this.maxInFlight = 0;
+  },
+
+  signInAs(id) {
+    this.authenticatedReads = true;
+    this.generation++;
+    this.session = id ? { user: { id }, access_token: `test-token:${this.generation}` } : null;
+    if (id) this.tokens.set(`Bearer ${this.session.access_token}`, id);
+  },
+
+  readGeneration(id) {
+    return this.session?.user.id === id ? this.generation : null;
   },
 
   /** Inject an error for every executed query matching `predicate(call)`. */
@@ -56,6 +76,10 @@ function matches(row, filters) {
     if (f.op === 'in' && !f.val.includes(v)) return false;
     if (f.op === 'gte' && !(v >= f.val)) return false;
     if (f.op === 'lte' && !(v <= f.val)) return false;
+    if (f.op === 'lt' && !(v < f.val)) return false;
+    if (f.op === 'is' && v !== f.val) return false;
+    if (f.op === 'ilike' && !(typeof v === 'string' && v.toLowerCase().includes(f.val.slice(1, -1).toLowerCase()))) return false;
+    if (f.op === 'or' && !f.val.some((condition) => matches(row, [condition]))) return false;
   }
   return true;
 }
@@ -100,6 +124,7 @@ class Query {
     this.limitN = null;
     this.mode = 'many';
     this.payload = null;
+    this.authorization = null;
   }
 
   select(columns = '*') {
@@ -116,6 +141,18 @@ class Query {
   in(col, val) { this.filters.push({ op: 'in', col, val: [...val] }); return this; }
   gte(col, val) { this.filters.push({ op: 'gte', col, val }); return this; }
   lte(col, val) { this.filters.push({ op: 'lte', col, val }); return this; }
+  lt(col, val) { this.filters.push({ op: 'lt', col, val }); return this; }
+  is(col, val) { this.filters.push({ op: 'is', col, val }); return this; }
+  ilike(col, val) { this.filters.push({ op: 'ilike', col, val }); return this; }
+  or(expression) {
+    const conditions = expression.split(',').map((clause) => {
+      const [col, op, val] = clause.split('.');
+      return { col, op, val };
+    });
+    this.filters.push({ op: 'or', val: conditions });
+    return this;
+  }
+  setHeader(name, value) { if (name.toLowerCase() === 'authorization') this.authorization = value; return this; }
   order(col, opts = {}) { this.orders.push({ col, ascending: opts.ascending !== false }); return this; }
   range(from, to) { this.rangeFrom = from; this.rangeTo = to; return this; }
   limit(n) { this.limitN = n; return this; }
@@ -136,18 +173,28 @@ class Query {
       range: this.rangeFrom === null ? null : [this.rangeFrom, this.rangeTo],
     };
     fake.calls.push(call);
+    if (fake.authenticatedReads) call.account = fake.tokens.get(this.authorization);
     const sleep = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : null);
-    // Delay before the query "reaches the database" (lets tests order a write after a read)
-    await sleep(fake.delayBefore ? fake.delayBefore(call) : 0);
-    // The result is a snapshot taken now; latency is added after it, like a real round-trip
-    const result = this._compute(call);
-    await sleep(fake.latencyMs + (fake.delayAfter ? fake.delayAfter(call) : 0));
-    return result;
+    fake.inFlight++;
+    fake.maxInFlight = Math.max(fake.maxInFlight, fake.inFlight);
+    try {
+      // Delay before the query reaches the database to order a write after a read.
+      await sleep(fake.delayBefore ? fake.delayBefore(call) : 0);
+      const result = this._compute(call);
+      await sleep(fake.latencyMs + (fake.delayAfter ? fake.delayAfter(call) : 0));
+      return result;
+    } finally {
+      fake.inFlight--;
+    }
   }
 
   _compute(call) {
     if (fake.failures.some((fn) => fn(call))) {
       return { data: null, error: { message: `injected failure on ${this.table}`, code: 'TEST' } };
+    }
+
+    if (fake.authenticatedReads && (!call.account || this.op !== 'select')) {
+      return { data: null, error: { code: '42501' }, status: 403 };
     }
 
     const rows = fake.tables[this.table];
@@ -182,6 +229,29 @@ class Query {
 
     // select
     let result = rows.filter((r) => matches(r, this.filters));
+    if (fake.authenticatedReads) {
+      const account = call.account;
+      const active = new Set(fake.tables.space_members.filter((row) => row.user_id === account && row.status === 'active').map((row) => row.space_id));
+      switch (this.table) {
+        case 'spaces': result = result.filter((row) => active.has(row.id)); break;
+        case 'space_members':
+        case 'expenses':
+        case 'expense_splits':
+        case 'settlements': result = result.filter((row) => active.has(row.space_id)); break;
+        case 'categories': result = result.filter((row) => row.space_id === null || active.has(row.space_id)); break;
+        case 'savings':
+        case 'budgets': result = result.filter((row) => row.user_id === account); break;
+        case 'profiles': {
+          if (!this.columns.split(',').every((field) => ['id', 'display_name', 'avatar', 'deleted_at'].includes(field.trim()))) {
+            return { data: null, error: { code: '42501' }, status: 403 };
+          }
+          const visible = new Set(fake.tables.space_members.filter((row) => active.has(row.space_id)).map((row) => row.user_id));
+          result = result.filter((row) => account === row.id || visible.has(row.id));
+          break;
+        }
+        default: return { data: null, error: { code: '42501' }, status: 403 };
+      }
+    }
     if (this.orders.length > 0) result = [...result].sort((a, b) => compare(a, b, this.orders));
     if (this.rangeFrom !== null) result = result.slice(this.rangeFrom, this.rangeTo + 1);
     if (this.limitN !== null) result = result.slice(0, this.limitN);
@@ -205,9 +275,15 @@ class Query {
 }
 
 export const supabase = {
+  auth: { async getSession() { return { data: { session: clone(fake.session) }, error: null }; } },
   from(table) {
     return new Query(table);
   },
 };
 
 export const isSupabaseConfigured = true;
+export const isLocalSupabase = false;
+export const pinnedSupabase = null;
+
+// Only archived-client regression tests receive a legacy transport.
+export const getLegacyClient = () => supabase;

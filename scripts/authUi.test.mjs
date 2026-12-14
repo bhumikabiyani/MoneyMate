@@ -185,10 +185,10 @@ function importGraph(entry) {
 describe('v1 screens and data layer are unreachable', () => {
   const graph = importGraph('index.ts');
   const LEGACY = [
-    'src/services/db.ts', 'src/services/screenData.ts', 'src/services/dataLayerCore.ts', 'src/services/screenCalculations.ts',
-    'src/services/notification.ts', 'src/services/inboxExpense.ts',
-    'src/screens/SavedInsteadScreen.tsx', 'src/screens/GroupScreen.tsx',
-    'src/screens/SettleScreen.tsx', 'src/screens/InboxScreen.tsx',
+    'src/services/legacyDb.ts', 'src/services/legacyScreenData.ts', 'src/services/dataLayerCore.ts', 'src/services/screenCalculations.ts',
+    'src/services/inboxExpense.ts', 'src/services/spaceFixtures.ts',
+    'src/screens/GroupScreen.tsx',
+    'src/screens/SettleScreen.tsx',
   ];
 
   test('the walk covers the new auth modules', () => {
@@ -196,17 +196,19 @@ describe('v1 screens and data layer are unreachable', () => {
       assert.ok(graph.includes(f), `${f} reachable`);
     }
     assert.ok(graph.includes('src/screens/onboarding/OnboardingScreen.tsx'), 'signed-in onboarding gate is reachable');
-    for (const f of ['spaces/SpacesPreview', 'DashboardScreen', 'HistoryScreen', 'AnalyticsScreen', 'BudgetsScreen', 'spaces/SpaceDetailsScreen', 'members/MembersScreen']) {
-      assert.ok(graph.includes(`src/screens/${f}.tsx`), `${f} reachable through the fixture preview`);
+    for (const f of ['spaces/SpacesApp', 'DashboardScreen', 'HistoryScreen', 'AnalyticsScreen', 'BudgetsScreen', 'SavedInsteadScreen', 'InboxScreen', 'spaces/SpaceDetailsScreen', 'members/MembersScreen']) {
+      assert.ok(graph.includes(`src/screens/${f}.tsx`), `${f} reachable through the live application`);
     }
     const onboarding = readFileSync(resolve(ROOT, 'src/screens/onboarding/OnboardingScreen.tsx'), 'utf8');
-    assert.match(onboarding, /case 'ready':\s*if \(__DEV__ && showPreview\) \{\s*const \{ SpacesPreview \} = require\('\.\.\/spaces\/SpacesPreview'\)/);
-    assert.match(readFileSync(resolve(ROOT, 'src/navigation/AppNavigator.tsx'), 'utf8'), /<InviteIntentProvider enabled=\{__DEV__\}>/);
-    assert.ok(graph.includes('src/components/invite/InvitationReview.tsx'), 'review is mounted through the development spaces preview');
-    assert.ok(!graph.includes('src/services/remoteMembers.ts'), 'hosted membership adapter is reserved for Issue #12');
+    assert.match(onboarding, /case 'ready':[\s\S]*<SpacesApp accountId=\{accountId\} target=\{pushTarget\} \/>[\s\S]*case 'loading':/);
+    assert.match(readFileSync(resolve(ROOT, 'src/navigation/AppNavigator.tsx'), 'utf8'), /<InviteIntentProvider enabled>/);
+    assert.ok(graph.includes('src/components/invite/InvitationReview.tsx'), 'invitation review is mounted after onboarding');
+    assert.ok(graph.includes('src/services/remoteMembers.ts'), 'live membership and invitation adapter');
+    assert.ok(graph.includes('src/services/remoteSpaces.ts'), 'live space management adapter');
+    assert.ok(!existsSync(resolve(ROOT, 'src/screens/spaces/SpacesPreview.tsx')), 'preview entry removed');
   });
 
-  test('no v1 screen, v1 query module or push-registration module can be loaded', () => {
+  test('no v1 screen, legacy query module or fixture can be loaded', () => {
     for (const f of LEGACY) assert.ok(!graph.includes(f), `${f} must not be reachable from index.ts`);
   });
 
@@ -217,7 +219,7 @@ describe('v1 screens and data layer are unreachable', () => {
 });
 
 // ==================================================================
-describe('widget lockdown', () => {
+describe('widget neutral fallback and migration', () => {
   beforeEach(() => {
     asyncStore.clear();
     widgetUpdates.length = 0;
@@ -234,7 +236,7 @@ describe('widget lockdown', () => {
     assert.deepEqual([...asyncStore.keys()], ['expense.inbox.v2.someone']);
   });
 
-  test('the task handler shows the neutral tile, never data, and drops that widget\'s cache', async () => {
+  test('without an authorized selection the task shows the neutral tile and drops legacy widget values', async () => {
     for (const action of ['WIDGET_ADDED', 'WIDGET_UPDATE', 'WIDGET_RESIZED', 'WIDGET_CLICK']) {
       asyncStore.set('widget_group_3', 'g-1');
       asyncStore.set('widget_user_3', 'legacy-user');
@@ -254,27 +256,19 @@ describe('widget lockdown', () => {
     assert.equal(asyncStore.size, 0);
   });
 
-  test('updating placed widgets replaces whatever they showed with the neutral tile', async () => {
-    asyncStore.set('widget_user_5', 'legacy-user');
-    widget.triggerGroupBalanceWidgetUpdate();
+  test('invalidating placed widgets immediately requests a neutral update', async () => {
+    widget.triggerGroupBalanceWidgetUpdate('neutral');
     assert.equal(widgetUpdates.length, 1);
     assert.ok(isPaused(await widgetUpdates[0].renderWidget({ widgetId: 5 })));
-    assert.equal(asyncStore.size, 0);
   });
 
-  test('the configuration screen offers no user picker and loads nothing', () => {
-    const results = [];
-    const el = widget.GroupWidgetConfigScreen({ widgetInfo: { widgetId: 1 }, renderWidget: () => {}, setResult: (r) => results.push(r) });
-    const texts = [];
-    const walk = (n) => {
-      if (n == null || typeof n !== 'object') { if (typeof n === 'string') texts.push(n); return; }
-      [].concat(n.props?.children ?? []).forEach(walk);
-      if (n.props?.onPress) n.props.onPress();
-    };
-    walk(el);
-    assert.ok(texts.some((t) => /paused/.test(t)));
-    assert.ok(!texts.some((t) => /user profile/i.test(t)));
-    assert.deepEqual(results, ['cancel']);
+  test('the configuration renders only an authorized space selector and the Expo provider is enabled', () => {
+    const source = readFileSync(resolve(ROOT, 'src/widgets/GroupBalanceWidget.tsx'), 'utf8');
+    assert.match(source, /controller\?\.choices\(\)/);
+    assert.doesNotMatch(source, /getAllUsers|selectedUser|legacyDb/);
+    const { expo } = JSON.parse(readFileSync(resolve(ROOT, 'app.json'), 'utf8'));
+    const plugin = expo.plugins.find((item) => Array.isArray(item) && item[0] === 'react-native-android-widget');
+    assert.ok(plugin[1].widgets.some((item) => item.name === 'GroupBalanceWidget' && item.widgetFeatures === 'reconfigurable'));
   });
 });
 

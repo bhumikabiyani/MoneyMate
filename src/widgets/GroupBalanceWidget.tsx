@@ -1,114 +1,160 @@
-import React from 'react';
-import { View, Text, TouchableOpacity } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, Platform, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
-  FlexWidget,
-  TextWidget,
-  WidgetConfigurationScreenProps,
-  WidgetTaskHandlerProps,
-  requestWidgetUpdate,
+  FlexWidget, TextWidget, type WidgetConfigurationScreenProps, type WidgetTaskHandlerProps, requestWidgetUpdate,
 } from 'react-native-android-widget';
-
-/**
- * Home-screen widget: TEMPORARILY PAUSED (issue #8).
- *
- * The v1 widget let anyone pick any user profile and showed that user's group
- * balances, read with the device-id identity. Until it is rebuilt on accounts and
- * schema v2 it:
- * - shows no financial data, names or groups (only a neutral "open the app" tile);
- * - performs no database queries and has no user picker;
- * - deletes the per-widget selections the v1 widget cached on the device.
- */
+import { appLink } from '../navigation/deepLinks';
+import { createReadDatabase } from '../services/db';
+import { createScreenReads } from '../services/screenData';
+import { AUTH_STORAGE_KEY, createChunkedSecureStorage, createSecureStoreBackend, secureSessionStorage } from '../services/secureSessionStorage';
+import { supabase } from '../services/supabase';
+import { createWidgetController, widgetAccess, type WidgetBalance } from '../services/widgetAccess';
 
 const LEGACY_KEY = /^widget_(group|user)_/;
 
-/** Removes the cached v1 selections (group id, user id) of every widget. */
 export async function purgeWidgetCache(): Promise<void> {
   try {
-    const keys = await AsyncStorage.getAllKeys();
-    const stale = keys.filter((k) => LEGACY_KEY.test(k));
-    if (stale.length > 0) await AsyncStorage.multiRemove(stale);
-  } catch {
-    // retried on the next launch
-  }
+    const stale = (await AsyncStorage.getAllKeys()).filter((key) => LEGACY_KEY.test(key));
+    if (stale.length) await AsyncStorage.multiRemove(stale);
+  } catch { /* retry on the next launch */ }
 }
 
-async function purgeWidget(widgetId: number): Promise<void> {
-  try {
-    await AsyncStorage.multiRemove([`widget_group_${widgetId}`, `widget_user_${widgetId}`]);
-  } catch {
-    // retried on the next launch
-  }
-}
+const client = supabase;
+const controller = client ? createWidgetController(
+  widgetAccess, createChunkedSecureStorage(createSecureStoreBackend(), { preserveUnreadable: true }),
+  async (ticket) => {
+    if (await secureSessionStorage.getItem(`${AUTH_STORAGE_KEY}-signout-pending`) || !widgetAccess.current(ticket)) return null;
+    const { data, error } = await client.auth.getSession();
+    const session = data.session;
+    if (error || !session || !widgetAccess.current(ticket) ||
+        (ticket.accountId && session.user.id !== ticket.accountId)) return null;
+    const { data: profile, error: profileError } = await client.rpc('get_my_profile')
+      .setHeader('Authorization', `Bearer ${session.access_token}`);
+    if (profileError || profile?.id !== session.user.id || !profile.onboarding_completed_at) return null;
+    return session.user.id;
+  },
+  (id, ticket) => createScreenReads(createReadDatabase(client, (actor) =>
+    actor === id && widgetAccess.current(ticket) ? ticket.revision : null)).widgetSpaces(id),
+  (id, space, ticket) => createScreenReads(createReadDatabase(client, (actor) =>
+    actor === id && widgetAccess.current(ticket) ? ticket.revision : null)).widgetBalance(id, space),
+) : null;
 
-// ====================================================
-// 1. WIDGET UI
-// ====================================================
 export function WidgetPausedLayout() {
-  return (
-    <FlexWidget
-      clickAction="OPEN_APP"
-      style={{
-        width: 'match_parent',
-        height: 'match_parent',
-        backgroundColor: '#FFFFFF',
-        borderRadius: 16,
-        padding: 16,
-        flexDirection: 'column',
-        justifyContent: 'center',
-      }}
-    >
-      <TextWidget text="MoneyMate" style={{ fontSize: 14, fontWeight: 'bold', color: '#1E293B' }} />
-      <TextWidget
-        text="Open the app to see your spending"
-        style={{ fontSize: 12, color: '#64748B', marginTop: 4 }}
-      />
+  return <FlexWidget clickAction="OPEN_APP" style={{
+    width: 'match_parent', height: 'match_parent', backgroundColor: '#FFFFFF', borderRadius: 16,
+    padding: 16, flexDirection: 'column', justifyContent: 'center',
+  }}>
+    <TextWidget text="MoneyMate" style={{ fontSize: 14, fontWeight: 'bold', color: '#1E293B' }} />
+    <TextWidget text="Open the app to see your spending" style={{ fontSize: 12, color: '#64748B', marginTop: 4 }} />
+  </FlexWidget>;
+}
+
+function BalanceLayout({ data }: { data: WidgetBalance }) {
+  const { space, balance } = data;
+  const money = Math.abs(balance).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  const balanceText = balance > 0 ? `You are owed ₹${money}` : balance < 0 ? `You owe ₹${money}` : 'All settled';
+  return <FlexWidget style={{
+    width: 'match_parent', height: 'match_parent', backgroundColor: '#FFFFFF', borderRadius: 16,
+    padding: 16, flexDirection: 'column', justifyContent: 'space-between',
+  }}>
+    <FlexWidget clickAction="OPEN_URI" clickActionData={{ uri: appLink(`space/${space.id}`) }} style={{ flexDirection: 'column' }}>
+      <TextWidget text="MoneyMate 💸" style={{ fontSize: 14, fontWeight: 'bold', color: '#1E293B' }} />
+      <TextWidget text={space.name} style={{ fontSize: 12, color: '#64748B', marginTop: 4 }} />
+      {space.type === 'shared' && <TextWidget text={balanceText} style={{
+        fontSize: 12, color: balance > 0 ? '#16A34A' : balance < 0 ? '#DC2626' : '#64748B',
+      }} />}
     </FlexWidget>
-  );
+    <FlexWidget clickAction="OPEN_URI" clickActionData={{ uri: appLink(`add-expense?space=${space.id}`) }}
+      style={{ width: 'match_parent', height: 36, backgroundColor: '#16A34A', borderRadius: 8,
+        justifyContent: 'center', alignItems: 'center' }}>
+      <TextWidget text="+ Add Expense" style={{ fontSize: 12, fontWeight: 'bold', color: '#FFFFFF' }} />
+    </FlexWidget>
+  </FlexWidget>;
 }
 
-// ====================================================
-// 2. CONFIGURATION SCREEN (no user picker, no data)
-// ====================================================
-export function GroupWidgetConfigScreen({ setResult }: WidgetConfigurationScreenProps) {
-  return (
-    <View style={{ flex: 1, backgroundColor: '#F8FAFC', padding: 24, justifyContent: 'center' }}>
-      <Text style={{ fontSize: 20, fontWeight: '800', color: '#1E293B', textAlign: 'center', marginBottom: 8 }}>
-        Widget coming back soon
-      </Text>
-      <Text style={{ fontSize: 14, color: '#64748B', textAlign: 'center', marginBottom: 28 }}>
-        The balance widget is paused while MoneyMate moves to secure accounts.
-      </Text>
-      <TouchableOpacity
-        onPress={() => setResult('cancel')}
-        style={{ alignSelf: 'center', backgroundColor: '#22C55E', borderRadius: 16, paddingHorizontal: 24, paddingVertical: 12 }}
-      >
-        <Text style={{ color: '#FFFFFF', fontWeight: '600' }}>Close</Text>
-      </TouchableOpacity>
-    </View>
-  );
-}
+export function GroupWidgetConfigScreen({ widgetInfo, renderWidget, setResult }: WidgetConfigurationScreenProps) {
+  const [state, setState] = useState<Awaited<ReturnType<NonNullable<typeof controller>['choices']>>>();
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [retry, setRetry] = useState(0);
 
-// ====================================================
-// 3. BACKGROUND TASK HANDLER
-// ====================================================
-export async function widgetTaskHandler({ widgetInfo, widgetAction, renderWidget }: WidgetTaskHandlerProps) {
-  await purgeWidget(widgetInfo.widgetId);
-  if (widgetAction === 'WIDGET_DELETED') return;
-  renderWidget(<WidgetPausedLayout />);
-}
+  useEffect(() => {
+    let live = true;
+    const load = () => {
+      setState(undefined);
+      void (controller?.choices() ?? Promise.resolve(null)).then((value) => { if (live) setState(value); });
+    };
+    load();
+    const unsubscribe = widgetAccess.subscribe((mode) => { if (mode === 'neutral') load(); });
+    return () => { live = false; unsubscribe(); };
+  }, [retry]);
 
-/** Re-renders every placed widget with the neutral tile (replaces any balance still shown). */
-export function triggerGroupBalanceWidgetUpdate() {
-  try {
-    requestWidgetUpdate({
-      widgetName: 'GroupBalanceWidget',
-      renderWidget: async (widgetInfo) => {
-        await purgeWidget(widgetInfo.widgetId);
-        return <WidgetPausedLayout />;
-      },
-    });
-  } catch {
-    // no widgets placed, or widgets unsupported in this build
+  async function choose(accountId: string, spaceId: string) {
+    if (saving) return;
+    setError('');
+    setSaving(true);
+    const ticket = widgetAccess.snapshot();
+    const data = await controller?.select(widgetInfo.widgetId, accountId, spaceId);
+    if (data && widgetAccess.current(ticket)) {
+      renderWidget(<BalanceLayout data={data} />);
+      setResult('ok');
+    } else {
+      renderWidget(<WidgetPausedLayout />);
+      setError('Could not verify this space. Choose another space or try again.');
+      setSaving(false);
+    }
   }
+
+  return <View style={{ flex: 1, backgroundColor: '#F8FAFC', padding: 24 }}>
+    <Text style={{ color: '#1E293B', fontSize: 20, fontWeight: 'bold', marginBottom: 8 }}>Select a space</Text>
+    <Text style={{ color: '#64748B', fontSize: 13, marginBottom: 16 }}>
+      Pick a space to show on your home screen.
+    </Text>
+    {state === undefined && <ActivityIndicator color="#22C55E" />}
+    {state === null && <Text style={{ color: '#64748B' }}>Open MoneyMate and finish signing in, then try again online.</Text>}
+    {state?.spaces.length === 0 && <Text style={{ color: '#64748B' }}>No spaces available.</Text>}
+    {error !== '' && <Text accessibilityRole="alert" style={{ color: '#BE123C', marginVertical: 8 }}>{error}</Text>}
+    <ScrollView showsVerticalScrollIndicator={false}>
+      {state?.spaces.map((space) => <TouchableOpacity key={space.id} accessibilityRole="button" disabled={saving}
+        onPress={() => void choose(state.accountId, space.id)}
+        style={{ backgroundColor: '#FFF', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 12, padding: 16, marginBottom: 12 }}>
+        <Text style={{ color: '#334155', fontSize: 16, fontWeight: 'bold' }}>{space.name}</Text>
+        <Text style={{ color: '#64748B', fontSize: 12 }}>{space.type === 'personal' ? 'Personal spending log' : 'Shared space'}</Text>
+      </TouchableOpacity>)}
+    </ScrollView>
+    {state === null && <TouchableOpacity onPress={() => setRetry((value) => value + 1)} accessibilityRole="button">
+      <Text style={{ color: '#047857', paddingVertical: 12 }}>Retry</Text>
+    </TouchableOpacity>}
+    <TouchableOpacity disabled={saving} onPress={() => setResult('cancel')} accessibilityRole="button">
+      <Text style={{ color: '#334155', paddingVertical: 12 }}>Cancel</Text>
+    </TouchableOpacity>
+  </View>;
 }
+
+async function buildWidget(widgetId: number) {
+  const ticket = widgetAccess.snapshot();
+  const data = await controller?.read(widgetId);
+  return data && widgetAccess.current(ticket) ? <BalanceLayout data={data} /> : <WidgetPausedLayout />;
+}
+
+export async function widgetTaskHandler({ widgetInfo, widgetAction, renderWidget }: WidgetTaskHandlerProps) {
+  await AsyncStorage.multiRemove([`widget_group_${widgetInfo.widgetId}`, `widget_user_${widgetInfo.widgetId}`]).catch(() => {});
+  if (widgetAction === 'WIDGET_DELETED') {
+    await controller?.forget(widgetInfo.widgetId).catch(() => {});
+    return;
+  }
+  const ticket = widgetAccess.snapshot();
+  const widget = await buildWidget(widgetInfo.widgetId);
+  renderWidget(widgetAccess.current(ticket) ? widget : <WidgetPausedLayout />);
+}
+
+export function triggerGroupBalanceWidgetUpdate(mode: 'neutral' | 'refresh' = 'refresh') {
+  if (Platform.OS !== 'android') return;
+  void requestWidgetUpdate({
+    widgetName: 'GroupBalanceWidget',
+    renderWidget: ({ widgetId }) => mode === 'neutral' ? <WidgetPausedLayout /> : buildWidget(widgetId),
+  }).catch(() => {});
+}
+
+widgetAccess.subscribe(triggerGroupBalanceWidgetUpdate);

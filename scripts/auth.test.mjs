@@ -208,7 +208,7 @@ describe('session state machine', () => {
  */
 let bootSeq = 0;
 const booted = [];
-function boot(gotrue, hooks = []) {
+function boot(gotrue, hooks = [], options = {}) {
   const id = ++bootSeq;
   let dead = false;
   const client = createClient('http://gotrue.test', 'anon-test-key', {
@@ -231,6 +231,7 @@ function boot(gotrue, hooks = []) {
     onSessionEnded: [(u) => ended.push(u), ...hooks],
     sessionTimeoutMs: 300,
     google: googleAuth,
+    ...options,
   });
   const app = { client, service, ended, googleAuth, kill: () => { dead = true; service.stop(); } };
   booted.push(app);
@@ -729,4 +730,61 @@ describe('Google sign-in service (Credential Manager)', () => {
     const failing = createGoogleAuth({ isGoogleCredentialAvailable: true, signIn: async () => ({}), signOut: async () => { throw new Error('x'); } }, { webClientId: 'w' });
     await failing.signOut();
   });
+});
+
+test('push cleanup uses the departing JWT after native unbind and before session revocation', async () => {
+  const gotrue = makeGoTrue();
+  const state = { bound: null, events: [] };
+  const app = boot(gotrue, [], {
+    bindAccount: (id) => { state.bound = id; if (id === null) state.events.push('unbound'); },
+    removeDevicePushToken: async (id, token) => {
+      assert.equal(state.bound, null);
+      assert.ok(gotrue.access.has(token));
+      assert.equal(id, leaving);
+      assert.ok(!gotrue.calls.some((call) => call.includes('/logout')));
+      state.events.push('push cleanup');
+    },
+  });
+  const leaving = await signIn(gotrue, app.service, 'local-push-signout@example.test');
+  await app.service.signOut();
+  assert.deepEqual(state.events.slice(0, 2), ['unbound', 'push cleanup']);
+  assert.ok(gotrue.calls.some((call) => call.includes('/logout')));
+  assert.equal(await secureSessionStorage.getItem(AUTH_STORAGE_KEY), null);
+});
+
+test('offline sign-out aborts a hung push cleanup and clears credentials', async () => {
+  const gotrue = makeGoTrue();
+  let aborted = false;
+  const app = boot(gotrue, [], {
+    pushCleanupTimeoutMs: 15,
+    removeDevicePushToken: (_, __, signal) => {
+      signal.addEventListener('abort', () => { aborted = true; }, { once: true });
+      return new Promise(() => {});
+    },
+  });
+  await signIn(gotrue, app.service, 'local-push-offline@example.test');
+  gotrue.offline = true;
+  const result = await app.service.signOut();
+  assert.ok(aborted);
+  assert.equal(result.ok, true);
+  assert.equal(app.service.getState().status, 'signedOut');
+  assert.equal(await secureSessionStorage.getItem(AUTH_STORAGE_KEY), null);
+});
+
+test('an interrupted sign-out can clean up the stored device token before restoring a session', async () => {
+  const gotrue = makeGoTrue();
+  const first = boot(gotrue);
+  const leaving = await signIn(gotrue, first.service, 'local-push-restart@example.test');
+  await secureSessionStorage.setItem(`${AUTH_STORAGE_KEY}-signout-pending`, '1');
+  first.kill();
+  const cleaned = [];
+  const restarted = boot(gotrue, [], {
+    bindAccount: (id) => { assert.equal(id, null); },
+    removeDevicePushToken: async (id, jwt) => {
+      if (gotrue.access.has(jwt)) cleaned.push(id);
+    },
+  });
+  assert.equal((await restarted.service.start()).status, 'signedOut');
+  assert.deepEqual(cleaned, [leaving]);
+  assert.equal(await secureSessionStorage.getItem(AUTH_STORAGE_KEY), null);
 });

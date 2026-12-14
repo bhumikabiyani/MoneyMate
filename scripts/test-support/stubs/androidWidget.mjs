@@ -3,4 +3,4 @@
 export const FlexWidget = 'FlexWidget';
 export const TextWidget = 'TextWidget';
 export const widgetUpdates = [];
-export function requestWidgetUpdate(options) { widgetUpdates.push(options); }
+export async function requestWidgetUpdate(options) { widgetUpdates.push(options); }

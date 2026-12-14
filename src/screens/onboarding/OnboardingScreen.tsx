@@ -1,4 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
+import type { PushTarget } from '../../navigation/pushIntent';
+import { ReadyNavigation } from '../../navigation/AppLinks';
+import { SpacesApp } from '../spaces/SpacesApp';
+import { InvitationCodeEntry } from '../../components/invite/InvitationCodeEntry';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -10,7 +14,6 @@ import { useInviteIntent } from '../../navigation/InviteIntentProvider';
 import { presetAvatars, usageChoices, type PresetAvatar } from '../../services/onboarding';
 import type { OnboardingState, createOnboardingFlow } from '../../services/onboardingFlow';
 import { onboardingTheme } from '../../theme/onboardingTheme';
-import { AccountScreen } from '../AccountScreen';
 
 const avatarLabels: Record<PresetAvatar, string> = {
   '🙂': 'Smile', '🌿': 'Leaf', '🌙': 'Moon', '🌻': 'Sunflower', '🪴': 'Plant', '✨': 'Sparkles',
@@ -119,19 +122,14 @@ function AccountOnboarding({ accountId, signOut }: { accountId: string; signOut(
   const { state, flow, notificationAccessAvailable } = useOnboarding(accountId);
   const { pending, queue } = useInviteIntent(accountId);
   const [enterCode, setEnterCode] = useState(false);
-  const [showPreview, setShowPreview] = useState(false);
-  const openPreview = useCallback(() => setShowPreview(true), []);
-  const closePreview = useCallback(() => setShowPreview(false), []);
-  useEffect(() => {
-    if (__DEV__ && state.status === 'ready' && pending) setShowPreview(true);
-  }, [state.status, pending]);
+  const [pushTarget, setPushTarget] = useState<PushTarget | null>(null);
+  const open = useCallback((target: PushTarget) => setPushTarget(target), []);
   switch (state.status) {
     case 'ready':
-      if (__DEV__ && showPreview) {
-        const { SpacesPreview } = require('../spaces/SpacesPreview') as typeof import('../spaces/SpacesPreview');
-        return <SpacesPreview accountId={accountId} onExit={closePreview} />;
-      }
-      return <AccountScreen onOpenSpaces={__DEV__ ? openPreview : undefined} />;
+      return <>
+        <ReadyNavigation accountId={accountId} open={open} />
+        <SpacesApp accountId={accountId} target={pushTarget} />
+      </>;
     case 'loading':
       return (
         <OnboardingLayout title="Loading your profile">
@@ -146,19 +144,16 @@ function AccountOnboarding({ accountId, signOut }: { accountId: string; signOut(
         </OnboardingLayout>
       );
     case 'setup': {
-      const CodeEntry = __DEV__ && enterCode
-        ? (require('../../components/invite/InvitationCodeEntry') as typeof import('../../components/invite/InvitationCodeEntry')).InvitationCodeEntry
-        : null;
       return (
         <View style={{ flex: 1, backgroundColor: onboardingTheme.colors.background }}>
           <SetupStep key={state.draft.step} state={state} flow={flow} notificationAccessAvailable={notificationAccessAvailable} />
           <SafeAreaView edges={['bottom']} style={{ paddingHorizontal: onboardingTheme.spacing.screen, paddingBottom: onboardingTheme.spacing.compact }}>
-            {__DEV__ && pending && <Text style={styles.description}>You can review your invitation after setup.</Text>}
-            {__DEV__ && !pending && state.draft.step === 'finish' && <OnboardingAction label="Enter invitation code" secondary
+            {pending && <Text style={styles.description}>You can review your invitation after setup.</Text>}
+            {!pending && state.draft.step === 'finish' && <OnboardingAction label="Enter invitation code" secondary
               disabled={state.busy} onPress={() => setEnterCode(true)} />}
             <OnboardingAction label="Sign out" secondary onPress={signOut} />
           </SafeAreaView>
-          {CodeEntry && <CodeEntry action="Review after setup" onClose={() => setEnterCode(false)} onSubmit={(credential) => {
+          {enterCode && <InvitationCodeEntry action="Review after setup" onClose={() => setEnterCode(false)} onSubmit={(credential) => {
             queue(credential);
             setEnterCode(false);
           }} />}

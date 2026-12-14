@@ -9,6 +9,7 @@ import type { AccountStackParamList, AuthStackParamList } from './types';
 import { SignInScreen } from '../screens/auth/SignInScreen';
 import { InviteIntentProvider } from './InviteIntentProvider';
 import { OnboardingScreen } from '../screens/onboarding/OnboardingScreen';
+import { AppLinkListener } from './AppLinks';
 import { authTheme } from '../theme/authTheme';
 
 /*
@@ -19,8 +20,7 @@ import { authTheme } from '../theme/authTheme';
  * - signed in: only authenticated screens exist, keyed by user id so an account
  *   change remounts everything.
  *
- * The post-onboarding development preview uses a fixture adapter. Legacy
- * financial data, its deep links, and push registration stay outside this tree.
+ * The signed-in route checks the profile before mounting the application.
  */
 
 // Temporary midnight-blue navigation theme (no white flashes between screens).
@@ -67,10 +67,11 @@ const Root = () => {
   );
 };
 
-export const AppNavigator = () => (
-  <AuthProvider>
-    <InviteIntentProvider enabled={__DEV__}>
+export function AppNavigator() {
+  return <AuthProvider>
+    <InviteIntentProvider enabled>
+      <AppLinkListener />
       <Root />
     </InviteIntentProvider>
-  </AuthProvider>
-);
+  </AuthProvider>;
+}

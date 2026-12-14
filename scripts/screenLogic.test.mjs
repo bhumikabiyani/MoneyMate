@@ -1,5 +1,5 @@
 // Regression tests for screen-level logic (Step 2: screen performance).
-// - Each new screen pipeline (src/services/screenData.ts) is run against the same
+// - Each new screen pipeline (src/services/legacyScreenData.ts) is run against the same
 //   in-memory database as a line-by-line transcription of the screen code it
 //   replaces, and the results must match exactly.
 // - Load coordination (stale responses, de-duplication, failures, rapid navigation).
@@ -10,8 +10,8 @@ import { test, describe, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fake } from './test-support/fakeSupabase.mjs';
 
-const { DBService } = await import('../src/services/db.ts');
-const screenData = await import('../src/services/screenData.ts');
+const { DBService } = await import('../src/services/legacyDb.ts');
+const screenData = await import('../src/services/legacyScreenData.ts');
 const calc = await import('../src/services/screenCalculations.ts');
 const { LatestLoadController, RequestGate, deriveLoadView, describeLoadError, dataForPrefix } = await import('../src/utils/latestLoad.ts');
 const { parseDeepLink, groupIdFromNotification, PendingNavigation, APP_SCHEME, appLink } = await import('../src/navigation/deepLinks.ts');

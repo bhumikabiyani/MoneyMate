@@ -3,6 +3,7 @@ import { TouchableOpacity, Text, ActivityIndicator, View } from 'react-native';
 
 interface ButtonProps {
   title: string;
+  accessibilityLabel?: string;
   onPress: () => void;
   variant?: 'primary' | 'secondary' | 'outline' | 'danger' | 'ghost';
   size?: 'sm' | 'md' | 'lg';
@@ -14,6 +15,7 @@ interface ButtonProps {
 
 export const Button: React.FC<ButtonProps> = ({
   title,
+  accessibilityLabel,
   onPress,
   variant = 'primary',
   size = 'md',
@@ -98,6 +100,8 @@ export const Button: React.FC<ButtonProps> = ({
 
   return (
     <TouchableOpacity
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
       onPress={onPress}
       disabled={disabled || loading}
       activeOpacity={0.7}

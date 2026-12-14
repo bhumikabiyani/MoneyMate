@@ -8,6 +8,7 @@
 // - drains are honoured only for the current capture owner;
 // - `legacyQueue` is the device-wide queue of earlier binaries: never drained.
 // `native.queue = [...]` means "these notifications are captured now".
+const consent = new Map();
 const queues = new Map(); // owner -> { queue, inflight }
 const slot = (owner) => {
   if (!queues.has(owner)) queues.set(owner, { queue: [], inflight: null });
@@ -30,9 +31,11 @@ export const native = {
   get inflight() { return this.owner ? slot(this.owner).inflight : null; },
   queueOf(owner) { return slot(owner).queue; },
   inflightOf(owner) { return slot(owner).inflight; },
+  consentFor(owner) { return consent.get(owner) === true; },
   pendingOf(owner) { const s = slot(owner); return s.queue.length + (s.inflight ? s.inflight.events.length : 0); },
   reset() {
     queues.clear();
+    consent.clear();
     this.owner = null; this.leaseUntil = 0; this.legacyQueue = []; this.enabled = true;
     this.calls = { begin: 0, ack: 0, setOwner: 0, renew: 0 }; this.failBegin = false; this.unsupported = false; this.beginDelayMs = 0;
   },
@@ -85,3 +88,10 @@ export async function ackDrain(owner, batchId) {
 }
 export async function isListenerEnabled() { return native.enabled; }
 export async function openAccessSettings() { return true; }
+
+export function supportsAccountCaptureConsent() { return !native.unsupported; }
+export async function setAccountCaptureConsent(owner, allowed) {
+  if (native.unsupported || owner !== native.owner || (allowed && !native.enabled)) return false;
+  consent.set(owner, allowed);
+  return true;
+}

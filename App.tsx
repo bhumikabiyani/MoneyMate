@@ -5,7 +5,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppNavigator } from './src/navigation/AppNavigator';
 import { runLegacyGmailCleanup } from './src/services/legacyGmailCleanupRunner';
 import { clearLegacyDeviceIdentity } from './src/services/legacyIdentityCleanup';
-import { purgeWidgetCache, triggerGroupBalanceWidgetUpdate } from './src/widgets/GroupBalanceWidget';
+import { purgeWidgetCache } from './src/widgets/GroupBalanceWidget';
 import { authTheme } from './src/theme/authTheme';
 
 // Keep the native splash up until the stored session has been read (AppNavigator
@@ -18,8 +18,7 @@ export default function App() {
     runLegacyGmailCleanup();
     // Fresh start: the v1 device-id profile is no longer identity
     clearLegacyDeviceIdentity();
-    // The balance widget is paused: drop its cached selections and blank any placed widget
-    purgeWidgetCache().then(triggerGroupBalanceWidgetUpdate);
+    void purgeWidgetCache();
   }, []);
 
   return (
