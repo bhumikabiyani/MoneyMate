@@ -273,6 +273,7 @@ export type Database = {
                     "display_name": string | null;
                     "id": string;
                     "onboarding_completed_at": string | null;
+                    "onboarding_shared_space_id": string | null;
                     "updated_at": string;
                     "usage_intent": Database["public"]['Enums']["usage_intent"] | null;
                 };
@@ -284,6 +285,7 @@ export type Database = {
                     "display_name"?: string | null;
                     "id": string;
                     "onboarding_completed_at"?: string | null;
+                    "onboarding_shared_space_id"?: string | null;
                     "updated_at"?: string;
                     "usage_intent"?: Database["public"]['Enums']["usage_intent"] | null;
                 };
@@ -294,6 +296,7 @@ export type Database = {
                     "display_name"?: string | null;
                     "id"?: string;
                     "onboarding_completed_at"?: string | null;
+                    "onboarding_shared_space_id"?: string | null;
                     "updated_at"?: string;
                     "usage_intent"?: Database["public"]['Enums']["usage_intent"] | null;
                 };
@@ -691,6 +694,21 @@ export type Database = {
                     isSetofReturn: false;
                 };
             };
+            "complete_onboarding": {
+                Args: {
+                    "p_avatar": string;
+                    "p_display_name": string;
+                    "p_shared_space_name"?: string;
+                    "p_usage_intent": Database["public"]['Enums']["usage_intent"];
+                };
+                Returns: Database["public"]['CompositeTypes']["onboarding_result"];
+                SetofOptions: {
+                    from: "*";
+                    to: "onboarding_result";
+                    isOneToOne: true;
+                    isSetofReturn: false;
+                };
+            };
             "create_expense": {
                 Args: {
                     "p_amount": number;
@@ -831,6 +849,7 @@ export type Database = {
                     "display_name": string | null;
                     "id": string;
                     "onboarding_completed_at": string | null;
+                    "onboarding_shared_space_id": string | null;
                     "updated_at": string;
                     "usage_intent": Database["public"]['Enums']["usage_intent"] | null;
                 };
@@ -918,7 +937,12 @@ export type Database = {
             "usage_intent": "just_me" | "partner" | "family" | "roommates";
         };
         CompositeTypes: {
-            [_ in never]: never;
+            "onboarding_result": {
+                "personal_space_id": string | null;
+                "shared_space_id": string | null;
+                "usage_intent": Database["public"]['Enums']["usage_intent"] | null;
+                "onboarding_completed_at": string | null;
+            };
         };
     };
 };

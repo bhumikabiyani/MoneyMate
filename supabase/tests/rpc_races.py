@@ -281,7 +281,51 @@ def overlapping_deletions():
         """)
 
 
+def onboarding_retries():
+    lost, concurrent = uuid.uuid4(), uuid.uuid4()
+    submit = "select public.complete_onboarding('First', 'A', 'family', 'Home');"
+    try:
+        query(f"insert into auth.users (id) values ('{lost}'), ('{concurrent}');")
+        # COMMIT succeeds but the client never receives the RPC response.
+        subprocess.run(psql, input=transaction(submit, lost) + "commit;",
+                       stdout=subprocess.DEVNULL, text=True, check=True, timeout=15)
+        original = query(f"""
+            select row(s.id, p.onboarding_shared_space_id, p.usage_intent, p.onboarding_completed_at)
+            from public.profiles p join public.spaces s on s.created_by=p.id
+            where p.id='{lost}' and s.type='personal' and p.onboarding_completed_at is not null
+              and p.onboarding_shared_space_id is not null;
+        """)
+        if not original or query(transaction(submit, lost) + "commit;") != original:
+            raise RuntimeError("Lost response retry changed the committed result")
+
+        # Verify a second connection blocks, then receives the winner's entire result.
+        race(submit, "select public.complete_onboarding('Second', 'B', 'partner', 'Other');",
+             actor=concurrent, waiter=concurrent)
+        for actor in (lost, concurrent):
+            rows = query(f"""
+                select count(*), count(*) filter (where s.id=p.onboarding_shared_space_id
+                    and s.name='Home' and s.kind='family' and p.display_name='First'
+                    and p.avatar='A' and p.usage_intent='family' and p.onboarding_completed_at is not null)
+                from public.spaces s join public.profiles p on p.id=s.created_by
+                where p.id='{actor}' and s.type='shared';
+            """)
+            if rows != "1|1":
+                raise RuntimeError("Expected exactly one shared space and the original profile")
+        # Deletion takes the personal space lock first. The waiting replay
+        # must recheck the profile before returning any stored result.
+        race(f"set local role service_role; select public.edge_account_delete('{lost}');",
+             submit, actor=lost, waiter=lost, error="MM001")
+    finally:
+        query(f"""
+            delete from public.spaces where created_by in ('{lost}','{concurrent}');
+            delete from auth.users where id in ('{lost}','{concurrent}');
+            delete from public.profiles where id in ('{lost}','{concurrent}');
+        """)
+
+
 if __name__ == "__main__":
+    onboarding_retries()
+    print("Onboarding returned the original result after response loss and concurrent submissions")
     overlapping_deletions()
     deletion_races()
     print("Concurrent deletion, private writes, shared writes and quotas passed")

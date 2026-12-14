@@ -47,8 +47,8 @@ select results_eq($$
   where attrelid = 'public.profiles'::regclass and attnum > 0 and not attisdropped
     and has_column_privilege('authenticated', attrelid, attnum, 'UPDATE')
   order by attname
-$$, $$ values ('avatar'::name), ('display_name'), ('onboarding_completed_at'), ('usage_intent') $$,
-  'profile updates exclude identity and deletion state');
+$$, $$ values ('avatar'::name), ('display_name') $$,
+  'only display fields are directly editable');
 
 select results_eq($$
   select attname from pg_attribute
