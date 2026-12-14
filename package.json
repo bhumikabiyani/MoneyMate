@@ -46,7 +46,7 @@
     "ios": "expo run:ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "node scripts/inboxParse.test.mjs && npm run test:data && npm run test:screens && npm run test:gmail && npm run test:inbox && npm run test:config && npm run test:auth && npm run test:authui && npm run test:isolation && npm run test:signing && npm run test:onboarding",
+    "test": "node scripts/inboxParse.test.mjs && npm run test:data && npm run test:screens && npm run test:gmail && npm run test:inbox && npm run test:config && npm run test:auth && npm run test:authui && npm run test:isolation && npm run test:signing && npm run test:onboarding && npm run test:members",
     "test:data": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/dataLayer.test.mjs",
     "test:screens": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/screenLogic.test.mjs",
     "test:gmail": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/gmailRemoval.test.mjs",
@@ -57,7 +57,8 @@
     "test:authui": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/authUi.test.mjs",
     "test:isolation": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/isolation.test.mjs",
     "test:signing": "node --test scripts/debugSigning.test.mjs",
-    "test:onboarding": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/onboarding.test.mjs"
+    "test:onboarding": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/onboarding.test.mjs",
+    "test:members": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/members.test.mjs"
   },
   "private": true
 }

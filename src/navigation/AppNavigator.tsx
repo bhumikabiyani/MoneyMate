@@ -7,6 +7,7 @@ import { AuthProvider, useAuth } from '../hooks/useAuth';
 import { navigationKeyFor, routeForAuth } from './authRoutes';
 import type { AccountStackParamList, AuthStackParamList } from './types';
 import { SignInScreen } from '../screens/auth/SignInScreen';
+import { InviteIntentProvider } from './InviteIntentProvider';
 import { OnboardingScreen } from '../screens/onboarding/OnboardingScreen';
 import { authTheme } from '../theme/authTheme';
 
@@ -68,6 +69,8 @@ const Root = () => {
 
 export const AppNavigator = () => (
   <AuthProvider>
-    <Root />
+    <InviteIntentProvider enabled={__DEV__}>
+      <Root />
+    </InviteIntentProvider>
   </AuthProvider>
 );

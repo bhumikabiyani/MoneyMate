@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -6,6 +6,7 @@ import {
 } from '../../components/onboarding/OnboardingControls';
 import { useAuth } from '../../hooks/useAuth';
 import { useOnboarding } from '../../hooks/useOnboarding';
+import { useInviteIntent } from '../../navigation/InviteIntentProvider';
 import { presetAvatars, usageChoices, type PresetAvatar } from '../../services/onboarding';
 import type { OnboardingState, createOnboardingFlow } from '../../services/onboardingFlow';
 import { onboardingTheme } from '../../theme/onboardingTheme';
@@ -116,9 +117,14 @@ export function OnboardingScreen() {
 
 function AccountOnboarding({ accountId, signOut }: { accountId: string; signOut(): void }) {
   const { state, flow, notificationAccessAvailable } = useOnboarding(accountId);
+  const { pending, queue } = useInviteIntent(accountId);
+  const [enterCode, setEnterCode] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const openPreview = useCallback(() => setShowPreview(true), []);
   const closePreview = useCallback(() => setShowPreview(false), []);
+  useEffect(() => {
+    if (__DEV__ && state.status === 'ready' && pending) setShowPreview(true);
+  }, [state.status, pending]);
   switch (state.status) {
     case 'ready':
       if (__DEV__ && showPreview) {
@@ -139,14 +145,25 @@ function AccountOnboarding({ accountId, signOut }: { accountId: string; signOut(
           <OnboardingAction label="Sign out" secondary onPress={signOut} />
         </OnboardingLayout>
       );
-    case 'setup':
+    case 'setup': {
+      const CodeEntry = __DEV__ && enterCode
+        ? (require('../../components/invite/InvitationCodeEntry') as typeof import('../../components/invite/InvitationCodeEntry')).InvitationCodeEntry
+        : null;
       return (
         <View style={{ flex: 1, backgroundColor: onboardingTheme.colors.background }}>
           <SetupStep key={state.draft.step} state={state} flow={flow} notificationAccessAvailable={notificationAccessAvailable} />
           <SafeAreaView edges={['bottom']} style={{ paddingHorizontal: onboardingTheme.spacing.screen, paddingBottom: onboardingTheme.spacing.compact }}>
+            {__DEV__ && pending && <Text style={styles.description}>You can review your invitation after setup.</Text>}
+            {__DEV__ && !pending && state.draft.step === 'finish' && <OnboardingAction label="Enter invitation code" secondary
+              disabled={state.busy} onPress={() => setEnterCode(true)} />}
             <OnboardingAction label="Sign out" secondary onPress={signOut} />
           </SafeAreaView>
+          {CodeEntry && <CodeEntry action="Review after setup" onClose={() => setEnterCode(false)} onSubmit={(credential) => {
+            queue(credential);
+            setEnterCode(false);
+          }} />}
         </View>
       );
+    }
   }
 }
