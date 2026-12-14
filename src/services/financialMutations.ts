@@ -3,7 +3,7 @@ import type { Database, TablesInsert } from '../types/database';
 import type { CreatedPush } from './pushDelivery';
 import type { SessionStorage } from './secureSessionStorage';
 import { SpaceAccessError } from './spaces';
-import { matchesExpense, type EditableExpense, type ExpenseFields, type SettlementFields } from './financialInputs';
+import { matchesExpense, parsePaise, splitTotalError, type EditableExpense, type ExpenseFields, type SettlementFields } from './financialInputs';
 
 type DeleteTable = 'expenses' | 'settlements' | 'categories';
 type PendingKind = 'expense' | 'settlement' | 'edit';
@@ -36,6 +36,21 @@ export class FinancialMutationError extends Error {
   constructor(readonly code: string, message = messages[code] ?? 'Could not apply the change. Please try again.') {
     super(message);
   }
+}
+
+function paymentPaise(amount: number, split = false): bigint {
+  try {
+    if (typeof amount !== 'number' || Object.is(amount, -0)) throw new Error('Enter a valid amount.');
+    return parsePaise(String(amount), split);
+  } catch (error) {
+    throw new FinancialMutationError(split ? 'MM011' : 'MM010', error instanceof Error ? error.message : undefined);
+  }
+}
+
+function validateExpenseAmounts(fields: ExpenseFields) {
+  const amount = paymentPaise(fields.p_amount);
+  const error = splitTotalError(amount, fields.p_splits.map(({ amount_owed }) => paymentPaise(amount_owed, true)));
+  if (error) throw new FinancialMutationError('MM011', error);
 }
 
 export function createFinancialMutations(
@@ -145,6 +160,16 @@ export function createFinancialMutations(
       const serialized = make ? JSON.stringify(make()) : null;
       const pending: Pending | null = serialized ? JSON.parse(serialized) : existing;
       if (!pending) throw new FinancialMutationError('not_confirmed');
+      try {
+        if (pending.kind === 'settlement') paymentPaise(pending.fields.p_amount);
+        else validateExpenseAmounts(pending.fields);
+      } catch (error) {
+        if (existing) {
+          owner.check();
+          await storage.removeItem(key);
+        }
+        throw error;
+      }
       // The connection is checked before recording the request and again before the RPC.
       const connection = await owner.connect();
       const { request, authorization, expense } = connection;
@@ -211,6 +236,7 @@ export function createFinancialMutations(
     /** Called by the Inbox only after its durable claim and secure payload are confirmed. */
     async sendInboxExpense(pending: InboxExpenseRequest, checkClaim: () => void) {
       checkClaim();
+      validateExpenseAmounts(pending.fields);
       const connection = await account(pending.accountId).connect();
       checkClaim();
       await sendExpense(pending, connection, 'inbox');
@@ -253,6 +279,7 @@ export function createFinancialMutations(
     },
     saveBudget(accountId: string, categoryId: string, amount: number) {
       return exclusive(`${accountId}:budget`, async () => {
+        paymentPaise(amount);
         const { request, authorization } = await account(accountId).connect();
         const row = await request<{ id: string }>((signal) => client.from('budgets').upsert({
           user_id: accountId, category_id: categoryId, monthly_limit: amount,
@@ -262,6 +289,7 @@ export function createFinancialMutations(
     },
     addSaving(accountId: string, saving: Omit<TablesInsert<'savings'>, 'id' | 'user_id' | 'created_at'>) {
       return exclusive(`${accountId}:saving`, async () => {
+        paymentPaise(saving.amount_saved);
         const { request, authorization } = await account(accountId).connect();
         const row = await request<{ id: string }>((signal) => client.from('savings').insert({ ...saving, user_id: accountId })
           .select('id').setHeader('Authorization', authorization).abortSignal(signal).single());

@@ -11,12 +11,34 @@ export type ExpenseFormValues = {
   shares: { id: string; amount: string }[]; equal: boolean;
 };
 
-export function parsePaise(value: string, allowZero = false): bigint {
-  const match = /^(?:(\d{1,10})(?:\.(\d{0,2}))?|\.(\d{1,2}))$/.exec(value.trim());
-  if (!match) throw new Error('Enter a valid amount with up to two decimal places.');
-  const cents = BigInt(match[1] ?? '0') * 100n + BigInt((match[2] ?? match[3] ?? '').padEnd(2, '0'));
-  if (!allowZero && cents === 0n) throw new Error('Enter an amount greater than zero.');
+function readAmount(value: string, allowZero: boolean): bigint | string {
+  const input = value.trim();
+  if (!input) return 'Enter an amount.';
+  if (/^[-−]/.test(input)) return 'Negative amounts are not allowed.';
+  const match = /^(?:(\d+)(?:\.(\d{0,2}))?|\.(\d{1,2}))$/.exec(input);
+  if (!match) return 'Enter a valid amount with up to two decimal places.';
+  const whole = (match[1] ?? '').replace(/^0+/, '');
+  if (whole.length > 10) return 'Enter an amount below ₹10,000,000,000.';
+  const cents = BigInt(whole || '0') * 100n + BigInt((match[2] ?? match[3] ?? '').padEnd(2, '0'));
+  if (!allowZero && cents === 0n) return 'Enter an amount greater than zero.';
   return cents;
+}
+
+export function amountError(value: string, allowZero = false): string | undefined {
+  const result = readAmount(value, allowZero);
+  return typeof result === 'string' ? result : undefined;
+}
+
+export function parsePaise(value: string, allowZero = false): bigint {
+  const result = readAmount(value, allowZero);
+  if (typeof result === 'string') throw new Error(result);
+  return result;
+}
+
+export function splitTotalError(amount: bigint, shares: readonly bigint[]): string | undefined {
+  if (shares.reduce((sum, share) => sum + share, 0n) !== amount) {
+    return 'The split amounts must add up to the expense amount.';
+  }
 }
 
 export function financialText(value: string, length: number, label: string, optional = false) {
@@ -57,9 +79,8 @@ export function expenseFields(form: ExpenseFormValues, space: {
     user_id: id,
     cents: form.equal ? amount / count + (id === payer ? remainder : 0n) : parsePaise(value, true),
   }));
-  if (cents.reduce((sum, share) => sum + share.cents, 0n) !== amount) {
-    throw new Error('The split amounts must add up to the expense amount.');
-  }
+  const splitError = splitTotalError(amount, cents.map((share) => share.cents));
+  if (splitError) throw new Error(splitError);
   return {
     p_amount: rupees(amount), p_title: financialText(form.title, 80, 'Title'), p_paid_by: payer,
     p_category_id: validateCategory(form.categoryId, space.categories), p_date: financialDate(form.date),

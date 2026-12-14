@@ -24,13 +24,13 @@ function harness() {
     async setItem(key, value) { rows.set(key, value); },
     async removeItem(key) { rows.delete(key); },
   };
-  const stub = { account: actor, epoch: 1, respond: success, rows, storage, calls: [] };
+  const stub = { account: actor, epoch: 1, respond: success, rows, storage, calls: [], requests: [] };
   const client = {
     auth: { async getSession() {
       return { data: { session: { user: { id: stub.account }, access_token: `token-${stub.account}` } }, error: null };
     } },
-    rpc(method, args) { return query(method, args); },
-    from(table) { return query(table, {}); },
+    rpc(method, args) { stub.requests.push(method); return query(method, args); },
+    from(table) { stub.requests.push(table); return query(table, {}); },
   };
   function query(method, args) {
     let header;
@@ -38,6 +38,7 @@ function harness() {
       setHeader(key, value) { if (key === 'Authorization') header = value; return this; },
       eq() { return this; }, select() { return this; }, delete() { return this; },
       abortSignal() { return this; }, maybeSingle() { return this; }, overrideTypes() { return this; },
+      insert(row) { args = row; return this; }, upsert(row) { args = row; return this; }, single() { return this; },
       then(resolve, reject) {
         stub.calls.push({ method, args, header });
         return Promise.resolve().then(() => stub.respond(method, args)).then(resolve, reject);
@@ -128,6 +129,50 @@ const baseline = {
   id: 'row', space_id: space, amount: fields.p_amount, title: 'Before editing', category_id: fields.p_category_id,
   paid_by: actor, date: fields.p_date, notes: null, updated_at: date.toISOString(), expense_splits: fields.p_splits,
 };
+
+test('every financial writer rejects invalid amounts before opening a database request or persisting a draft', async () => {
+  const fake = harness();
+  const writer = fake.create();
+  for (const amount of [-24.99, -100, 0, 24.999, 1e-7, 10_000_000_000, NaN, Infinity]) {
+    const expense = { ...fields, p_amount: amount };
+    await assert.rejects(writer.createExpense(destination, expense), { code: 'MM010' });
+    await assert.rejects(writer.editExpense(destination, baseline, expense), { code: 'MM010' });
+    await assert.rejects(writer.sendInboxExpense({ ...destination, requestId: 'request', fields: expense }, () => {}),
+      { code: 'MM010' });
+    await assert.rejects(writer.createSettlement(destination, { ...settlement, p_amount: amount }), { code: 'MM010' });
+    await assert.rejects(writer.saveBudget(actor, 'food', amount), { code: 'MM010' });
+    await assert.rejects(writer.addSaving(actor, { amount_saved: amount }), { code: 'MM010' });
+  }
+  for (const amount of [-24.99, 0.001, 10_000_000_000]) {
+    const expense = { ...fields, p_splits: [{ user_id: actor, amount_owed: amount }] };
+    await assert.rejects(writer.createExpense(destination, expense), { code: 'MM011' });
+    await assert.rejects(writer.editExpense(destination, baseline, expense), { code: 'MM011' });
+    await assert.rejects(writer.sendInboxExpense({ ...destination, requestId: 'request', fields: expense }, () => {}),
+      { code: 'MM011' });
+  }
+  assert.deepEqual(fake.requests, []);
+  assert.deepEqual(await writer.pending(destination), []);
+});
+
+test('private budget and savings writes keep valid decimal amounts unchanged', async () => {
+  const fake = harness();
+  const writer = fake.create();
+  await writer.saveBudget(actor, 'food', 0.01);
+  await writer.addSaving(actor, { category_id: 'food', amount_saved: 24.99, title: 'Synthetic saving' });
+  assert.deepEqual(fake.calls.map(({ method, args }) => [method, args.monthly_limit ?? args.amount_saved]),
+    [['budgets', 0.01], ['savings', 24.99]]);
+});
+
+test('a malformed saved payment journal is retired without attempting a mutation', async () => {
+  const fake = harness();
+  const writer = fake.create();
+  fake.rows.set('financial.v1.alice.space1.expense', JSON.stringify({
+    ...destination, kind: 'expense', requestId: 'request', fields: { ...fields, p_amount: -24.99 },
+  }));
+  await assert.rejects(writer.retry(destination, 'expense'), { code: 'MM010' });
+  assert.deepEqual(fake.requests, []);
+  assert.deepEqual(await writer.pending(destination), []);
+});
 
 test('an uncertain edit checks the saved state and never transmits an already-applied edit again', async () => {
   const fake = harness();

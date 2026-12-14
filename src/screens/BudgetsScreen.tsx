@@ -12,7 +12,7 @@ import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
 import { AmountInput } from '../components/AmountInput';
 import { CategorySelector } from '../components/CategorySelector';
-import { parsePaise } from '../services/financialInputs';
+import { amountError, parsePaise } from '../services/financialInputs';
 import { rupees } from '../services/money';
 import { useSpaces } from './spaces/SpaceWorkspace';
 import { SpaceLoadContent } from './spaces/SpaceControls';
@@ -39,6 +39,7 @@ export const BudgetsScreen: React.FC = () => {
   const [selectedCatId, setSelectedCatId] = useState('');
   const [limitAmount, setLimitAmount] = useState('');
   const [formError, setFormError] = useState('');
+  const limitError = amountError(limitAmount);
 
   const handleSaveBudget = async () => {
     setFormError('');
@@ -185,7 +186,7 @@ export const BudgetsScreen: React.FC = () => {
           value={limitAmount}
           onChangeText={setLimitAmount}
           label="Monthly Limit"
-          error={formError && !limitAmount ? formError : undefined}
+          error={limitError}
         />
 
         <CategorySelector
@@ -198,7 +199,7 @@ export const BudgetsScreen: React.FC = () => {
         <Button
           title="Save Budget"
           loading={writing}
-          disabled={!canSave}
+          disabled={!canSave || !!limitError}
           onPress={handleSaveBudget}
           variant="primary"
           className="mt-4"
