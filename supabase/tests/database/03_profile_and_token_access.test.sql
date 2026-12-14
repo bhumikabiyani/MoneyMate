@@ -22,7 +22,7 @@ $$, '23503', null, 'a shared expense cannot have a split in a personal space');
 
 set local role authenticated;
 set local request.jwt.claim.sub = 'aaaaaaaa-1111-4111-8111-111111111111';
-update public.profiles set usage_intent = 'just_me' where id = auth.uid();
+select public.complete_onboarding('Example', '🙂', 'just_me');
 select is((public.get_my_profile()).usage_intent::text, 'just_me', 'own onboarding answers are available');
 select lives_ok($$ select public.register_push_token('test-device', 'android') $$, 'register device');
 select lives_ok($$ select public.register_push_token('test-device', 'android') $$, 'refresh device');

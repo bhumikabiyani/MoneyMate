@@ -236,7 +236,10 @@ class UpgradeTest(unittest.TestCase):
     def test_upgrade_after_migrations(self):
         code, tables, _ = self.sections()
         self.assertEqual((code, len(tables)), (0, 14))
-        self.admin(LATER + "alter table public.profiles add column usage_intent text;")
+        self.admin(LATER + """
+            alter table public.profiles add column onboarding_shared_space_id uuid;
+            insert into supabase_migrations.schema_migrations values ('20261214100000');
+        """)
         code, _, err = self.sections()
         self.assertNotEqual(code, 0)
         self.assertIn(b"Backup manifest mismatch", err)
@@ -253,10 +256,13 @@ class UpgradeTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(len(tables), 17)
         archive = self.query("moneymate_backup", STREAM).stdout
-        self.assertIn(b"COPY public.profiles (id, display_name, usage_intent) FROM stdin;", archive)
+        self.assertIn(b"COPY public.profiles (id, display_name, onboarding_shared_space_id) FROM stdin;", archive)
         self.assertIn(b"COPY private.edge_limits (id) FROM stdin;\n7\n", archive)
         checked = subprocess.run(["python3", VALIDATOR], input=archive, capture_output=True)
         self.assertEqual(checked.returncode, 0)
+
+        stale = archive.replace(b"onboarding_shared_space_id", b"other_id")
+        self.assertNotEqual(subprocess.run(["python3", VALIDATOR], input=stale, capture_output=True).returncode, 0)
 
         # A second run with nothing to change is a no-op.
         self.admin("alter role moneymate_backup nologin;")

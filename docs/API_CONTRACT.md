@@ -107,6 +107,7 @@ erDiagram
         text avatar
         usage_intent usage_intent
         timestamptz onboarding_completed_at
+        uuid onboarding_shared_space_id
         timestamptz deleted_at
     }
     SPACES {
@@ -201,7 +202,7 @@ Notes that matter to the app:
 
 | Table | Replaces | Notes |
 |---|---|---|
-| `profiles` | `users` | Created by a trigger on `auth.users` with `display_name = null`. Onboarding (#9) fills `display_name`, `avatar`, `usage_intent`, then sets `onboarding_completed_at`. While it is null the app shows onboarding (resume). No `device_id`, no `push_token`. Never deleted: `deleted_at` marks a de-identified profile (name and intent cleared); show it as "Deleted user". No foreign key to `auth.users`, so the auth user can be deleted while the profile stays. |
+| `profiles` | `users` | Created by a trigger on `auth.users` with `display_name = null`. `complete_onboarding` (#9) fills `display_name`, `avatar`, `usage_intent`, then sets `onboarding_completed_at`. While it is null the app shows onboarding (resume). No `device_id`, no `push_token`. Never deleted: `deleted_at` marks a de-identified profile (name and intent cleared); show it as "Deleted user". No foreign key to `auth.users`, so the auth user can be deleted while the profile stays. |
 | `spaces` | `groups` | `type` personal/shared, `kind` for shared only. `is_archived` is generated from `archived_at`. Personal spaces can't be archived. `created_by` is history only; control comes from `space_members.role`. |
 | `space_members` | `group_members` | Composite key `(space_id, user_id)`. `role` owner/admin/member, `status` active/left/removed. Exactly one active owner per space. |
 | `space_invitations` | — | Hashes only; no client access to the table (see §6). |
@@ -280,8 +281,8 @@ doesn't expose.
 
 | Table | select | insert | update | delete |
 |---|---|---|---|---|
-| `profiles` | select only `id, display_name, avatar, deleted_at` for self and current or former members of my active spaces. Use `get_my_profile()` for my full row | trigger only | own row: `display_name`, `avatar`, `usage_intent`, `onboarding_completed_at` | ❌ never (`account-delete` de-identifies instead) |
-| `spaces` | spaces where I am a member | ❌ (personal: trigger; shared: `create_space`) | owner/admin of a shared space: `name`, `kind`, `archived_at` only | ❌ |
+| `profiles` | select only `id, display_name, avatar, deleted_at` for self and current or former members of my active spaces. Use `get_my_profile()` for my full row | trigger only | own row: `display_name`, `avatar` only | ❌ never (`account-delete` de-identifies instead) |
+| `spaces` | spaces where I am a member | ❌ (personal: trigger; shared: `create_space` or `complete_onboarding`) | owner/admin of a shared space: `name`, `kind`, `archived_at` only | ❌ |
 | `space_members` | rows of spaces where I am a member | ❌ (RPCs and `invite-accept`) | ❌ (`change_role`, `remove_member`, `leave_space`) | ❌ |
 | `space_invitations` | ❌ (use `list_space_invitations`) | ❌ | ❌ | ❌ |
 | `categories` | built-ins (`space_id is null`) and custom categories of my spaces | member of `space_id`, `created_by = me` | ❌ | creator, or owner/admin of the space, if no expense, saving or budget uses it |
@@ -323,6 +324,71 @@ generated types are in `Database['public']['Functions']`.
   10 devices; registering an 11th drops the one seen least recently.
   Still delete the current device's token on sign-out, so the old account stops
   getting pushes on that phone right away.
+
+### Complete onboarding (#9)
+
+```sql
+complete_onboarding(
+  p_display_name text,
+  p_avatar text,
+  p_usage_intent public.usage_intent,
+  p_shared_space_name text default null
+) returns public.onboarding_result
+```
+
+Call once when submitting the account setup. Use the signed-in session.
+The server derives the user ID and checks the caller owns their active
+personal space. No client request ID or second profile write is needed.
+
+```ts
+const { data, error } = await supabase.rpc('complete_onboarding', {
+  p_display_name: 'Asha',
+  p_avatar: '🦊',
+  p_usage_intent: 'partner',
+  p_shared_space_name: 'Home',
+})
+```
+
+| Choice | Shared name | New shared space kind |
+|---|---|---|
+| `just_me` | Omit | None |
+| `partner` | Required | `couple` |
+| `family` | Required | `family` |
+| `roommates` | Required | `roommates` |
+
+The server trims surrounding whitespace. Display name must be 1–40 characters,
+avatar 1–16 and shared name 1–60 when required. A blank shared name counts
+as omitted. Invalid fields raise `MM040`. An unknown enum literal fails with
+`22P02` before the function runs. A missing or deleted profile raises `MM001`.
+A missing personal space or missing active ownership raises `MM004`.
+
+Success returns a single object. Example for the call above
+
+```json
+{
+  "personal_space_id": "00000000-0000-4000-8000-000000000001",
+  "shared_space_id": "00000000-0000-4000-8000-000000000002",
+  "usage_intent": "partner",
+  "onboarding_completed_at": "2026-12-14T10:00:00+00:00"
+}
+```
+
+For `just_me`, `shared_space_id` is null. Supabase generates nullable fields
+for composite types. For a fresh completion the other three fields are always
+populated. Read current display fields via `get_my_profile()`.
+
+The first commit wins per profile. The RPC locks the personal space and the
+unique profile row, then saves the answers, any shared space and owner
+membership, the original shared ID and the server timestamp in one transaction.
+If the response is lost, retry the RPC. A concurrent submission or a retry
+with different answers returns the committed result without changing data.
+A failed transaction leaves the account eligible to retry.
+
+The original shared ID is historical. Check current membership before using
+it for an invite. For profiles already completed before this migration, the
+RPC preserves the saved intent and timestamp and leaves the shared ID null.
+It never guesses from existing spaces or creates a replacement. Use
+`create_space` separately for additional spaces (#10).
 
 ### Spaces and membership (implemented in #3)
 
@@ -609,14 +675,14 @@ active member. All list reads keep the Phase 1 paging (`fetchAllRows`), chunked
 | Sign in / sign up | — | `GoogleSignin.signIn()` → `supabase.auth.signInWithIdToken({ provider: 'google', token: idToken })`. Cancel and "no Google account on device" are normal outcomes, not errors |
 | Sign out / switch account | — | `supabase.auth.signOut()` and `GoogleSignin.signOut()`, so the account picker shows next time |
 | Decide onboarding vs app | `get_my_profile().onboarding_completed_at` | — |
-| Profile step | — | `profiles` update `display_name`, `avatar` |
-| "How will you use MoneyMate?" | — | `profiles.usage_intent`; for partner/family/roommates `create_space(name, kind)` |
-| Invite step (optional) | — | `invite-create` (#11 components) |
-| Finish | — | `profiles.onboarding_completed_at = now()` |
+| Profile and usage choice | Account-scoped local draft | Save draft locally |
+| Submit setup | Use returned IDs and completion time | `complete_onboarding` (§6) |
+| Invite step (optional) | Active shared membership | `invite-create` (#11 components) |
 | Push permission (in context) | — | `register_push_token` |
 
-Resume: progress within the flow is kept on the device; the server only knows
-"done or not" (`onboarding_completed_at`) and the answers saved so far.
+Resume an unfinished draft only for its original account. After a timeout,
+retry the same RPC. On restart a non-null completion timestamp means setup
+succeeded. Optional invitations and permissions can be skipped independently.
 
 ### Spaces (#10)
 | Screen / action | Reads | Writes |

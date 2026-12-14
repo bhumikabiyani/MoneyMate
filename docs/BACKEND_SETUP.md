@@ -105,6 +105,18 @@ commands above. Every new table needs `enable row level security`, explicit
 grants to `authenticated` (nothing to `anon`), and policies.
 `00_structure.test.sql` fails if a table has RLS off or `anon` has any grant.
 
+### Onboarding (#9)
+
+Run `python3 supabase/tests/rpc_races.py` on the seeded local stack to verify
+replay after a committed request loses its response and two simultaneous
+submissions return identical results.
+
+On a hosted instance with backups, follow [Upgrading the backup views](BACKUP_RECOVERY.md#upgrading-the-backup-views)
+when applying `20261214100000_complete_onboarding.sql`. It adds a profile
+column and removes direct client updates to intent and completion time.
+Deploy the matching backup validator before re-enabling exports. Roll out
+the onboarding UI after the RPC is available.
+
 ## 4. Hosted beta project (Supabase)
 
 ### 4.1 Create it

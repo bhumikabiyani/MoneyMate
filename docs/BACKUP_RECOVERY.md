@@ -84,7 +84,11 @@ and [PostgreSQL logical dumps](https://www.postgresql.org/docs/17/app-pgdump.htm
    Export and recovery both run [the stream validator](../supabase/scripts/validate-backup.py)
    with Python 3. It requires exactly 14, 15 or 17 ordered COPY sections for
    seven, eight or nine migrations respectively, including empty tables.
-   Migration ten adds deletion logic and keeps the same 17 tables. An
+   Migrations ten and eleven keep the same 17 tables. Migration eleven
+   (`20261214100000_complete_onboarding.sql`) adds
+   `profiles.onboarding_shared_space_id`. Refresh the backup views during
+   rollout even when upgrading from migration ten. The validator requires
+   this column for snapshots with migration eleven. An
    unknown version, missing section or duplicate section blocks upload or
    rolls back recovery. Review the version list with each migration.
    If the table list or columns change, upgrade the views in place as
