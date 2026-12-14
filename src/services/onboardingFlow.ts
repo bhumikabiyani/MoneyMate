@@ -19,6 +19,7 @@ type Dependencies = {
 };
 
 const storageError = 'Your progress could not be saved. Try again.';
+const revocationError = 'We could not confirm that notification access was turned off. Tap Not now to try again, or turn it off in Android settings.';
 const completionError = 'We could not confirm setup. Your progress is saved. Try again.';
 const completionRejections: Record<OnboardingErrorCode, string> = {
   MM001: 'Sign in again to finish setup. Your progress is saved.',
@@ -30,6 +31,7 @@ export function createOnboardingFlow(deps: Dependencies) {
   const { accountId, drafts, consent } = deps;
   let state: OnboardingState = { status: 'loading' };
   let version = 0;
+  let awaitingAndroidSettings = false;
   let permissionReturn: number | null = null;
   const listeners = new Set<() => void>();
 
@@ -96,10 +98,13 @@ export function createOnboardingFlow(deps: Dependencies) {
   }
 
   async function checkPendingPermission() {
-    if (state.status !== 'setup' || state.draft.step !== 'disclosure' ||
+    if (!awaitingAndroidSettings || state.status !== 'setup' || state.draft.step !== 'disclosure' ||
         state.draft.notification !== 'awaitingSettings') return;
     if (state.busy) permissionReturn = version;
-    else await withDraft(confirmAndroidAccess);
+    else await withDraft(async (ticket, draft) => {
+      awaitingAndroidSettings = false;
+      await confirmAndroidAccess(ticket, draft);
+    });
   }
 
   return {
@@ -108,7 +113,7 @@ export function createOnboardingFlow(deps: Dependencies) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    cancel() { version += 1; permissionReturn = null; },
+    cancel() { version += 1; awaitingAndroidSettings = false; permissionReturn = null; },
     edit(patch: Partial<Pick<OnboardingDraft, 'displayName' | 'avatar' | 'usage' | 'sharedName'>>) {
       if (state.status !== 'setup' || state.busy || state.draft.completionPending || !deps.isCurrentAccount()) return;
       const ticket = version;
@@ -122,6 +127,8 @@ export function createOnboardingFlow(deps: Dependencies) {
     },
     async load() {
       const ticket = ++version;
+      awaitingAndroidSettings = false;
+      permissionReturn = null;
       if (!current(ticket)) return;
       publish({ status: 'loading' });
       try {
@@ -138,10 +145,9 @@ export function createOnboardingFlow(deps: Dependencies) {
           avatar: isPresetAvatar(profile.avatar) ? profile.avatar : null,
           usage: profile.usage_intent,
         };
-        show(ticket, draft);
-        if (draft.step === 'disclosure' && draft.notification === 'awaitingSettings') {
-          await withDraft(confirmAndroidAccess);
-        }
+        // Older drafts can survive a failed write after opt-out. Only an Allow
+        // action in this flow may turn an app-wide Android grant into consent.
+        show(ticket, draft.notification === 'awaitingSettings' ? { ...draft, notification: 'undecided' } : draft);
       } catch {
         if (current(ticket)) publish({ status: 'profileError' });
       }
@@ -180,6 +186,7 @@ export function createOnboardingFlow(deps: Dependencies) {
     back() {
       return withDraft(async (ticket, draft) => {
         if (draft.completionPending || draft.step === 'profile') return;
+        awaitingAndroidSettings = false;
         const step = draft.step === 'finish' ? 'disclosure' : draft.step === 'usage' ? 'profile'
           : draft.step === 'shared' || draft.usage === 'just_me' ? 'usage' : 'shared';
         const notification = draft.notification === 'awaitingSettings' ? 'undecided' : draft.notification;
@@ -189,16 +196,18 @@ export function createOnboardingFlow(deps: Dependencies) {
     allowNotifications() {
       return withDraft(async (ticket, draft) => {
         if (draft.step !== 'disclosure' || !consent.supported()) return;
-        const pending = { ...draft, notification: 'awaitingSettings' } as const;
-        if (!(await save(ticket, pending))) return;
+        awaitingAndroidSettings = false;
         const granted = await consent.hasAndroidAccess();
         if (!current(ticket)) return;
         if (granted) {
-          await confirmAndroidAccess(ticket, pending);
-        } else if (!(await consent.openAndroidSettings())) {
-          const undecided = { ...pending, notification: 'undecided' } as const;
-          await save(ticket, undecided);
-          show(ticket, undecided, false, 'Android settings could not be opened. You can continue without access.');
+          await confirmAndroidAccess(ticket, draft);
+          return;
+        }
+        awaitingAndroidSettings = true;
+        show(ticket, { ...draft, notification: 'awaitingSettings' }, true);
+        if (!(await consent.openAndroidSettings().catch(() => false)) && current(ticket)) {
+          awaitingAndroidSettings = false;
+          show(ticket, { ...draft, notification: 'undecided' }, false, 'Android settings could not be opened. You can continue without access.');
         }
       });
     },
@@ -206,7 +215,11 @@ export function createOnboardingFlow(deps: Dependencies) {
     skipNotifications() {
       return withDraft(async (ticket, draft) => {
         if (draft.step !== 'disclosure') return;
-        if (consent.supported()) await consent.setConsent(accountId, false).catch(() => false);
+        awaitingAndroidSettings = false;
+        if (consent.supported() && !(await consent.setConsent(accountId, false).catch(() => false))) {
+          show(ticket, { ...draft, notification: 'undecided' }, false, revocationError);
+          return;
+        }
         await save(ticket, { ...draft, step: 'finish', notification: 'skipped' });
       });
     },

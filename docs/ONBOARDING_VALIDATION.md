@@ -6,17 +6,19 @@ The onboarding flow uses `get_my_profile()` to route completed accounts to the a
 
 | Check | Result |
 |---|---|
-| JavaScript regression suite | 386 passed, including 26 onboarding tests |
-| Native JVM checks | 116 passed, including notification consent, lease enforcement, sign-out cleanup, and queue isolation |
+| JavaScript regression suite | 389 passed, including 29 onboarding tests |
+| Native JVM checks | 134 passed, including notification consent, lease enforcement, sign-out cleanup, and queue isolation |
 | Disposable local Supabase database | 408 pgTAP assertions passed. Concurrency tests passed for lost onboarding replies and competing submissions. |
 | Build checks | TypeScript, Expo Doctor (21 checks), Android bundle export, and a locally signed Android debug APK passed. |
 | Legacy import graph | The app entry point reaches onboarding and the authenticated placeholder. Legacy group screens, data loaders, and push-registration code remain unreachable. |
 
 The onboarding suite covers all four household paths, Unicode validation, the default avatar, duplicate taps, concurrent submissions, lost replies, draft restoration, stale responses after account changes, profile lookup errors, all three onboarding RPC error codes, and notification consent. It also verifies that an Android notification grant left enabled by one account cannot enable capture for another account.
 
+Regression fixtures cover a failed or rejected native revocation, a listener restart before JavaScript runs, and a stale settings draft after successful opt-out. Setup stays on the disclosure until revocation succeeds. Restoring an unfinished settings step requires a fresh Allow tap to enable capture.
+
 ## Completed Pixel checks
 
-The Pixel passed the package collision check before the locally built APK was installed. Tests used distinct approved accounts for Just me and Partner. Hosted results were checked through each test account's authorized session.
+The Pixel passed the package collision check before the locally built APK was installed. Tests used distinct approved accounts for Just me and Partner. Hosted results were checked through each test account's authorized session. The consent failure fixes were verified in the automated fixtures after this device run.
 
 | Check | Observed result |
 |---|---|

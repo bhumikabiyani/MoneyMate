@@ -1,6 +1,7 @@
 package expo.modules.expenseinbox
 
 import java.io.File
+import java.io.IOException
 
 /**
  * The account captures belong to, and until when capture is authorised.
@@ -86,9 +87,20 @@ class OwnedInboxStore(
   fun setConsent(owner: String, allowed: Boolean): Boolean = synchronized(lock) {
     if (grantLocked()?.owner != owner || (allowed && !hasAndroidAccess())) return@synchronized false
     blockedConsent.add(owner)
-    val saved = owners.setConsent(owner, allowed)
-    if (saved) blockedConsent.remove(owner)
-    saved
+    val revoked = revocationFile(owner)
+    if (!allowed) {
+      // Record denial independently before touching preferences. A listener
+      // started before JS must still see the denial if that write fails.
+      try {
+        revoked.createNewFile()
+      } catch (_: IOException) {
+        // Still try to clear durable consent if the marker cannot be written.
+      }
+    }
+    if (!owners.setConsent(owner, allowed)) return@synchronized false
+    if (allowed && revoked.exists() && !revoked.delete()) return@synchronized false
+    blockedConsent.remove(owner)
+    true
   }
 
   /** Reads the alert and enqueues it under the same account lock. */
@@ -124,8 +136,10 @@ class OwnedInboxStore(
 
   private fun activeLocked(): CaptureGrant? = grantLocked()?.takeIf {
     it.untilMs > clock() && it.owner !in blockedConsent &&
-      owners.hasConsent(it.owner) && hasAndroidAccess()
+      !revocationFile(it.owner).exists() && owners.hasConsent(it.owner) && hasAndroidAccess()
   }
+
+  private fun revocationFile(owner: String) = File(filesDir, "inbox_consent_revoked.$owner")
 
   private fun saveLocked(next: CaptureGrant?): Boolean {
     // Keep this process from capturing after a failed write. The caller must

@@ -246,9 +246,11 @@ fun main() {
   val BOB = "00000000-0000-4000-8000-00000000000b"
   class MemOwner(var value: CaptureGrant? = null) : OwnerStore {
     var failWrite = false
+    var throwOnConsentWrite = false
     private val consent = mutableSetOf<String>()
     override fun hasConsent(owner: String) = owner in consent
     override fun setConsent(owner: String, allowed: Boolean): Boolean {
+      if (throwOnConsentWrite) throw java.io.IOException("Consent write failed")
       if (failWrite) return false
       if (allowed) consent.add(owner) else consent.remove(owner)
       return true
@@ -298,6 +300,36 @@ fun main() {
     androidAccess = true
     check("explicit revocation persists", store.setConsent(BOB, false))
     check("restart honors revoked consent", !inboxStore(dir, owners).capture { ev(5) })
+  }
+
+  for (throws in listOf(false, true)) {
+    test("revocation survives a listener restart after preference ${if (throws) "exception" else "failure"}") {
+      val dir = tempDir()
+      val owners = MemOwner()
+      val store = inboxStore(dir, owners)
+      store.signIn(BOB)
+      store.signIn(ALICE)
+      check("capture works before opt-out", store.capture { ev(1) })
+      owners.failWrite = !throws
+      owners.throwOnConsentWrite = throws
+      val result = runCatching { store.setConsent(ALICE, false) }
+      check("failed write is reported", if (throws) result.exceptionOrNull() is java.io.IOException else result.getOrThrow() == false)
+      check("old consent and valid lease are still persisted", owners.hasConsent(ALICE) && (owners.get()?.untilMs ?: 0L) > now)
+      var read = false
+      check("current listener does not read content", !store.capture { read = true; ev(2) } && !read)
+      val restarted = inboxStore(dir, owners)
+      check("listener restarted before JS does not read content", !restarted.capture { read = true; ev(3) } && !read)
+
+      owners.failWrite = false
+      owners.throwOnConsentWrite = false
+      check("retry durably clears consent", restarted.setConsent(ALICE, false) && !owners.hasConsent(ALICE))
+      check("restart after retry still drops captures", !inboxStore(dir, owners).capture { ev(4) })
+      restarted.setCaptureOwner(BOB)
+      restarted.renewLease(BOB, now + DAY)
+      check("opt-out does not revoke another account", restarted.capture { ev(5) })
+      restarted.signIn(ALICE)
+      check("fresh Allow removes the denial for that account", inboxStore(dir, owners).capture { ev(6) })
+    }
   }
 
   test("failed durable clear stops this process and can be retried") {

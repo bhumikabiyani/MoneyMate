@@ -203,7 +203,11 @@ test('an inherited Android grant never opts a second account in without its own 
   f.grant();
   const restarted = f.flowFor();
   await restarted.load();
-  assert.equal(restarted.snapshot().draft.step, 'finish');
+  await restarted.returnedFromSettings();
+  assert.equal(restarted.snapshot().draft.step, 'disclosure');
+  assert.equal(restarted.snapshot().draft.notification, 'undecided');
+  assert.equal(f.consented.has(ALICE), false);
+  await restarted.allowNotifications();
   assert.equal(f.consented.has(ALICE), true);
   f.setAccount(BOB);
   const bob = f.flowFor();
@@ -384,6 +388,70 @@ test('Not now clears prior account consent after the OS grant is revoked', async
   assert.equal(f.consented.has(ALICE), false);
   await flow.finish();
   assert.equal(flow.snapshot().status, 'ready');
+});
+
+for (const [mode, fail] of [
+  ['a false acknowledgement', async () => false],
+  ['a rejected bridge call', async () => { throw new Error('Native revocation failed'); }],
+]) {
+  test(`Not now stays on disclosure and retries revocation after ${mode}`, async () => {
+    const f = fixture();
+    f.grant();
+    let failRevocation = true;
+    const flow = f.flowFor(ALICE, { consent: {
+      ...f.consent,
+      setConsent: (accountId, allowed) => !allowed && failRevocation ? fail() : f.consent.setConsent(accountId, allowed),
+    } });
+    await reachDisclosure(flow);
+    await flow.allowNotifications();
+    assert.equal(f.consented.has(ALICE), true);
+    await flow.back();
+    await flow.skipNotifications();
+    assert.equal(flow.snapshot().draft.step, 'disclosure');
+    assert.match(flow.snapshot().error, /Tap Not now to try again/);
+    assert.equal((await f.drafts.read(ALICE)).step, 'disclosure');
+    await flow.finish();
+    assert.equal(f.completion.requests.length, 0);
+
+    failRevocation = false;
+    await flow.skipNotifications();
+    assert.equal(f.consented.has(ALICE), false);
+    await flow.finish();
+    assert.equal(flow.snapshot().status, 'ready');
+  });
+}
+
+test('a stale settings draft cannot re-enable capture after a successful opt-out', async () => {
+  const f = fixture();
+  let failWrites = false;
+  const flow = f.flowFor(ALICE, { drafts: {
+    ...f.drafts,
+    async write(accountId, draft) {
+      if (failWrites) throw new Error('Secure storage unavailable');
+      await f.drafts.write(accountId, draft);
+    },
+  } });
+  await reachDisclosure(flow);
+  await flow.allowNotifications();
+  // Simulate a draft written by the previous build while Android settings was open.
+  await f.drafts.write(ALICE, flow.snapshot().draft);
+  failWrites = true;
+  f.grant();
+  await flow.returnedFromSettings();
+  assert.equal(f.consented.has(ALICE), true);
+  await flow.skipNotifications();
+  assert.equal(f.consented.has(ALICE), false);
+  assert.equal((await f.drafts.read(ALICE)).notification, 'awaitingSettings');
+
+  const restarted = f.flowFor();
+  await restarted.load();
+  await restarted.returnedFromSettings();
+  assert.equal(await f.consent.hasAndroidAccess(), true);
+  assert.equal(f.consented.has(ALICE), false);
+  assert.equal(restarted.snapshot().draft.notification, 'undecided');
+  await restarted.skipNotifications();
+  await restarted.finish();
+  assert.equal(restarted.snapshot().status, 'ready');
 });
 
 test('production sends a single authorized RPC and accepts the nullable historical receipt', async () => {
