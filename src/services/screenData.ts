@@ -1,208 +1,182 @@
-/**
- * Data loaders for the History, Analytics and Budgets screens.
- *
- * Kept outside the React components so the exact production pipelines can be
- * regression-tested in Node against the previous per-group screen code
- * (scripts/screenLogic.test.mjs). Every loader throws on a failed query; screens
- * show an error instead of an empty list or a zero total.
- */
-import type { BalanceDetail, Budget, Category, Debt, Expense, Group, Saving, Settlement, User } from '../types';
-import { DBService } from './db';
-import {
-  AnalyticsFilterType,
-  AnalyticsSummary,
-  computeAnalyticsSummary,
-  computeMonthlyCategorySpend,
-  getAnalyticsRanges,
-  mergeById,
-  monthRange,
-  orderByGroupSequence,
-  sharedExpenseIds,
-  sortHistoryExpenses,
-  toIsoRange,
-} from './screenCalculations';
+import { authService } from './auth';
+import { supabase } from './supabase';
+import { createReadDatabase, type HistoryCursor } from './db';
+import { monthRange, type DateRange } from './dateRanges';
+import { paise, rupees } from './money';
+import { computeGroupBalances } from './spaceBalances';
+import { analyticsSummary, indexSpaceData, spendByCategory, type SpaceHistoryFilters } from './spaceCalculations';
+import type { Membership, SpaceProfile, SpaceSnapshot } from './spaces';
 
-// ==========================================
-// HISTORY
-// ==========================================
+type ReadDatabase = ReturnType<typeof createReadDatabase>;
+const startHistory: HistoryCursor = { expenses: 0, settlements: 0 };
 
-export interface HistoryData {
-  expenses: Expense[];
-  settlements: Settlement[];
-  savings: Saving[];
-  groups: Group[];
-  categories: Category[];
-  members: User[];
+function emptySnapshot(accountId: string): SpaceSnapshot {
+  return { accountId, spaces: [], memberships: [], profiles: [], expenses: [], splits: [], settlements: [], categories: [], savings: [], budgets: [] };
 }
 
-export const EMPTY_HISTORY: HistoryData = { expenses: [], settlements: [], savings: [], groups: [], categories: [], members: [] };
-
-/** All of the user's history in a fixed number of batched requests. Throws on failure. */
-export async function fetchHistoryData(userId: string): Promise<HistoryData> {
-  const [categories, groups, savings] = await Promise.all([
-    DBService.getCategories(),
-    DBService.getGroups(userId, { throwOnError: true }),
-    DBService.getSavings(userId, { throwOnError: true }),
-  ]);
-  const groupIds = groups.map((g) => g.id);
-  const [expenses, settlements, members] = await Promise.all([
-    DBService.getExpensesByGroupIds(groupIds),
-    DBService.getSettlementsByGroupIds(groupIds),
-    DBService.getMembersByGroupIds(groupIds),
-  ]);
-  return {
-    // Same ordering the screen produced with per-group queries
-    expenses: sortHistoryExpenses(expenses, groups),
-    settlements: orderByGroupSequence(settlements, groups),
-    savings,
-    groups,
-    categories,
-    members,
-  };
+function bySpace<T extends { space_id: string }>(rows: T[]) {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const group = groups.get(row.space_id);
+    if (group) group.push(row);
+    else groups.set(row.space_id, [row]);
+  }
+  return groups;
 }
 
-// ==========================================
-// ANALYTICS
-// ==========================================
-
-export interface AnalyticsData {
-  groups: Group[];
-  summary: AnalyticsSummary;
-}
-
-/**
- * Loads only what the selected period needs: expenses inside the selected range
- * and the comparison month (two date-bounded queries in parallel), and splits
- * only for shared-group expenses. Throws on any failure.
- */
-export async function fetchAnalyticsData(params: {
-  userId: string;
-  filterType: AnalyticsFilterType;
-  customStart: Date;
-  customEnd: Date;
-  selectedGroupId: string;
-  colorFor: (categoryId: string, index: number) => string;
-  today?: Date;
-}): Promise<AnalyticsData> {
-  const { userId, filterType, customStart, customEnd, selectedGroupId, colorFor, today } = params;
-  const [categories, groups] = await Promise.all([
-    DBService.getCategories(),
-    DBService.getGroups(userId, { throwOnError: true }),
-  ]);
-
-  const { range, prevRange } = getAnalyticsRanges(filterType, customStart, customEnd, today);
-  // Same group selection rule as before: all of the user's groups, or the selected one if it is theirs
-  const targetGroups = groups.filter((g) => selectedGroupId === 'all' || selectedGroupId === g.id);
-  const targetIds = targetGroups.map((g) => g.id);
-
-  const [inRange, inPrevRange] = await Promise.all([
-    DBService.getExpensesByGroupIds(targetIds, toIsoRange(range)),
-    DBService.getExpensesByGroupIds(targetIds, toIsoRange(prevRange)),
-  ]);
-  // Previous per-group order (custom-category colours depend on first-appearance order)
-  const expenses = orderByGroupSequence(mergeById(inRange, inPrevRange), targetGroups);
-
-  const splitIds = sharedExpenseIds(expenses, groups);
-  const splits = await DBService.getExpenseSplits(splitIds, { throwOnError: true });
-
-  const summary = computeAnalyticsSummary({
-    userId,
-    groups,
-    expenses,
-    splits,
-    categories,
-    range,
-    prevRange,
-    colorFor,
+function balanceMembers(members: Membership[], profiles: SpaceProfile[]) {
+  const byId = new Map(profiles.map((profile) => [profile.id, profile]));
+  return members.map((member) => {
+    const profile = byId.get(member.user_id);
+    return { id: member.user_id, name: profile?.deleted_at ? 'Deleted user' : profile?.display_name ?? 'Unknown member',
+      avatar: profile?.deleted_at ? '' : profile?.avatar ?? '' };
   });
-  return { groups, summary };
 }
 
-// ==========================================
-// BUDGETS
-// ==========================================
-
-export interface BudgetsData {
-  budgets: Budget[];
-  categories: Category[];
-  categorySpend: Record<string, number>;
-}
-
-/**
- * Budgets + this month's spend per category: one month-bounded expense query
- * across all groups and splits only for shared groups. Throws on any failure.
- */
-export async function fetchBudgetsData(userId: string, now: Date = new Date()): Promise<BudgetsData> {
-  const [categories, budgets, groups] = await Promise.all([
-    DBService.getCategories(),
-    DBService.getBudgets(userId, { throwOnError: true }),
-    DBService.getGroups(userId, { throwOnError: true }),
-  ]);
-
-  const month = monthRange(now.getFullYear(), now.getMonth());
-  const fetched = await DBService.getExpensesByGroupIds(groups.map((g) => g.id), toIsoRange(month));
-  const expenses = orderByGroupSequence(fetched, groups); // previous per-group summation order
-
-  const splits = await DBService.getExpenseSplits(sharedExpenseIds(expenses, groups), { throwOnError: true });
+/** Reader composition for a signed-in workspace. It contains no financial write methods. */
+export function createScreenReads(database: ReadDatabase) {
   return {
-    budgets,
-    categories,
-    categorySpend: computeMonthlyCategorySpend({ userId, groups, expenses, splits, now }),
+    widgetSpaces(accountId: string) {
+      return database.withAccess(accountId, null, async (_, spaces) => spaces.filter((space) => !space.is_archived));
+    },
+
+    widgetBalance(accountId: string, spaceId: string) {
+      return database.withAccess(accountId, spaceId, async (db, [space]) => {
+        if (space.type === 'personal' || space.is_archived) return { space, balance: 0 };
+        const [members, expenses, splits, settlements] = await Promise.all([
+          db.memberships([spaceId]), db.ledgerExpenses([spaceId]), db.ledgerSplits([spaceId]), db.ledgerSettlements([spaceId]),
+        ]);
+        const result = computeGroupBalances(balanceMembers(members, []), expenses, settlements, splits);
+        return { space, balance: result.balances.find((member) => member.user_id === accountId)?.net_balance ?? 0 };
+      });
+    },
+
+    canOpenSpace(accountId: string, spaceId: string) {
+      return database.withAccess(accountId, spaceId, async () => true);
+    },
+
+    workspace(accountId: string) {
+      return database.withAccess(accountId, null, async (db, spaces): Promise<SpaceSnapshot> => {
+        const ids = spaces.map((space) => space.id);
+        const [memberships, categories] = await Promise.all([db.memberships(ids), db.categories(ids)]);
+        const profiles = await db.profiles(memberships.map((member) => member.user_id));
+        return { ...emptySnapshot(accountId), spaces, memberships, categories, profiles };
+      });
+    },
+
+    dashboard(accountId: string, year: number, month: number) {
+      return database.withAccess(accountId, null, async (db, spaces) => {
+        const range = monthRange(year, month);
+        const shared = spaces.filter((space) => space.type === 'shared').map((space) => space.id);
+        const [spending, savings, members, expenses, splits, settlements] = await Promise.all([
+          db.spending(spaces.map((space) => space.id), [range]), db.savings(range), db.memberships(shared),
+          db.ledgerExpenses(shared), db.ledgerSplits(shared), db.ledgerSettlements(shared),
+        ]);
+        const spendIndex = indexSpaceData({ ...emptySnapshot(accountId), ...spending });
+        const memberGroups = bySpace(members);
+        const expenseGroups = bySpace(expenses);
+        const splitGroups = bySpace(splits);
+        const settlementGroups = bySpace(settlements);
+        const balances = new Map<string, number>();
+        let owed = 0n;
+        let owe = 0n;
+        for (const id of shared) {
+          const ledger = computeGroupBalances(balanceMembers(memberGroups.get(id) ?? [], []),
+            expenseGroups.get(id) ?? [], settlementGroups.get(id) ?? [], splitGroups.get(id) ?? []);
+          balances.set(id, ledger.balances.find((balance) => balance.user_id === accountId)?.net_balance ?? 0);
+          for (const debt of ledger.debts) {
+            if (debt.from === accountId) owe += paise(debt.amount);
+            if (debt.to === accountId) owed += paise(debt.amount);
+          }
+        }
+        const spend = [...spendByCategory(spendIndex, null, range).values()].reduce((total, amount) => total + paise(amount), 0n);
+        const saved = savings.reduce((total, row) => total + paise(row.amount_saved), 0n);
+        return { spend: rupees(spend), saved: rupees(saved), owed: rupees(owed), owe: rupees(owe), balances };
+      });
+    },
+
+    details(accountId: string, spaceId: string) {
+      return database.withAccess(accountId, spaceId, async (db, [space]) => {
+        const ids = [space.id];
+        const sharedIds = space.type === 'shared' ? ids : [];
+        const [memberships, categories, expenses, splits, settlements, history] = await Promise.all([
+          db.memberships(ids), db.categories(ids), db.ledgerExpenses(sharedIds), db.ledgerSplits(sharedIds),
+          db.ledgerSettlements(sharedIds), db.history(ids, noHistoryFilters, startHistory),
+        ]);
+        const profiles = await db.profiles(memberships.map((member) => member.user_id));
+        const { balances, debts } = computeGroupBalances(balanceMembers(memberships, profiles), expenses, settlements, splits);
+        return { space, memberships, categories, profiles, balances, debts, history };
+      });
+    },
+
+    history(accountId: string, scope: string | null, filters: SpaceHistoryFilters, cursor: HistoryCursor | null = null) {
+      return database.withAccess(accountId, scope, async (db, spaces) => {
+        const [page, hasSavings] = await Promise.all([
+          db.history(spaces.map((space) => space.id), filters, cursor ?? startHistory),
+          cursor === null && scope === null && !Object.values(filters).some((value) => value.trim())
+            ? db.hasSavings() : false,
+        ]);
+        return { ...page, hasSavings };
+      });
+    },
+
+    async historyExport(accountId: string, scope: string | null, filters: SpaceHistoryFilters, includeSavings: boolean) {
+      return database.withAccess(accountId, scope, async (db, spaces) => {
+        const ids = spaces.map((space) => space.id);
+        const [memberships, categories, savings] = await Promise.all([
+          db.memberships(ids), db.categories(ids),
+          scope === null && includeSavings && !Object.values(filters).some((value) => value.trim()) ? db.savings() : [],
+        ]);
+        const profiles = await db.profiles(memberships.map((member) => member.user_id));
+        const rows = new Map<string, Awaited<ReturnType<typeof db.history>>['rows'][number]>();
+        let cursor = startHistory;
+        for (let page = 0; page < 1000; page++) {
+          const result = await db.history(ids, filters, cursor);
+          for (const item of result.rows) rows.set(`${item.kind}:${item.row.id}`, item);
+          if (!result.next) {
+            const transactions = [...rows.values()];
+            const index = indexSpaceData({ ...emptySnapshot(accountId), spaces, memberships, categories, savings, profiles,
+              expenses: transactions.flatMap((item) => item.kind === 'expense' ? [item.row] : []),
+              settlements: transactions.flatMap((item) => item.kind === 'settlement' ? [item.row] : []) });
+            return { index, transactions };
+          }
+          cursor = result.next;
+        }
+        throw new Error('This export exceeds the read limit.');
+      });
+    },
+
+    analytics(accountId: string, scope: string | null, range: DateRange, previous: DateRange, colorFor: (id: string, index: number) => string) {
+      return database.withAccess(accountId, scope, async (db, spaces) => {
+        const ids = spaces.map((space) => space.id);
+        const [spending, categories] = await Promise.all([db.spending(ids, [range, previous]), db.categories(ids)]);
+        const index = indexSpaceData({ ...emptySnapshot(accountId), ...spending, spaces, categories });
+        return analyticsSummary(index, scope, range, previous, colorFor);
+      });
+    },
+
+    savings(accountId: string) {
+      return database.withAccess(accountId, null, async (db, spaces) => {
+        const [savings, categories] = await Promise.all([db.savings(), db.categories(spaces.map((space) => space.id))]);
+        return { savings, categories };
+      });
+    },
+
+    budgets(accountId: string, year: number, month: number) {
+      return database.withAccess(accountId, null, async (db, spaces) => {
+        const ids = spaces.map((space) => space.id);
+        const range = monthRange(year, month);
+        const [spending, budgets, categories] = await Promise.all([db.spending(ids, [range]), db.budgets(), db.categories(ids)]);
+        const index = indexSpaceData({ ...emptySnapshot(accountId), ...spending, spaces, categories });
+        return { budgets, categories, spend: spendByCategory(index, null, range) };
+      });
+    },
   };
 }
 
-// ==========================================
-// GROUP DETAILS
-// ==========================================
+const noHistoryFilters: SpaceHistoryFilters = { search: '', categoryId: '', payerId: '', min: '', max: '' };
+export type ScreenReads = ReturnType<typeof createScreenReads>;
 
-export type GroupScreenData =
-  | { status: 'unavailable'; categories: Category[] }
-  | {
-      status: 'granted';
-      categories: Category[];
-      group: Group;
-      members: User[];
-      transactions: (Expense | Settlement)[];
-      balances: BalanceDetail[];
-      debts: Debt[];
-    };
-
-/**
- * Membership-gated load for the group screen. `groupId` may come from a deep
- * link or a push payload, so nothing about the group is read until membership
- * is confirmed. "Not a member" and "does not exist" both yield 'unavailable'.
- * Throws if any query fails (the screen shows a retryable error).
- */
-export async function loadGroupScreenData(groupId: string, userId: string | undefined): Promise<GroupScreenData> {
-  if (!userId || !groupId) return { status: 'unavailable', categories: [] };
-
-  const [isMember, categories] = await Promise.all([
-    DBService.isGroupMember(groupId, userId),
-    DBService.getCategories(),
-  ]);
-  if (!isMember) return { status: 'unavailable', categories };
-
-  const [group, details] = await Promise.all([
-    DBService.getGroupById(groupId),
-    DBService.getGroupTransactionsAndBalances(groupId),
-  ]);
-  if (!group) return { status: 'unavailable', categories };
-
-  return { status: 'granted', categories, group, ...details };
-}
-
-/**
- * What to do with deep-link / inbox route params (open the add-expense modal,
- * prefill it):
- * - 'wait'    access not resolved yet
- * - 'apply'   member of an active group
- * - 'discard' unavailable group, or archived (read-only) group
- */
-export function resolveGroupParamAction(
-  access: 'checking' | 'granted' | 'unavailable' | 'error',
-  group: Pick<Group, 'is_archived'> | null
-): 'wait' | 'apply' | 'discard' {
-  if (access === 'unavailable') return 'discard';
-  if (access !== 'granted' || !group) return 'wait';
-  return group.is_archived ? 'discard' : 'apply';
-}
+// Authenticated readers shared by the application and protected navigation.
+export const authenticatedScreenReads = supabase && authService
+  ? createScreenReads(createReadDatabase(supabase, authService.getReadGeneration)) : null;

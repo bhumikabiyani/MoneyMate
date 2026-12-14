@@ -6,13 +6,17 @@ import { LoadErrorCard, StaleDataBanner } from '../../components/LoadError';
 import { Modal } from '../../components/Modal';
 import { spaceKindLabels, spaceKinds, validateSpaceName, type Space, type SpaceKind } from '../../services/spaces';
 import { useSpaces } from './SpaceWorkspace';
+import type { LoadView } from '../../utils/latestLoad';
+import { SpaceAccessError } from '../../services/spaces';
 
 export const formatMoney = (amount: number) => money.format(amount);
 const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
 export const formatTransactionDate = (date: string) => transactionDate.format(new Date(date));
 const transactionDate = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 
-export function SpaceLoadContent({ children, title }: { children: ReactNode; title: string }) {
+export function SpaceLoadContent({ children, title, readView, retryRead }: {
+  children: ReactNode; title: string; readView?: LoadView<unknown> | null; retryRead?(): void;
+}) {
   const { index, view, pending, refresh } = useSpaces();
   const retry = () => void refresh({ force: true });
   if (view.kind === 'loading' || (!index && pending)) return <View className="flex-1 justify-center"><ActivityIndicator size="large" color="#22c55e" /></View>;
@@ -20,8 +24,14 @@ export function SpaceLoadContent({ children, title }: { children: ReactNode; tit
     const error = view.kind === 'error' ? view.error : view.staleError;
     return <View className="px-5 pt-4"><LoadErrorCard title={title} error={error} onRetry={retry} /></View>;
   }
+  if (readView?.kind === 'loading') return <View className="flex-1 justify-center"><ActivityIndicator size="large" color="#22c55e" /></View>;
+  if (readView?.kind === 'error' || (readView?.kind === 'content' && readView.staleError instanceof SpaceAccessError)) {
+    const error = readView.kind === 'error' ? readView.error : readView.staleError;
+    return <View className="px-5 pt-4"><LoadErrorCard title={title} error={error} onRetry={retryRead ?? retry} /></View>;
+  }
   return <View className="flex-1">
     {view.kind === 'content' && view.staleError != null && <StaleDataBanner className="mx-5 mt-3" onRetry={retry} />}
+    {readView?.kind === 'content' && readView.staleError != null && <StaleDataBanner className="mx-5 mt-3" onRetry={retryRead ?? retry} />}
     {children}
   </View>;
 }

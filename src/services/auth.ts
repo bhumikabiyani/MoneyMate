@@ -42,11 +42,12 @@ import {
   isAuthRefreshDiscardedError,
 } from '@supabase/supabase-js';
 import type { Session, SupabaseClient, User } from '@supabase/supabase-js';
-import { supabase } from './supabase';
+import { pinnedSupabase, supabase } from './supabase';
 import { AUTH_STORAGE_KEY, secureSessionStorage } from './secureSessionStorage';
 import type { SessionStorage } from './secureSessionStorage';
+import { createPushDevice } from './pushDevice';
 import { InboxService } from './inbox';
-import { purgeWidgetCache, triggerGroupBalanceWidgetUpdate } from '../widgets/GroupBalanceWidget';
+import { widgetAccess } from './widgetAccess';
 import { googleAuth } from './googleAuth';
 import type { GoogleErrorKind, GoogleTokenResult } from './googleAuth';
 
@@ -99,6 +100,9 @@ export interface AuthServiceOptions {
   /** The same storage and key given to createClient (used to read the stored identity while offline and to force-clear). */
   storage: SessionStorage;
   storageKey: string;
+  /** Runs only on explicit or interrupted sign-out, after capture stops and before the JWT is cleared. */
+  removeDevicePushToken?: (accountId: string, accessToken: string, signal: AbortSignal) => Promise<void>;
+  pushCleanupTimeoutMs?: number;
   /** Run (in order, awaited, errors swallowed) for a user whose session ended. */
   onSessionEnded?: SessionEndedHook[];
   /**
@@ -309,6 +313,7 @@ export function createAuthService(client: AuthClient, options: AuthServiceOption
   // started under an older generation may describe a session that no longer
   // exists, so its result is discarded instead of signing the user back in.
   let generation = 0;
+  let readEpoch = 0;
   let signOutInFlight: Promise<AuthResult<{ revokedOnServer: boolean }>> | null = null;
 
   // Every transition goes through this queue: hooks for an ended session finish
@@ -322,6 +327,7 @@ export function createAuthService(client: AuthClient, options: AuthServiceOption
       if (prev.status === 'signedIn' && next.status !== 'signedIn') generation += 1;
       const ended = endedUserId(prev, next);
       if (ended) {
+        readEpoch += 1;
         if (endedHooksDoneFor === ended) endedHooksDoneFor = null;
         else await runEndedHooks(ended);
       }
@@ -366,6 +372,33 @@ export function createAuthService(client: AuthClient, options: AuthServiceOption
       return null;
     }
   };
+
+  async function cleanupDevicePush(leaving: string | null) {
+    const remove = options.removeDevicePushToken;
+    if (!remove) return;
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        (async () => {
+          const raw = await storage.getItem(storageKey);
+          if (!raw || abort.signal.aborted) return;
+          const session: Session = JSON.parse(raw);
+          const id = session.user?.id;
+          if (typeof id !== 'string' || (leaving !== null && id !== leaving) ||
+              typeof session.access_token !== 'string' || !session.access_token) return;
+          await remove(id, session.access_token, abort.signal);
+        })(),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(() => { abort.abort(); resolve(); }, options.pushCleanupTimeoutMs ?? 1800);
+        }),
+      ]);
+    } catch {
+      // Push cleanup is best effort. Never retain credentials for a retry.
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   /**
    * Ends this device's session: revokes it on the server when reachable, and
@@ -428,6 +461,11 @@ export function createAuthService(client: AuthClient, options: AuthServiceOption
     /** Current state (no tokens). */
     getState(): AuthState {
       return state;
+    },
+
+    /** Lets data reads discard results even after a sign-out and sign-in to the same account. */
+    getReadGeneration(userId: string): number | null {
+      return !signingOut && state.status === 'signedIn' && state.userId === userId ? readEpoch : null;
     },
 
     /** Listen to state changes. Returns an unsubscribe function. */
@@ -639,7 +677,8 @@ export function createAuthService(client: AuthClient, options: AuthServiceOption
           }
           // 2. Stop notification capture and unbind the account's device state
           //    now, before any (possibly slow) network request.
-          await bindTo(null);
+          const captureStopped = await bindTo(null);
+          if (captureStopped) await cleanupDevicePush(leaving);
           if (leaving) {
             await runEndedHooks(leaving);
             endedHooksDoneFor = leaving;
@@ -678,26 +717,28 @@ export function createAuthService(client: AuthClient, options: AuthServiceOption
 
 // ------------------------------------------------------------------ app instance
 
-/**
- * The app's auth service (null when Supabase is not configured).
- * Push-token registration is intentionally not wired yet: it waits for the
- * `push_tokens` table and its policies (schema v2).
- */
+export const pushDevice = pinnedSupabase && supabase
+  ? createPushDevice(supabase, secureSessionStorage,
+      (id): number | null => authService?.getReadGeneration(id) ?? null, pinnedSupabase)
+  : null;
+
+/** The app auth service, or null until Supabase is configured. */
 export const authService: AuthService | null = supabase
   ? createAuthService(supabase, {
       storage: secureSessionStorage,
       storageKey: AUTH_STORAGE_KEY,
+      removeDevicePushToken: pushDevice?.cleanup,
       // The Expense Inbox and native notification capture follow the account:
       // capture runs only for a signed-in account and stops (awaited) the moment
       // a sign-out begins or a session ends.
-      bindAccount: (userId) => InboxService.setActiveUser(userId),
+      bindAccount: (userId) => {
+        widgetAccess.bind(userId);
+        return InboxService.setActiveUser(userId);
+      },
       // Capture stays authorised only while the session keeps being confirmed
       // online (lease, see CAPTURE_LEASE_MS); it stops on its own otherwise.
       onSessionConfirmed: (userId) => InboxService.renewCaptureLease(userId),
       google: googleAuth,
-      onSessionEnded: [
-        // Drop any widget selection and blank placed widgets.
-        () => purgeWidgetCache().then(triggerGroupBalanceWidgetUpdate),
-      ],
+      onSessionEnded: [() => widgetAccess.bind(null)],
     })
   : null;

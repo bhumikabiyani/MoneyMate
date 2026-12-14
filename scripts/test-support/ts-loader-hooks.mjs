@@ -31,7 +31,7 @@ export function resolve(specifier, context, nextResolve) {
     const base = new URL(specifier, context.parentURL);
     const basePath = fileURLToPath(base);
 
-    if (/[\\/]src[\\/]services[\\/]supabase(\.ts)?$/.test(basePath)) {
+    if (/[\\/]src[\\/]services[\\/](?:supabase|legacySupabase)(\.ts)?$/.test(basePath)) {
       return { url: FAKE_SUPABASE_URL, shortCircuit: true };
     }
 

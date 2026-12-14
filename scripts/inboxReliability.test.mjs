@@ -6,12 +6,16 @@
 // Run: npm run test:inbox
 import { test, describe, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { store, faults } from './test-support/stubs/asyncStorage.mjs';
 import { native } from './test-support/stubs/expenseInbox.mjs';
 
 const inbox = await import('../src/services/inbox.ts');
 const { InboxService, mergeEvents, compactStore, INBOX_LIMITS, __resetInboxForTests } = inbox;
 const { createExpenseFromInbox } = await import('../src/services/inboxExpense.ts');
+const { createInboxSubmissions } = await import('../src/services/inboxSubmissions.ts');
+const { FinancialMutationError } = await import('../src/services/financialMutations.ts');
+const { createChunkedSecureStorage } = await import('../src/services/secureSessionStorage.ts');
 const { parseEventToExpense, MAX_RAW_TEXT_LEN } = await import('../src/services/inboxParse.ts');
 
 const GPAY = 'com.google.android.apps.nbu.paisa.user';
@@ -447,8 +451,8 @@ describe('expense creation from an inbox item', () => {
     assert.deepEqual(await createExpenseFromInbox(undefined, async () => 7), { status: 'created', value: 7, inboxMarked: true });
   });
 
-  test('item no longer in the queue: expense still created', async () => {
-    assert.equal((await createExpenseFromInbox('gone', async () => 1)).status, 'created');
+  test('item no longer in the queue: no expense is created', async () => {
+    assert.equal((await createExpenseFromInbox('gone', async () => assert.fail('unclaimed write'))).status, 'failed');
   });
 });
 
@@ -523,4 +527,240 @@ describe('capture lease', () => {
     const remaining = native.leaseUntil - Date.now();
     assert.ok(remaining > CAPTURE_LEASE_MS - 60_000 && remaining <= CAPTURE_LEASE_MS);
   });
+});
+
+describe('authenticated Inbox submission lifecycle', () => {
+  const financial = {
+    p_title: 'Synthetic grocery', p_amount: 0.31, p_paid_by: 'alice',
+    p_category_id: 'food', p_date: new Date(T0).toISOString(),
+    p_splits: [{ user_id: 'alice', amount_owed: 0.31 }],
+  };
+  const confirmed = { spaceId: 'personal', fields: financial };
+
+  async function capture() {
+    native.queue = [evt(GPAY, 'You paid ₹0.31 to TEST SHOP', { key: 'stable-capture' })];
+    await InboxService.syncNow('alice');
+    return (await InboxService.getPending('alice'))[0];
+  }
+
+  function createHarness() {
+    const secure = new Map();
+    const requests = [];
+    let failSecureWrite = false;
+    let failManifest = false;
+    const account = { id: 'alice', epoch: 1 };
+    const backend = {
+      async getItem(key) {
+        if (failManifest && key.endsWith('.m')) throw new Error('manifest temporarily unreadable');
+        return secure.get(key) ?? null;
+      },
+      async setItem(key, value) {
+        if (failSecureWrite || (failManifest && key.endsWith('.m'))) throw new Error('disk unavailable');
+        secure.set(key, value);
+      },
+      async deleteItem(key) { secure.delete(key); },
+    };
+    return {
+      requests, secure, account,
+      failSecure() { failSecureWrite = true; },
+      failManifest(value) { failManifest = value; },
+      create(send = async () => {}) {
+        const writer = {
+          async sendInboxExpense(record, check) {
+            check();
+            requests.push(structuredClone(record));
+            await send(record, check);
+            check();
+          },
+        };
+        return createInboxSubmissions(writer, createChunkedSecureStorage(backend, { preserveUnreadable: true }),
+          (id) => account.id === id ? account.epoch : null, randomUUID);
+      },
+    };
+  }
+
+  test('sync only stages a suggestion, confirmation writes the payload and claim before RPC', async () => {
+    const fake = createHarness();
+    const item = await capture();
+    assert.deepEqual(fake.requests, []);
+    const saver = fake.create(async (record) => {
+      const row = stored('alice').items[0];
+      assert.equal(row.status, 'adding');
+      assert.deepEqual(row.submission, { requestId: record.requestId, spaceId: 'personal' });
+      assert.ok([...fake.secure.values()].some((value) => value.includes(record.requestId)));
+      assert.deepEqual(record.fields, financial);
+      assert.equal(Object.hasOwn(record.fields, 'rawText'), false);
+      assert.equal(record.itemId, item.id);
+    });
+    assert.equal(await saver.confirm('alice', item.id, confirmed), 'added');
+    assert.equal((await InboxService.getPending('alice')).length, 0);
+    assert.equal(stored('alice').items[0].rawText, undefined);
+    assert.deepEqual([...fake.secure], []);
+    await assert.rejects(saver.confirm('alice', item.id, confirmed), { reason: 'already-handled' });
+    assert.equal(fake.requests.length, 1);
+  });
+
+  test('claim storage and secure staging failures prevent every RPC', async () => {
+    const fake = createHarness();
+    const item = await capture();
+    fake.failSecure();
+    await assert.rejects(fake.create().confirm('alice', item.id, confirmed), { reason: 'unavailable' });
+
+    const disk = createHarness();
+    faults.failSetItem = (key) => key === keyFor('alice');
+    await assert.rejects(disk.create().confirm('alice', item.id, confirmed), { reason: 'unavailable' });
+    assert.deepEqual(disk.requests, []);
+    assert.deepEqual(fake.requests, []);
+
+    // The secure stage survived even though AsyncStorage failed. A fresh
+    // confirmation may not silently reuse it or redirect it.
+    faults.failSetItem = null;
+    await assert.rejects(disk.create().confirm('alice', item.id, { ...confirmed, spaceId: 'another-space' }), { code: 'pending' });
+    assert.deepEqual(disk.requests, []);
+    assert.equal((await InboxService.getPending('alice'))[0].submission.spaceId, 'personal');
+    assert.equal(await disk.create().retry('alice', item.id), 'added');
+    assert.equal(disk.requests[0].spaceId, 'personal');
+  });
+
+  test('lost response survives restart, preserves destination and payload, and blocks duplicate or ignore', async () => {
+    const fake = createHarness();
+    const item = await capture();
+    const sent = deferred();
+    const unblock = deferred();
+    const saver = fake.create(async () => {
+      sent.resolve();
+      await unblock.promise;
+      throw new FinancialMutationError('uncertain');
+    });
+    const lost = assert.rejects(saver.confirm('alice', item.id, confirmed), { code: 'uncertain' });
+    await sent.promise;
+    await assert.rejects(fake.create().retry('alice', item.id), { reason: 'in-progress' });
+    assert.equal(await InboxService.markIgnored(item.id, 'alice'), false);
+    assert.equal(await InboxService.ignoreAll('alice'), 0);
+    unblock.resolve();
+    await lost;
+
+    __resetInboxForTests();
+    await InboxService.setActiveUser('alice');
+    const restarted = fake.create();
+    const [pending] = await InboxService.getPending('alice');
+    assert.equal(pending.id, item.id);
+    await assert.rejects(restarted.confirm('alice', item.id, { spaceId: 'another-space', fields: { ...financial, p_amount: 32 } }),
+      { code: 'pending' });
+    assert.equal(await restarted.retry('alice', item.id), 'added');
+    assert.deepEqual(fake.requests[0], fake.requests[1]);
+  });
+
+  test('failed local finalization uses the secure success receipt on restart without a second RPC', async () => {
+    const fake = createHarness();
+    const item = await capture();
+    const saver = fake.create(async () => { faults.failSetItem = (key) => key === keyFor('alice'); });
+    await assert.rejects(saver.confirm('alice', item.id, confirmed), { reason: 'unavailable' });
+    assert.equal(stored('alice').items[0].status, 'adding');
+    assert.ok([...fake.secure.values()].some((value) => value.includes('"state":"added"')));
+    faults.failSetItem = null;
+    assert.equal(await fake.create().retry('alice', item.id), 'added');
+    assert.equal(stored('alice').items[0].status, 'added');
+    assert.equal(fake.requests.length, 1);
+  });
+
+  test('an unreadable manifest during the receipt write preserves the staged request for restart', async () => {
+    const fake = createHarness();
+    const item = await capture();
+    let staged;
+    const saver = fake.create(async () => {
+      staged = [...fake.secure];
+      fake.failManifest(true);
+    });
+    await assert.rejects(saver.confirm('alice', item.id, confirmed), { reason: 'unavailable' });
+    assert.deepEqual([...fake.secure], staged, 'replacement must not write any chunks');
+    assert.equal(stored('alice').items[0].status, 'adding');
+
+    fake.failManifest(false);
+    __resetInboxForTests();
+    await InboxService.setActiveUser('alice');
+    assert.equal(await fake.create().retry('alice', item.id), 'added');
+    assert.equal(fake.requests.length, 2);
+    assert.deepEqual(fake.requests[1], fake.requests[0], 'the replay preserves the request ID and submitted payload');
+  });
+
+  test('an account switch cannot mark another account’s matching notification or release the original claim', async () => {
+    const fake = createHarness();
+    const item = await capture();
+    const saver = fake.create(async () => {
+      fake.account.id = 'bob';
+      ++fake.account.epoch;
+      await InboxService.setActiveUser('bob');
+    });
+    await assert.rejects(saver.confirm('alice', item.id, confirmed), /changed/);
+    await InboxService.renewCaptureLease('bob');
+    native.queue = [evt(GPAY, 'You paid ₹0.31 to TEST SHOP', { key: 'stable-capture' })];
+    await InboxService.syncNow('bob');
+    assert.deepEqual(await InboxService.getPending('alice'), []);
+    assert.equal((await InboxService.getPending('bob'))[0].id, item.id);
+    assert.equal(stored('bob').items[0].status, 'pending');
+    await assert.rejects(fake.create().retry('bob', item.id), { reason: 'missing' });
+    assert.equal(fake.requests.length, 1);
+    fake.account.id = 'alice';
+    ++fake.account.epoch;
+    await InboxService.setActiveUser('alice');
+    assert.equal(await fake.create().retry('alice', item.id), 'added');
+    assert.equal(stored('bob').items[0].status, 'pending');
+    assert.deepEqual(fake.requests[0], fake.requests[1]);
+  });
+
+  test('MM016 retires the payment without claiming a current expense or sending another create', async () => {
+    const fake = createHarness();
+    const item = await capture();
+    await assert.rejects(fake.create(async () => { throw new FinancialMutationError('uncertain'); })
+      .confirm('alice', item.id, confirmed), { code: 'uncertain' });
+    const saver = fake.create(async () => { throw new FinancialMutationError('MM016'); });
+    assert.equal(await saver.retry('alice', item.id), 'deleted');
+    assert.equal(stored('alice').items[0].status, 'ignored');
+    await assert.rejects(saver.retry('alice', item.id), { reason: 'already-handled' });
+    assert.deepEqual(fake.requests[0], fake.requests[1]);
+  });
+
+  test('definitive input rejection allows a correction with the same UUID', async () => {
+    const fake = createHarness();
+    const item = await capture();
+    const failing = fake.create(async () => { throw new FinancialMutationError('MM014'); });
+    await assert.rejects(failing.confirm('alice', item.id, confirmed), { code: 'MM014' });
+    assert.equal((await InboxService.getPending('alice'))[0].submission, undefined);
+    await fake.create().confirm('alice', item.id, { ...confirmed, fields: { ...financial, p_category_id: 'other' } });
+    assert.equal(fake.requests[0].requestId, fake.requests[1].requestId);
+    assert.equal(fake.requests[1].fields.p_category_id, 'other');
+  });
+
+  test('queue trimming preserves unresolved claims and their fingerprint', async () => {
+    const fake = createHarness();
+    const item = await capture();
+    const saver = fake.create(async () => { throw new FinancialMutationError('uncertain'); });
+    await assert.rejects(saver.confirm('alice', item.id, confirmed), { code: 'uncertain' });
+    const queue = stored('alice');
+    queue.items.push(...Array.from({ length: INBOX_LIMITS.maxPending }, (_, index) => ({
+      ...queue.items[0], id: `new-${index}`, whenMs: T0 + index + 1, submission: undefined, status: 'pending',
+    })));
+    const compacted = compactStore(queue);
+    assert.equal(compacted.items.length, INBOX_LIMITS.maxPending);
+    assert.ok(compacted.items.some(({ id, submission }) => id === item.id && submission));
+  });
+});
+
+test('Inbox capture controls require explicit per-account consent even when Android access is already enabled', async () => {
+  assert.equal(await InboxService.isListenerEnabled(), true);
+  assert.equal(native.consentFor('alice'), false);
+  assert.equal(await InboxService.setAccountConsent('alice', true), true);
+  assert.equal(native.consentFor('alice'), true);
+  await InboxService.setActiveUser('bob');
+  assert.equal(await InboxService.isListenerEnabled(), true);
+  assert.equal(native.consentFor('bob'), false);
+  assert.equal(await InboxService.setAccountConsent('alice', false), false);
+  assert.equal(native.consentFor('alice'), true);
+  native.enabled = false;
+  assert.equal(await InboxService.setAccountConsent('bob', true), false);
+  native.enabled = true;
+  assert.equal(await InboxService.setAccountConsent('bob', true), true);
+  assert.equal(await InboxService.setAccountConsent('bob', false), true);
+  assert.equal(native.consentFor('bob'), false);
 });

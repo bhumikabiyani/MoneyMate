@@ -2,7 +2,7 @@
 // calls), transcribed line by line. Used as the oracle in scripts/screenLogic.test.mjs
 // and as the "before" side of benchmarks. Do not "fix" this file: it must keep the
 // old behaviour.
-const { DBService } = await import('../../src/services/db.ts');
+const { DBService } = await import('../../src/services/legacyDb.ts');
 
 // Same colours as AnalyticsScreen
 export const CATEGORY_COLORS = { food: '#F59E0B', online_grocery: '#6366F1', offline_grocery: '#06B6D4', shopping: '#EC4899', travel: '#10B981', entertainment: '#8B5CF6', bills: '#EF4444', health: '#14B8A6', home: '#3B82F6', other: '#64748B' };

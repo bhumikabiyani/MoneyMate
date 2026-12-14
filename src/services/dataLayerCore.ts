@@ -1,4 +1,4 @@
-import { computeGroupBalances } from './spaceBalances';
+import { computeGroupBalances as computeExactBalances } from './spaceBalances';
 /**
  * Pure data-layer helpers used by DBService.
  *
@@ -93,49 +93,16 @@ export async function fetchAllRows<T>(
 // ==========================================
 
 /** Max ids per `.in()` filter, keeping request URLs well under proxy limits. */
-export const IN_FILTER_CHUNK_SIZE = 100;
-
-/** Max chunk requests in flight at once, so very large histories don't fan out unbounded. */
-export const CHUNK_CONCURRENCY = 4;
-
-export function chunkArray<T>(items: T[], size: number): T[][] {
-  if (size <= 0) throw new Error('chunkArray: size must be positive');
-  const chunks: T[][] = [];
-  for (let i = 0; i < items.length; i += size) {
-    chunks.push(items.slice(i, i + size));
-  }
-  return chunks;
-}
-
-/**
- * Maps `fn` over `items` with at most `limit` calls in flight.
- * Results keep the input order. Rejects on the first failure.
- */
-export async function mapWithConcurrency<T, R>(
-  items: T[],
-  limit: number,
-  fn: (item: T) => Promise<R>
-): Promise<R[]> {
-  const results: R[] = new Array(items.length);
-  let next = 0;
-
-  const worker = async () => {
-    while (next < items.length) {
-      const idx = next++;
-      results[idx] = await fn(items[idx]);
-    }
-  };
-
-  const workers = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, worker);
-  await Promise.all(workers);
-  return results;
-}
+export { chunkArray, mapWithConcurrency, IN_FILTER_CHUNK_SIZE, CHUNK_CONCURRENCY } from './readPaging';
 
 // ==========================================
 // SPLITWISE BALANCE ENGINE
 // ==========================================
 
-export { computeGroupBalances };
+export function computeGroupBalances(...args: Parameters<typeof computeExactBalances>) {
+  const [members, expenses, settlements, splits] = args;
+  return computeExactBalances(members, expenses, settlements, splits, 2n);
+}
 
 // ==========================================
 // DASHBOARD AGGREGATION

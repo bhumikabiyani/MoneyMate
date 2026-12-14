@@ -21,6 +21,7 @@
  * - Corrupted or incomplete data (unparseable manifest, missing chunk, length or
  *   checksum mismatch, a keystore read error) is never returned: everything under
  *   the key is wiped and the session is treated as absent (signed out).
+ *   Callers using preserveUnreadable fail closed without overwriting the value.
  * - SecureStore cannot list keys, so cleanup deletes the fixed key range
  *   [0, MAX_CHUNKS) of a slot; deleting a missing key is a no-op.
  * - Interrupted deletions: the manifest is removed first (the session is gone
@@ -134,7 +135,7 @@ function parseManifest(raw: string): Manifest | null {
 
 export function createChunkedSecureStorage(
   backend: SecureKeyValueBackend,
-  options: { onIssue?: (issue: StorageIssue) => void } = {}
+  options: { onIssue?: (issue: StorageIssue) => void; preserveUnreadable?: boolean } = {}
 ): SessionStorage {
   const report = (issue: StorageIssue) => {
     try {
@@ -143,6 +144,14 @@ export function createChunkedSecureStorage(
       // diagnostics must never break storage
     }
   };
+
+  async function onReadFailure(key: string, issue: 'corrupt' | 'unreadable'): Promise<null> {
+    report(issue);
+    // Treating an unreadable journal as absent could replace an in-flight request ID.
+    if (options.preserveUnreadable) throw new Error('Secure data could not be read.');
+    await wipeQuietly(key);
+    return null;
+  }
 
   const manifestKey = (key: string) => `${key}.m`;
   /** Keys whose orphan chunks were already swept in this process. */
@@ -188,13 +197,16 @@ export function createChunkedSecureStorage(
     }
   };
 
-  const readManifest = async (key: string): Promise<Manifest | null> => {
+  const readManifestForWrite = async (key: string): Promise<Manifest | null> => {
+    let raw: string | null;
     try {
-      const raw = await backend.getItem(manifestKey(key));
-      return raw === null ? null : parseManifest(raw);
+      raw = await backend.getItem(manifestKey(key));
     } catch {
-      return null;
+      return options.preserveUnreadable ? onReadFailure(key, 'unreadable') : null;
     }
+    if (raw === null) return null;
+    const manifest = parseManifest(raw);
+    return !manifest && options.preserveUnreadable ? onReadFailure(key, 'corrupt') : manifest;
   };
 
   return {
@@ -205,9 +217,7 @@ export function createChunkedSecureStorage(
         try {
           rawManifest = await backend.getItem(manifestKey(key));
         } catch {
-          report('unreadable');
-          await wipeQuietly(key);
-          return null;
+          return onReadFailure(key, 'unreadable');
         }
         if (rawManifest === null) {
           if (!swept.has(key)) {
@@ -220,9 +230,7 @@ export function createChunkedSecureStorage(
 
         const manifest = parseManifest(rawManifest);
         if (!manifest) {
-          report('corrupt');
-          await wipeQuietly(key);
-          return null;
+          return onReadFailure(key, 'corrupt');
         }
 
         let value = '';
@@ -231,22 +239,16 @@ export function createChunkedSecureStorage(
           try {
             chunk = await backend.getItem(chunkKey(key, manifest.slot, i));
           } catch {
-            report('unreadable');
-            await wipeQuietly(key);
-            return null;
+            return onReadFailure(key, 'unreadable');
           }
           if (chunk === null) {
-            report('corrupt');
-            await wipeQuietly(key);
-            return null;
+            return onReadFailure(key, 'corrupt');
           }
           value += chunk;
         }
 
         if (value.length !== manifest.len || checksum(value) !== manifest.sum) {
-          report('corrupt');
-          await wipeQuietly(key);
-          return null;
+          return onReadFailure(key, 'corrupt');
         }
         return value;
       });
@@ -261,7 +263,7 @@ export function createChunkedSecureStorage(
           throw new SessionTooLargeError();
         }
 
-        const current = await readManifest(key);
+        const current = await readManifestForWrite(key);
         const target: Slot = current?.slot === 'a' ? 'b' : 'a';
         const previous: Slot = target === 'a' ? 'b' : 'a';
 

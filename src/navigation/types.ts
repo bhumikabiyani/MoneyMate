@@ -27,15 +27,17 @@ export type AuthStackParamList = {
   SignIn: undefined;
 };
 
-/** Signed-in profile gate, onboarding and temporary post-onboarding home. */
+/** Signed-in profile gate and post-onboarding application. */
 export type AccountStackParamList = {
   AccountHome: undefined;
 };
 
-/** Fixture-backed, post-onboarding tabs. Production data is wired in Issue #12. */
+/** Authenticated tabs. */
 export type SpacesTabParamList = {
   Dashboard: undefined;
   History: undefined;
   Analytics: undefined;
   Budgets: undefined;
+  SavedInstead: { add?: number } | undefined;
+  Inbox: undefined;
 };

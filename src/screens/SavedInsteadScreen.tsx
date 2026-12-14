@@ -1,16 +1,6 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import {
-  View,
-  Text,
-  ScrollView,
-  TouchableOpacity,
-  ActivityIndicator,
-  Alert
-} from 'react-native';
+import React, { useState, useCallback, useEffect, useMemo } from 'react';
+import { View, Text, ScrollView, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useUser } from '../hooks/useUser';
-import { DBService } from '../services/db';
-import { Saving, Category } from '../types';
 import { Card } from '../components/Card';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
@@ -18,116 +8,67 @@ import { Modal } from '../components/Modal';
 import { AmountInput } from '../components/AmountInput';
 import { CategorySelector } from '../components/CategorySelector';
 import { DatePicker } from '../components/DatePicker';
-import { useIsFocused, useRoute, useNavigation } from '@react-navigation/native';
-import { WidgetService } from '../services/widgetService';
-import { LoadErrorCard, StaleDataBanner } from '../components/LoadError';
-import { useLatestLoad } from '../hooks/useLatestLoad';
-import { dataForPrefix, deriveLoadView } from '../utils/latestLoad';
-import { sumSavingsForMonth } from '../services/screenCalculations';
+import { financialDate, financialText, parsePaise, validateCategory } from '../services/financialInputs';
+import { paise, rupees } from '../services/money';
+import { monthRange } from '../services/dateRanges';
+import type { ScreenReads } from '../services/screenData';
+import { useSpaces } from './spaces/SpaceWorkspace';
+import { SpaceLoadContent } from './spaces/SpaceControls';
+import { useSpaceRead } from './spaces/useSpaceRead';
 
-interface SavingsData {
-  savings: Saving[];
-  categories: Category[];
-}
-const EMPTY_SAVINGS: SavingsData = { savings: [], categories: [] };
-
-export const SavedInsteadScreen: React.FC = () => {
-  const { user } = useUser();
-  const isFocused = useIsFocused();
-  const route = useRoute<any>();
-  const navigation = useNavigation<any>();
-
-  // Data
-  const { state: loadState, run } = useLatestLoad<SavingsData>();
-  const userId = user?.id;
-  const loadKey = `savings:${userId ?? ''}:`; // trailing ':' keeps user-id prefixes distinct
-  const view = deriveLoadView(loadState, loadKey);
-  const data = view.kind === 'content' ? view.data : EMPTY_SAVINGS;
-  const savingsList = data.savings;
-  // Picker stays usable while reloading (this user's data only)
-  const categories = dataForPrefix(loadState, loadKey)?.categories ?? data.categories;
-  const monthTotal = useMemo(() => sumSavingsForMonth(savingsList), [savingsList]);
-
-  // Form State
+export function SavedInsteadScreen({ addShortcut, onShortcut }: { addShortcut?: number; onShortcut?(): void } = {}) {
+  const { accountId, canWriteFinancial, writeFinancial, writing, financialRevision } = useSpaces();
+  const fetchSavings = useCallback((reads: ScreenReads, id: string) => reads.savings(id), []);
+  const request = useSpaceRead('savings', fetchSavings, financialRevision('savings'));
+  const { savings: savingsList, categories } = request.data ?? { savings: [], categories: [] };
+  const canSave = canWriteFinancial && request.view?.kind === 'content' && !request.view.staleError;
+  const monthTotal = useMemo(() => {
+    const now = new Date();
+    const range = monthRange(now.getFullYear(), now.getMonth());
+    return rupees(savingsList.reduce((sum, row) => {
+      const date = Date.parse(row.date);
+      return date >= range.start.getTime() && date <= range.end.getTime() ? sum + paise(row.amount_saved) : sum;
+    }, 0n));
+  }, [savingsList]);
   const [modalVisible, setModalVisible] = useState(false);
   const [avoidedItem, setAvoidedItem] = useState('');
   const [savedAmount, setSavedAmount] = useState('');
-  const [selectedCatId, setSelectedCatId] = useState('shopping');
+  const [selectedCatId, setSelectedCatId] = useState('');
   const [savedDate, setSavedDate] = useState(new Date());
   const [note, setNote] = useState('');
   const [formError, setFormError] = useState('');
 
-  const loadSavingsData = useCallback(
-    (force = false) => {
-      if (!userId) return Promise.resolve();
-      return run(
-        `savings:${userId}:`,
-        async () => {
-          // Independent requests run in parallel
-          const [cats, items] = await Promise.all([
-            DBService.getCategories(),
-            DBService.getSavings(userId, { throwOnError: true }),
-          ]);
-          // Update Android widgets (unchanged behaviour)
-          WidgetService.updateWidgets(userId);
-          return { savings: items, categories: cats };
-        },
-        { force }
-      );
-    },
-    [userId, run]
-  );
-
-  useEffect(() => {
-    if (userId && isFocused) {
-      loadSavingsData();
-    }
-  }, [userId, isFocused, loadSavingsData]);
-
-  // Handle deep linked Quick Add Saving action
-  const openSavedModalParam = route.params?.openSavedModal;
-  useEffect(() => {
-    if (openSavedModalParam) {
-      setModalVisible(true);
-      navigation.setParams({ openSavedModal: undefined });
-    }
-  }, [openSavedModalParam]);
-
-  const handleSave = async () => {
-    if (!avoidedItem.trim()) {
-      setFormError('Please enter what you avoided buying.');
-      return;
-    }
-    if (!savedAmount || Number(savedAmount) <= 0) {
-      setFormError('Please enter a valid amount saved.');
-      return;
-    }
+  const initialCategory = categories.find((category) => category.id === 'shopping')?.id ?? categories[0]?.id ?? '';
+  const openSaving = useCallback(() => {
+    setSelectedCatId(initialCategory);
+    setSavedDate(new Date());
     setFormError('');
+    setAvoidedItem('');
+    setSavedAmount('');
+    setNote('');
+    setModalVisible(true);
+  }, [initialCategory]);
 
+  useEffect(() => {
+    if (addShortcut === undefined || !canSave) return;
+    openSaving();
+    onShortcut?.();
+  }, [addShortcut, canSave, openSaving, onShortcut]);
+
+  async function handleSave() {
+    setFormError('');
     try {
-      await DBService.addSaving({
-        user_id: user?.id || 'unknown_user',
-        title: avoidedItem.trim(),
-        amount_saved: Number(savedAmount),
-        category: selectedCatId,
-        date: savedDate.toISOString(),
-        note: note.trim() || undefined,
-      });
-
-      // Clear
+      const saving = {
+        title: financialText(avoidedItem, 80, 'Purchase'), amount_saved: rupees(parsePaise(savedAmount)),
+        category_id: validateCategory(selectedCatId, categories), date: financialDate(savedDate),
+        note: financialText(note, 500, 'Note', true) || null,
+      };
+      await writeFinancial('saving', null, (writer) => writer.addSaving(accountId, saving));
       setModalVisible(false);
-      setAvoidedItem('');
-      setSavedAmount('');
-      setNote('');
-      setSavedDate(new Date());
-
-      // Reload (fresh request so the new entry is included)
-      await loadSavingsData(true);
-      Alert.alert('Success', 'Saved Instead entry logged! 💰');
-    } catch (e) {
-      Alert.alert('Error', 'Failed to save entry.');
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Could not log your savings.');
     }
-  };
+  }
 
   const categoryIconById = useMemo(() => new Map(categories.map((c) => [c.id, c.icon])), [categories]);
   const getCategoryIcon = (catId: string) => {
@@ -150,35 +91,16 @@ export const SavedInsteadScreen: React.FC = () => {
           <Text className="text-2xl font-black text-slate-800 tracking-tight">Self-Control Log</Text>
         </View>
         <TouchableOpacity
-          onPress={() => {
-            setFormError('');
-            setAvoidedItem('');
-            setSavedAmount('');
-            setNote('');
-            setModalVisible(true);
-          }}
+          disabled={!canSave}
+          onPress={openSaving}
           className="w-10 h-10 items-center justify-center rounded-full bg-primary-100"
         >
           <Text className="text-primary-700 text-xl font-bold">＋</Text>
         </TouchableOpacity>
       </View>
 
-      {view.kind === 'loading' ? (
-        <View className="flex-1 justify-center items-center">
-          <ActivityIndicator size="large" color="#22c55e" />
-        </View>
-      ) : view.kind === 'error' ? (
-        <View className="flex-grow px-5 pt-4">
-          <LoadErrorCard
-            title="Couldn't load your savings"
-            error={view.error}
-            onRetry={() => loadSavingsData(true)}
-          />
-        </View>
-      ) : (
+      <SpaceLoadContent title="Couldn't load your savings" readView={request.view} retryRead={() => void request.load(true)}>
         <ScrollView showsVerticalScrollIndicator={false} className="flex-grow px-5 pt-4">
-          {view.staleError != null && <StaleDataBanner onRetry={() => loadSavingsData(true)} />}
-          
           <View className="bg-emerald-600 mb-6 rounded-3xl p-6 shadow-md shadow-emerald-600/20">
             <Text className="text-emerald-100 text-[10px] font-bold uppercase tracking-wider">Saved This Month</Text>
             <Text className="text-white text-3xl font-black mt-0.5">₹{monthTotal.toLocaleString('en-IN')}</Text>
@@ -213,7 +135,7 @@ export const SavedInsteadScreen: React.FC = () => {
                 <Card key={item.id} variant="outline" className="bg-white border-slate-200/50 mb-3 p-4">
                   <View className="flex-row items-center">
                     <View className="w-10 h-10 rounded-full bg-slate-100 items-center justify-center mr-3.5">
-                      <Text className="text-lg">{getCategoryIcon(item.category)}</Text>
+                      <Text className="text-lg">{getCategoryIcon(item.category_id)}</Text>
                     </View>
                     <View className="flex-1 mr-2">
                       <Text className="text-slate-800 text-sm font-bold">Avoided: {item.title}</Text>
@@ -235,7 +157,7 @@ export const SavedInsteadScreen: React.FC = () => {
           )}
           <View className="h-10" />
         </ScrollView>
-      )}
+      </SpaceLoadContent>
 
       {/* LOG SAVED INSTEAD ENTRY MODAL */}
       <Modal
@@ -288,6 +210,8 @@ export const SavedInsteadScreen: React.FC = () => {
 
         <Button
           title="Log Savings"
+          disabled={!canSave}
+          loading={writing}
           onPress={handleSave}
           variant="primary"
           className="mt-4"

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -15,6 +15,8 @@ import { useSpaces } from './spaces/SpaceWorkspace';
 import { SpaceLoadContent, SpaceSwitcher } from './spaces/SpaceControls';
 import { analyticsSummary } from '../services/spaceCalculations';
 import { getAnalyticsRanges } from '../services/dateRanges';
+import type { ScreenReads } from '../services/screenData';
+import { useSpaceRead } from './spaces/useSpaceRead';
 
 const CATEGORY_COLORS: Record<string, string> = {
   food: '#F59E0B',           // Amber
@@ -40,7 +42,7 @@ const getCategoryColor = (id: string, index: number) => {
 };
 
 export const AnalyticsScreen: React.FC = () => {
-  const { index, scope } = useSpaces();
+  const { index, scope, reads, financialRevision } = useSpaces();
   const [filterType, setFilterType] = useState<'this_month' | 'last_month' | 'custom'>('this_month');
   const [customStart, setCustomStart] = useState(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [customEnd, setCustomEnd] = useState(new Date());
@@ -48,11 +50,14 @@ export const AnalyticsScreen: React.FC = () => {
   const today = new Date();
   const year = today.getFullYear();
   const month = today.getMonth();
-  const summary = useMemo(() => {
-    if (!index) return null;
-    const { range, prevRange } = getAnalyticsRanges(filterType, customStart, customEnd, new Date(year, month, 1));
-    return analyticsSummary(index, scope, range, prevRange, getCategoryColor);
-  }, [index, scope, filterType, customStart, customEnd, year, month]);
+  const { range, prevRange } = useMemo(() => getAnalyticsRanges(filterType, customStart, customEnd, new Date(year, month, 1)),
+    [filterType, customStart, customEnd, year, month]);
+  const fetchAnalytics = useCallback((reader: ScreenReads, id: string) => reader.analytics(id, scope, range, prevRange, getCategoryColor),
+    [scope, range, prevRange]);
+  const request = useSpaceRead(JSON.stringify(['analytics', scope, range, prevRange]), fetchAnalytics, financialRevision('analytics', scope));
+  const fixtureSummary = useMemo(() => !reads && index ? analyticsSummary(index, scope, range, prevRange, getCategoryColor) : null,
+    [reads, index, scope, range, prevRange]);
+  const summary = reads ? request.data : fixtureSummary;
   const totalSpend = summary?.totalSpend ?? 0;
   const prevMonthSpend = summary?.prevMonthSpend ?? 0;
   const highestCategory = summary?.highestCategory ?? null;
@@ -138,7 +143,7 @@ export const AnalyticsScreen: React.FC = () => {
         </TouchableOpacity>
       </View>
 
-      <SpaceLoadContent title="Couldn't load your analytics">
+      <SpaceLoadContent title="Couldn't load your analytics" readView={request.view} retryRead={() => void request.load(true)}>
         <ScrollView showsVerticalScrollIndicator={false} className="flex-grow px-5 pt-4">
 
           {/* SVG Donut Chart */}
@@ -147,7 +152,7 @@ export const AnalyticsScreen: React.FC = () => {
               <Text className="text-4xl mb-2">📊</Text>
               <Text className="text-slate-700 font-bold text-sm">No spendings in this period</Text>
               <Text className="text-slate-400 text-xs text-center mt-1">
-                Change your filter or log new expenses inside groups to see analytics.
+                Change your filter or log new expenses inside spaces to see analytics.
               </Text>
             </Card>
           ) : (

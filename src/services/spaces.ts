@@ -4,10 +4,10 @@ import type { LoadView, RunOptions } from '../utils/latestLoad';
 export type Space = Pick<Tables<'spaces'>, 'id' | 'name' | 'type' | 'kind' | 'is_archived' | 'archived_at'>;
 export type Membership = Pick<Tables<'space_members'>, 'space_id' | 'user_id' | 'role' | 'status'>;
 export type SpaceProfile = Pick<Tables<'profiles'>, 'id' | 'display_name' | 'avatar'> & Partial<Pick<Tables<'profiles'>, 'deleted_at'>>;
-export type SpaceExpense = Pick<Tables<'expenses'>, 'id' | 'space_id' | 'category_id' | 'paid_by' | 'amount' | 'date' | 'title' | 'notes'>;
+export type SpaceExpense = Pick<Tables<'expenses'>, 'id' | 'space_id' | 'category_id' | 'paid_by' | 'amount' | 'date' | 'title' | 'notes'> & Partial<Pick<Tables<'expenses'>, 'created_by'>>;
 export type SpaceSplit = Tables<'expense_splits'>;
-export type SpaceSettlement = Pick<Tables<'settlements'>, 'id' | 'space_id' | 'paid_by' | 'paid_to' | 'amount' | 'date' | 'note'>;
-export type SpaceCategory = Pick<Tables<'categories'>, 'id' | 'space_id' | 'name' | 'icon'>;
+export type SpaceSettlement = Pick<Tables<'settlements'>, 'id' | 'space_id' | 'paid_by' | 'paid_to' | 'amount' | 'date' | 'note'> & Partial<Pick<Tables<'settlements'>, 'created_by'>>;
+export type SpaceCategory = Pick<Tables<'categories'>, 'id' | 'space_id' | 'name' | 'icon'> & Partial<Pick<Tables<'categories'>, 'created_by'>>;
 export type SpaceSaving = Pick<Tables<'savings'>, 'id' | 'user_id' | 'category_id' | 'amount_saved' | 'date' | 'title' | 'note'>;
 export type SpaceBudget = Pick<Tables<'budgets'>, 'id' | 'user_id' | 'category_id' | 'monthly_limit'>;
 export type SpaceKind = Enums<'space_kind'>;
@@ -53,7 +53,7 @@ export function visibleSpaceSnapshot(view: LoadView<SpaceRead>, minimumRevision:
   return view.data.snapshot;
 }
 
-export async function loadSpaceSnapshot(accountId: string, adapter: SpaceAdapter, isCurrentAccount: () => boolean) {
+export async function loadSpaceSnapshot(accountId: string, adapter: Pick<SpaceAdapter, 'load'>, isCurrentAccount: () => boolean) {
   if (!isCurrentAccount()) throw new SpaceAccessError('Account changed.');
   const snapshot = await adapter.load(accountId);
   if (!isCurrentAccount()) throw new SpaceAccessError('Account changed.');

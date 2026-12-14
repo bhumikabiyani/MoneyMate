@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { ackDrain, beginDrain, isListenerEnabled, openAccessSettings, renewCaptureLease, setCaptureOwner } from 'expense-inbox';
 import type { RawInboxEvent } from 'expense-inbox';
+import { inboxConsent } from './inboxConsent';
 import { parseEventToExpense, InboxItem } from './inboxParse';
 
 /**
@@ -47,6 +48,17 @@ export type PendingInboxItem = InboxItem & {
   /** An earlier attempt to add it may have succeeded (app closed mid-way): check before adding. */
   maybeAdded?: boolean;
 };
+
+export class InboxClaimError extends Error {
+  constructor(readonly reason: 'in-progress' | 'already-handled' | 'missing' | 'unavailable') {
+    super({
+      'in-progress': 'This Inbox payment is already being saved.',
+      'already-handled': 'This Inbox payment has already been handled.',
+      missing: 'This Inbox payment is no longer available.',
+      unavailable: 'The Inbox could not save the claim. Try again before continuing.',
+    }[reason]);
+  }
+}
 
 export type ClaimResult = 'claimed' | 'already-added' | 'in-progress' | 'missing' | 'no-session';
 
@@ -113,17 +125,19 @@ const isPendingLike = (i: InboxItem) => i.status === 'pending' || i.status === '
 
 /** Drops raw notification text from items that no longer need it. */
 function minimize(item: InboxItem): InboxItem {
-  const { rawText, rawTitle, claimedAt, ...rest } = item;
+  const { rawText, rawTitle, claimedAt, submission, expenseRequestId, ...rest } = item;
   return rest;
 }
 
 /** Keeps every pending item (up to a safety cap) and the newest processed ones. */
 export function compactStore(store: InboxStore): InboxStore {
   const byNewest = (a: InboxItem, b: InboxItem) => b.whenMs - a.whenMs;
-  const pending = store.items.filter(isPendingLike).sort(byNewest).slice(0, INBOX_LIMITS.maxPending);
+  const pending = store.items.filter(isPendingLike).sort(byNewest);
+  const claimed = pending.filter((item) => item.submission);
+  const unclaimed = pending.filter((item) => !item.submission).slice(0, Math.max(0, INBOX_LIMITS.maxPending - claimed.length));
   const processed = store.items.filter((i) => !isPendingLike(i)).sort(byNewest).slice(0, INBOX_LIMITS.maxProcessed);
   const seen = Array.from(new Set([...store.seen, ...store.items.map((i) => i.id)])).slice(-INBOX_LIMITS.maxSeenIds);
-  return { version: 2, items: [...pending, ...processed].sort(byNewest), seen };
+  return { version: 2, items: [...claimed, ...unclaimed, ...processed].sort(byNewest), seen };
 }
 
 /**
@@ -183,6 +197,7 @@ let sessionEpoch = 0;
 let queueTail: Promise<unknown> = Promise.resolve();
 let inFlightSync: { epoch: number; promise: Promise<number> } | null = null;
 let lastSyncFailed = false;
+const submissionsInFlight = new Set<string>();
 // The last owner acknowledged by native storage. Undefined means the owner is unknown.
 let nativeOwnerApplied: string | null | undefined;
 let nativeOwnerChain: Promise<unknown> = Promise.resolve();
@@ -235,9 +250,9 @@ async function readStore(s: Session): Promise<InboxStore> {
       return { version: 2, items: normalizeLegacyItems(parsed.items), seen: Array.isArray(parsed.seen) ? parsed.seen : [] };
     }
   } catch {
-    // Unreadable: treat as empty (the next successful write replaces it)
+    // Keep the unreadable file intact so pending claims cannot be replaced by a drain.
   }
-  return { version: 2, items: [], seen: [] };
+  throw new InboxClaimError('unavailable');
 }
 
 async function readLegacyItems(): Promise<InboxItem[] | null> {
@@ -257,12 +272,13 @@ async function writeStore(s: Session, store: InboxStore): Promise<void> {
 }
 
 /** Runs a queue mutation for the active user under the lock. */
-function mutate<T>(fallback: T, fn: (s: Session, store: InboxStore) => Promise<T> | T): Promise<T> {
+function mutate<T>(fallback: T, fn: (s: Session, store: InboxStore) => Promise<T> | T, accountId?: string): Promise<T> {
   const s = currentSession();
-  if (!s) return Promise.resolve(fallback);
+  if (!s || (accountId !== undefined && s.userId !== accountId)) return Promise.resolve(fallback);
   return withQueueLock(async () => {
     assertSession(s);
     const store = await readStore(s);
+    assertSession(s);
     return fn(s, store);
   }).catch((e) => {
     if (e instanceof StaleSessionError) return fallback;
@@ -294,6 +310,7 @@ export const InboxService = {
   setActiveUser(userId: string | null): Promise<boolean> {
     const next = userId || null;
     if (next !== activeUserId) {
+      lastSyncFailed = false;
       activeUserId = next;
       sessionEpoch += 1;
       inFlightSync = null;
@@ -334,9 +351,9 @@ export const InboxService = {
    * Concurrent callers share one run. Returns the number of new pending items.
    * Never throws.
    */
-  syncNow(): Promise<number> {
+  syncNow(accountId?: string): Promise<number> {
     const s = currentSession();
-    if (!s) return Promise.resolve(0);
+    if (!s || (accountId !== undefined && s.userId !== accountId)) return Promise.resolve(0);
     if (inFlightSync && inFlightSync.epoch === s.epoch) return inFlightSync.promise;
 
     const promise = withQueueLock(async () => {
@@ -360,6 +377,7 @@ export const InboxService = {
         assertSession(s);
         if (!(await ackDrain(s.userId, batch.batchId))) break; // will be re-delivered and de-duplicated
       }
+      assertSession(s);
       lastSyncFailed = failed;
       return added;
     }).catch((e) => {
@@ -376,14 +394,91 @@ export const InboxService = {
   },
 
   /** Pending items, newest first (includes interrupted 'adding' items, flagged maybeAdded). */
-  getPending(): Promise<PendingInboxItem[]> {
+  getPending(accountId?: string): Promise<PendingInboxItem[]> {
     return mutate<PendingInboxItem[]>([], (_s, store) => {
       const now = Date.now();
       return store.items
-        .filter((i) => i.status === 'pending' || (i.status === 'adding' && now - (i.claimedAt ?? 0) > INBOX_LIMITS.claimStaleMs))
-        .map((i) => (i.status === 'adding' ? { ...i, maybeAdded: true } : i))
+        .filter((i) => i.status === 'pending' || (i.status === 'adding' &&
+          (i.submission || now - (i.claimedAt ?? 0) > INBOX_LIMITS.claimStaleMs)))
+        .map((i) => (i.status === 'adding' && !i.submission ? { ...i, maybeAdded: true } : i))
         .sort((a, b) => b.whenMs - a.whenMs);
-    });
+    }, accountId);
+  },
+
+  setAccountConsent(accountId: string, allowed: boolean): Promise<boolean> {
+    const s = currentSession();
+    if (s?.userId !== accountId) return Promise.resolve(false);
+    return withNativeOwnerLock(async () => {
+      assertSession(s);
+      if (!(await applyNativeOwner(accountId))) return false;
+      assertSession(s);
+      const applied = await inboxConsent.setConsent(accountId, allowed);
+      assertSession(s);
+      return applied;
+    }).catch(() => false);
+  },
+
+  /**
+   * Claims a detected payment for v2. Both the secure request and queue claim
+   * must be durable before the caller receives a handle. The same account and
+   * item stay locked until the caller releases the process-local handle.
+   */
+  async claimExpense<T extends NonNullable<InboxItem['submission']>>(
+    accountId: string, id: string, prepare: (item: InboxItem) => Promise<T>,
+  ) {
+    const s = currentSession();
+    if (s?.userId !== accountId) throw new StaleSessionError();
+    const lockKey = JSON.stringify([accountId, id]);
+    if (submissionsInFlight.has(lockKey)) throw new InboxClaimError('in-progress');
+    submissionsInFlight.add(lockKey);
+    const release = () => { submissionsInFlight.delete(lockKey); };
+    const check = () => assertSession(s);
+    try {
+      const saved = await withQueueLock(async () => {
+        check();
+        const store = await readStore(s);
+        check();
+        const item = store.items.find((row) => row.id === id);
+        if (!item) throw new InboxClaimError('missing');
+        if (!isPendingLike(item)) throw new InboxClaimError('already-handled');
+        if (!item.submission && item.status === 'adding' &&
+            Date.now() - (item.claimedAt ?? 0) <= INBOX_LIMITS.claimStaleMs) throw new InboxClaimError('in-progress');
+        const record = await prepare(item);
+        const { requestId, spaceId } = record;
+        if (item.submission && (item.submission.requestId !== requestId || item.submission.spaceId !== spaceId)) {
+          throw new InboxClaimError('unavailable');
+        }
+        setStatus(store, id, (row) => ({ ...row, status: 'adding', expenseRequestId: requestId, submission: { requestId, spaceId } }));
+        try { await writeStore(s, store); }
+        catch { check(); throw new InboxClaimError('unavailable'); }
+        check();
+        return record;
+      });
+      return {
+        saved, check, release,
+        finish(status: 'added' | 'ignored' | 'pending') {
+          return withQueueLock(async () => {
+            check();
+            const store = await readStore(s);
+            check();
+            const item = store.items.find((row) => row.id === id);
+            if (item?.submission?.requestId !== saved.requestId || item.submission.spaceId !== saved.spaceId) {
+              throw new InboxClaimError('unavailable');
+            }
+            setStatus(store, id, (row) => {
+              if (status !== 'pending') return { ...minimize(row), status };
+              const { claimedAt, submission, ...rest } = row;
+              return { ...rest, status };
+            });
+            await writeStore(s, store);
+            check();
+          });
+        },
+      };
+    } catch (err) {
+      release();
+      throw err;
+    }
   },
 
   async getPendingCount(): Promise<number> {
@@ -399,6 +494,8 @@ export const InboxService = {
       const item = store.items.find((i) => i.id === id);
       if (!item) return 'missing';
       if (item.status === 'added') return 'already-added';
+      if (item.status === 'ignored') return 'missing';
+      if (item.submission) return 'in-progress';
       const now = Date.now();
       if (item.status === 'adding' && now - (item.claimedAt ?? 0) <= INBOX_LIMITS.claimStaleMs) return 'in-progress';
       setStatus(store, id, (i) => ({ ...i, status: 'adding', claimedAt: now }));
@@ -412,6 +509,7 @@ export const InboxService = {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         return await mutate(false, async (s, store) => {
+          if (store.items.some((item) => item.id === id && item.submission)) return false;
           if (!setStatus(store, id, (i) => ({ ...minimize(i), status: 'added' }))) return false;
           await writeStore(s, store);
           return true;
@@ -427,7 +525,7 @@ export const InboxService = {
   releaseClaim(id: string): Promise<boolean> {
     return mutate(false, async (s, store) => {
       const item = store.items.find((i) => i.id === id);
-      if (!item || item.status !== 'adding') return false;
+      if (!item || item.status !== 'adding' || item.submission) return false;
       setStatus(store, id, (i) => {
         const { claimedAt, ...rest } = i;
         return { ...rest, status: 'pending' };
@@ -442,11 +540,12 @@ export const InboxService = {
    * owner unknown). Counts only: no notification content is exposed before the
    * signed-in user chooses to import it.
    */
-  getLegacyInboxSummary(): Promise<{ pending: number; total: number }> {
+  getLegacyInboxSummary(accountId?: string): Promise<{ pending: number; total: number }> {
     const s = currentSession();
-    if (!s) return Promise.resolve({ pending: 0, total: 0 });
+    if (!s || (accountId !== undefined && s.userId !== accountId)) return Promise.resolve({ pending: 0, total: 0 });
     return withQueueLock(async () => {
       const items = (await readLegacyItems()) ?? [];
+      assertSession(s);
       return { pending: items.filter((i) => i.status === 'pending').length, total: items.length };
     }).catch(() => ({ pending: 0, total: 0 }));
   },
@@ -457,7 +556,7 @@ export const InboxService = {
    * legacy copy is removed only after the user's queue has been written.
    * Returns the number of items imported.
    */
-  importLegacyInbox(consent: LegacyImportConsent): Promise<number> {
+  importLegacyInbox(consent: LegacyImportConsent, accountId?: string): Promise<number> {
     if (consent?.userConfirmed !== true) {
       return Promise.reject(new Error('Importing the earlier inbox requires the user\'s confirmation'));
     }
@@ -470,7 +569,7 @@ export const InboxService = {
       assertSession(s);
       await AsyncStorage.removeItem(LEGACY_STORAGE_KEY);
       return incoming.length;
-    });
+    }, accountId);
   },
 
   /** Kept for compatibility: same as completeAdd. */
@@ -478,23 +577,24 @@ export const InboxService = {
     return this.completeAdd(id);
   },
 
-  markIgnored(id: string): Promise<boolean> {
+  markIgnored(id: string, accountId?: string): Promise<boolean> {
     return mutate(false, async (s, store) => {
       const item = store.items.find((i) => i.id === id);
-      if (!item || item.status === 'added') return false;
+      if (!item || item.submission || !isPendingLike(item) ||
+          (item.status === 'adding' && Date.now() - (item.claimedAt ?? 0) <= INBOX_LIMITS.claimStaleMs)) return false;
       setStatus(store, id, (i) => ({ ...minimize(i), status: 'ignored' }));
       await writeStore(s, store);
       return true;
-    });
+    }, accountId);
   },
 
-  ignoreAll(): Promise<number> {
+  ignoreAll(accountId?: string): Promise<number> {
     return mutate(0, async (s, store) => {
       const now = Date.now();
       let count = 0;
       store.items = store.items.map((i) => {
         const interrupted = i.status === 'adding' && now - (i.claimedAt ?? 0) > INBOX_LIMITS.claimStaleMs;
-        if (i.status === 'pending' || interrupted) {
+        if (!i.submission && (i.status === 'pending' || interrupted)) {
           count++;
           return { ...minimize(i), status: 'ignored' };
         }
@@ -502,7 +602,7 @@ export const InboxService = {
       });
       if (count > 0) await writeStore(s, store);
       return count;
-    });
+    }, accountId);
   },
 };
 
@@ -514,6 +614,7 @@ export function __resetInboxForTests(): void {
   queueTail = Promise.resolve();
   lastSyncFailed = false;
   nativeOwnerApplied = undefined;
+  submissionsInFlight.clear();
   nativeOwnerChain = Promise.resolve();
   leaseRenewedFor = null;
 }

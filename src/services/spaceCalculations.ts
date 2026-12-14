@@ -1,4 +1,5 @@
 import { computeGroupBalances } from './spaceBalances';
+import { paise, rupees } from './money';
 import { monthRange, type DateRange } from './dateRanges';
 import type { SpaceExpense, SpaceSettlement, SpaceSnapshot } from './spaces';
 
@@ -39,7 +40,7 @@ function inScope<T>(all: T[], bySpace: Map<string, T[]>, scope: SpaceScope): T[]
 }
 
 export function spendByCategory(index: SpaceIndex, scope: SpaceScope, range: DateRange): Map<string, number> {
-  const totals = new Map<string, number>();
+  const totals = new Map<string, bigint>();
   const start = range.start.getTime();
   const end = range.end.getTime();
   for (const expense of inScope(index.data.expenses, index.expenses, scope)) {
@@ -47,15 +48,15 @@ export function spendByCategory(index: SpaceIndex, scope: SpaceScope, range: Dat
     if (!(when >= start && when <= end)) continue;
     const amount = index.mySplits.get(expense.id);
     if (amount === undefined) continue;
-    totals.set(expense.category_id, (totals.get(expense.category_id) ?? 0) + amount);
+    totals.set(expense.category_id, (totals.get(expense.category_id) ?? 0n) + paise(amount));
   }
-  return totals;
+  return new Map([...totals].map(([category, amount]) => [category, rupees(amount)]));
 }
 
 const sum = (values: Iterable<number>) => {
-  let total = 0;
-  for (const value of values) total += value;
-  return total;
+  let total = 0n;
+  for (const value of values) total += paise(value);
+  return rupees(total);
 };
 
 export function analyticsSummary(index: SpaceIndex, scope: SpaceScope, range: DateRange, prevRange: DateRange,
@@ -86,22 +87,22 @@ export function spaceLedger(index: SpaceIndex, spaceId: string) {
 export function dashboardSummary(index: SpaceIndex, now: Date) {
   const month = monthRange(now.getFullYear(), now.getMonth());
   const balances = new Map<string, number>();
-  let owed = 0;
-  let owe = 0;
+  let owed = 0n;
+  let owe = 0n;
   for (const space of index.data.spaces) {
     if (space.type === 'personal') continue;
     const ledger = spaceLedger(index, space.id);
     balances.set(space.id, ledger.balances.find((balance) => balance.user_id === index.data.accountId)?.net_balance ?? 0);
     for (const debt of ledger.debts) {
-      if (debt.to === index.data.accountId) owed += debt.amount;
-      if (debt.from === index.data.accountId) owe += debt.amount;
+      if (debt.to === index.data.accountId) owed += paise(debt.amount);
+      if (debt.from === index.data.accountId) owe += paise(debt.amount);
     }
   }
   const saved = index.data.savings.reduce((total, saving) => {
     const date = new Date(saving.date);
-    return date >= month.start && date <= month.end ? total + Number(saving.amount_saved) : total;
-  }, 0);
-  return { spend: sum(spendByCategory(index, null, month).values()), owed, owe, saved, balances };
+    return date >= month.start && date <= month.end ? total + paise(saving.amount_saved) : total;
+  }, 0n);
+  return { spend: sum(spendByCategory(index, null, month).values()), owed: rupees(owed), owe: rupees(owe), saved: rupees(saved), balances };
 }
 
 export type SpaceHistoryFilters = { search: string; categoryId: string; payerId: string; min: string; max: string };

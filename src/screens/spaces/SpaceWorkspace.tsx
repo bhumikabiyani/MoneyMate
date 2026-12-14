@@ -5,28 +5,58 @@ import { deriveLoadView, type RunOptions } from '../../utils/latestLoad';
 import { activeSpaceSelection, loadSpaceSnapshot, SpaceAccessError, spaceRefreshOptions, visibleSpaceSnapshot, type SpaceAdapter, type SpaceRead } from '../../services/spaces';
 import { indexSpaceData } from '../../services/spaceCalculations';
 import type { MemberManagementAdapter } from '../../services/invitations';
+import type { FinancialMutations } from '../../services/financialMutations';
+import { FinancialMutationError } from '../../services/financialMutations';
+import { widgetAccess } from '../../services/widgetAccess';
+import type { ScreenReads } from '../../services/screenData';
 
-function useWorkspace(accountId: string, adapter: SpaceAdapter, isCurrentAccount: () => boolean) {
+type FinancialArea = 'expense' | 'settlement' | 'saving' | 'budget' | 'category';
+type FinancialView = 'dashboard' | 'details' | 'history' | 'analytics' | 'budgets' | 'savings';
+
+function affectedViews(area: FinancialArea, space: string | null): string[] {
+  switch (area) {
+    case 'budget': return ['budgets'];
+    case 'saving': return ['savings', 'dashboard', 'history:all'];
+    case 'settlement': return ['dashboard', `details:${space}`, 'history:all', `history:${space}`];
+    case 'expense': return [...affectedViews('settlement', space), 'budgets', 'analytics:all', `analytics:${space}`];
+    case 'category': return [...affectedViews('expense', space), 'savings'];
+  }
+}
+
+function useWorkspace(accountId: string, adapter: SpaceAdapter, isCurrentAccount: () => boolean, reads?: ScreenReads, writer?: FinancialMutations) {
   const { state, run } = useLatestLoad<SpaceRead>();
   const [selection, setSelection] = useState<string | null>(null);
   const [mutationPending, setMutationPending] = useState(false);
   const [minimumRevision, setMinimumRevision] = useState(0);
   const mutating = useRef(false);
+  const financialLock = useRef(false);
+  const [writing, setWriting] = useState(false);
+  const [financialRevisions, setFinancialRevisions] = useState<Record<string, number>>({});
   const active = useRef(false);
   const snapshotVersion = useRef(0);
+  const lastWidgetSpaces = useRef<string[]>([]);
   const version = snapshotVersion.current;
 
   const refresh = React.useCallback((options?: RunOptions) => run(accountId, async () => {
     const revision = ++snapshotVersion.current;
-    const snapshot = await loadSpaceSnapshot(accountId, adapter, isCurrentAccount);
+    const snapshot = await loadSpaceSnapshot(accountId, reads ? { load: reads.workspace } : adapter, isCurrentAccount);
     return { revision, snapshot };
-  }, { ...options, ...spaceRefreshOptions }), [accountId, adapter, isCurrentAccount, run]);
+  }, { ...options, ...spaceRefreshOptions }), [accountId, adapter, isCurrentAccount, reads, run]);
+
+  const invalidateAccess = React.useCallback(() => {
+    if (active.current && isCurrentAccount()) {
+      // Fence pending shares and writes before React publishes the new view.
+      const revision = ++snapshotVersion.current;
+      setMinimumRevision(revision);
+      widgetAccess.invalidate();
+    }
+  }, [isCurrentAccount]);
 
   const refreshAccess = React.useCallback(() => {
     if (!active.current || !isCurrentAccount()) return Promise.resolve();
-    setMinimumRevision(snapshotVersion.current + 1);
+    invalidateAccess();
     return refresh({ force: true });
-  }, [isCurrentAccount, refresh]);
+  }, [invalidateAccess, isCurrentAccount, refresh]);
 
   useEffect(() => {
     active.current = true;
@@ -44,6 +74,18 @@ function useWorkspace(accountId: string, adapter: SpaceAdapter, isCurrentAccount
   // Never reuse last-known rows on an authoritative access failure.
   const data = isCurrentAccount() ? visibleSpaceSnapshot(view, minimumRevision) : null;
   const index = useMemo(() => data ? indexSpaceData(data) : null, [data]);
+  const workspaceError = view.kind === 'error' ? view.error : view.kind === 'content' ? view.staleError : null;
+  useEffect(() => {
+    if (!reads || !isCurrentAccount() || state.pending) return;
+    if (workspaceError || !index) {
+      widgetAccess.invalidate();
+      return;
+    }
+    const accessible = new Set(index.data.spaces.filter((space) => !space.is_archived).map((space) => space.id));
+    if (lastWidgetSpaces.current.some((id) => !accessible.has(id))) widgetAccess.invalidate();
+    lastWidgetSpaces.current = [...accessible];
+    widgetAccess.refresh();
+  }, [index, isCurrentAccount, reads, state.pending, workspaceError]);
   const current = selection !== null && data ? activeSpaceSelection(data.spaces, selection) : undefined;
   const scope = selection === null ? null : current?.id ?? selection;
   const snapshotRef = useRef({ data, scope });
@@ -62,7 +104,7 @@ function useWorkspace(accountId: string, adapter: SpaceAdapter, isCurrentAccount
 
   async function mutate(action: () => Promise<void>, options?: { membershipChanged: boolean }) {
     if (!data || view.kind !== 'content' || view.staleError || state.pending || mutating.current ||
-        !active.current || !isCurrentAccount()) return;
+        !active.current || !isCurrentAccount()) throw new Error('Space data changed. Try again.');
     if (!isCurrentSnapshot()) throw new Error('Space data changed. Try again.');
     mutating.current = true;
     snapshotVersion.current += 1;
@@ -73,6 +115,7 @@ function useWorkspace(accountId: string, adapter: SpaceAdapter, isCurrentAccount
       else await refresh({ force: true });
     } catch (error) {
       if (error instanceof SpaceAccessError) await refreshAccess();
+      else if (active.current && isCurrentAccount()) await refresh({ force: true });
       throw error;
     } finally {
       mutating.current = false;
@@ -80,9 +123,54 @@ function useWorkspace(accountId: string, adapter: SpaceAdapter, isCurrentAccount
     }
   }
 
+  const canWriteFinancial = !!writer && !mutationPending && !!data && view.kind === 'content' && !view.staleError && !state.pending && !writing;
+
+  async function writeFinancial<T>(area: FinancialArea, spaceId: string | null,
+    action: (transport: FinancialMutations) => Promise<T>, options?: { fromInbox: true }) {
+    if (!writer || !canWriteFinancial || !isCurrentSnapshot() || financialLock.current ||
+        (spaceId !== null && ((!options?.fromInbox && scope !== spaceId) || index?.spaces.get(spaceId)?.is_archived !== false))) {
+      throw new Error('Space data changed. Try again.');
+    }
+    financialLock.current = true;
+    setWriting(true);
+    const update = () => {
+      if (!active.current || !isCurrentAccount()) return;
+      const affected = affectedViews(area, spaceId);
+      setFinancialRevisions((previous) => {
+        const updated = { ...previous };
+        for (const name of affected) updated[name] = (updated[name] ?? 0) + 1;
+        return updated;
+      });
+    };
+    try {
+      const result = await action(writer);
+      update();
+      if (area === 'expense' || area === 'settlement') widgetAccess.refresh();
+      if (area === 'category' && active.current && isCurrentAccount()) await refresh({ force: true });
+      return result;
+    } catch (error) {
+      if (error instanceof SpaceAccessError ||
+          (error instanceof FinancialMutationError && ['MM001', 'MM002', 'MM003', 'MM004', 'MM005', '42501'].includes(error.code))) {
+        await refreshAccess();
+      } else if (error instanceof FinancialMutationError &&
+          ['MM015', 'MM016', 'not_confirmed', 'edit_conflict', 'edit_removed', 'uncertain'].includes(error.code)) {
+        update();
+        if (area === 'category' && active.current && isCurrentAccount()) await refresh({ force: true });
+      }
+      throw error;
+    } finally {
+      financialLock.current = false;
+      if (active.current && isCurrentAccount()) setWriting(false);
+    }
+  }
+
   return {
-    accountId, adapter, index, view, scope, refreshing: state.refreshing, pending: state.pending, refresh, refreshAccess, mutate,
-    canWrite: !!data && view.kind === 'content' && !view.staleError && !state.pending && !mutationPending,
+    writer, canWriteFinancial, writeFinancial, writing,
+    financialRevision(view: FinancialView, scope?: string | null) {
+      return financialRevisions[scope === undefined ? view : `${view}:${scope ?? 'all'}`] ?? 0;
+    },
+    accountId, adapter, index, view, scope, reads, refreshing: state.refreshing, pending: state.pending, refresh, refreshAccess, invalidateAccess, mutate,
+    canWrite: !writing && !!data && view.kind === 'content' && !view.staleError && !state.pending && !mutationPending,
     canExport: !!data && view.kind === 'content' && !view.staleError && !state.pending && !mutationPending,
     select(id: string | null) {
       if (!data || snapshotRef.current.data !== data || !isCurrentAccount() || (id !== null && !index?.spaces.has(id))) return;
@@ -96,10 +184,11 @@ function useWorkspace(accountId: string, adapter: SpaceAdapter, isCurrentAccount
 
 const SpaceContext = createContext<(ReturnType<typeof useWorkspace> & { memberAdapter?: MemberManagementAdapter }) | null>(null);
 
-export function SpaceWorkspaceProvider({ accountId, adapter, memberAdapter, isCurrentAccount, children }: {
-  accountId: string; adapter: SpaceAdapter; memberAdapter?: MemberManagementAdapter; isCurrentAccount(): boolean; children: ReactNode;
+export function SpaceWorkspaceProvider({ accountId, adapter, memberAdapter, isCurrentAccount, reads, writer, children }: {
+  accountId: string; adapter: SpaceAdapter; memberAdapter?: MemberManagementAdapter; isCurrentAccount(): boolean;
+  reads?: ScreenReads; writer?: FinancialMutations; children: ReactNode;
 }) {
-  const workspace = useWorkspace(accountId, adapter, isCurrentAccount);
+  const workspace = useWorkspace(accountId, adapter, isCurrentAccount, reads, writer);
   return <SpaceContext.Provider value={{ ...workspace, memberAdapter }}>{children}</SpaceContext.Provider>;
 }
 

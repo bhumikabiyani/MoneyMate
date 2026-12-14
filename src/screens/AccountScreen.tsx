@@ -4,16 +4,12 @@ import { useAuth } from '../hooks/useAuth';
 import { authTheme } from '../theme/authTheme';
 import { AuthCard, AuthLayout, Banner, styles as shared } from './auth/AuthLayout';
 import { OnboardingAction } from '../components/onboarding/OnboardingControls';
+import { EnablePushButton } from '../navigation/AppLinks';
 import { signInErrorMessage } from './auth/signInController';
 
 const { colors, radius, type } = authTheme;
 
-/**
- * Temporary signed-in home (issue #8) until onboarding (#9) and the schema v2
- * data layer (#12) land. Shows the account and offers sign-out; it loads no
- * financial data and mounts none of the v1 screens.
- */
-export const AccountScreen: React.FC<{ onOpenSpaces?: () => void }> = ({ onOpenSpaces }) => {
+export function AccountScreen({ onClose }: { onClose(): void }) {
   const { state, signOut } = useAuth();
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -60,12 +56,8 @@ export const AccountScreen: React.FC<{ onOpenSpaces?: () => void }> = ({ onOpenS
         </View>
       </AuthCard>
 
-      <AuthCard>
-        <Text style={shared.title}>Your spaces are on the way</Text>
-        <Text style={shared.body}>Personal and shared spaces, budgets and history will appear here in the next update.</Text>
-      </AuthCard>
-
-      {__DEV__ && onOpenSpaces && <OnboardingAction label="Preview spaces" onPress={onOpenSpaces} />}
+      <EnablePushButton accountId={state.userId} />
+      <OnboardingAction label="Back to dashboard" secondary disabled={signingOut} onPress={onClose} />
 
       <View style={{ flex: 1 }} />
       <Pressable
@@ -78,7 +70,7 @@ export const AccountScreen: React.FC<{ onOpenSpaces?: () => void }> = ({ onOpenS
       </Pressable>
     </AuthLayout>
   );
-};
+}
 
 const styles = StyleSheet.create({
   header: { fontSize: 22, textAlign: 'left', marginBottom: 24, marginTop: 8 },

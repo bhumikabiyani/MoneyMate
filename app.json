@@ -34,6 +34,25 @@
       "@react-native-community/datetimepicker",
       "expo-notifications",
       "expo-sharing",
+      [
+        "react-native-android-widget",
+        {
+          "widgets": [
+            {
+              "name": "GroupBalanceWidget",
+              "label": "MoneyMate",
+              "description": "Open your space and add an expense",
+              "minWidth": "180dp",
+              "minHeight": "110dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 2,
+              "resizeMode": "horizontal",
+              "widgetFeatures": "reconfigurable",
+              "updatePeriodMillis": 1800000
+            }
+          ]
+        }
+      ],
       "expo-status-bar",
       [
         "expo-splash-screen",

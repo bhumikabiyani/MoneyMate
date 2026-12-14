@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -12,19 +12,28 @@ import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
 import { AmountInput } from '../components/AmountInput';
 import { CategorySelector } from '../components/CategorySelector';
+import { parsePaise } from '../services/financialInputs';
+import { rupees } from '../services/money';
 import { useSpaces } from './spaces/SpaceWorkspace';
 import { SpaceLoadContent } from './spaces/SpaceControls';
 import { spendByCategory } from '../services/spaceCalculations';
 import { monthRange } from '../services/dateRanges';
+import type { ScreenReads } from '../services/screenData';
+import { useSpaceRead } from './spaces/useSpaceRead';
 
 export const BudgetsScreen: React.FC = () => {
-  const { accountId, adapter, index, canWrite, mutate } = useSpaces();
+  const { accountId, adapter, index, canWrite, mutate, reads, financialRevision, canWriteFinancial, writeFinancial, writing } = useSpaces();
   const now = new Date();
   const year = now.getFullYear();
   const month = now.getMonth();
-  const budgetsList = index?.data.budgets ?? [];
-  const categories = index?.data.categories ?? [];
-  const categorySpendMap = useMemo(() => index ? spendByCategory(index, null, monthRange(year, month)) : new Map(), [index, year, month]);
+  const fetchBudgets = useCallback((reader: ScreenReads, id: string) => reader.budgets(id, year, month), [year, month]);
+  const request = useSpaceRead(`budgets:${year}:${month}`, fetchBudgets, financialRevision('budgets'));
+  const canSave = reads ? canWriteFinancial && request.view?.kind === 'content' && !request.view.staleError : canWrite;
+  const budgetsList = (reads ? request.data?.budgets : index?.data.budgets) ?? [];
+  const categories = (reads ? request.data?.categories : index?.data.categories) ?? [];
+  const fixtureSpend = useMemo(() => !reads && index ? spendByCategory(index, null, monthRange(year, month)) : new Map<string, number>(),
+    [reads, index, year, month]);
+  const categorySpendMap = reads ? request.data?.spend : fixtureSpend;
 
   const [modalVisible, setModalVisible] = useState(false);
   const [selectedCatId, setSelectedCatId] = useState('');
@@ -32,20 +41,16 @@ export const BudgetsScreen: React.FC = () => {
   const [formError, setFormError] = useState('');
 
   const handleSaveBudget = async () => {
-    const limit = Number(limitAmount);
-    if (!Number.isFinite(limit) || limit <= 0 || !index?.categories.has(selectedCatId)) {
-      setFormError('Choose a category and enter a valid monthly limit.');
-      return;
-    }
     setFormError('');
     try {
-      await mutate(async () => {
-        await adapter.saveBudget(accountId, { category_id: selectedCatId, monthly_limit: limit });
-        setModalVisible(false);
-        setLimitAmount('');
-      });
-    } catch {
-      setFormError('Could not save your budget. Please try again.');
+      if (!index?.categories.has(selectedCatId)) throw new Error('Choose a category.');
+      const limit = rupees(parsePaise(limitAmount));
+      if (reads) await writeFinancial('budget', null, (writer) => writer.saveBudget(accountId, selectedCatId, limit));
+      else await mutate(() => adapter.saveBudget(accountId, { category_id: selectedCatId, monthly_limit: limit }));
+      setModalVisible(false);
+      setLimitAmount('');
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Could not save your budget. Please try again.');
     }
   };
 
@@ -71,7 +76,7 @@ export const BudgetsScreen: React.FC = () => {
         <TouchableOpacity
           accessibilityLabel="Add budget"
           accessibilityRole="button"
-          disabled={!canWrite}
+          disabled={!canSave}
           onPress={() => {
             setSelectedCatId(categories[0]?.id ?? '');
             setFormError('');
@@ -84,7 +89,7 @@ export const BudgetsScreen: React.FC = () => {
         </TouchableOpacity>
       </View>
 
-      <SpaceLoadContent title="Couldn't load your budgets">
+      <SpaceLoadContent title="Couldn't load your budgets" readView={request.view} retryRead={() => void request.load(true)}>
         <ScrollView showsVerticalScrollIndicator={false} className="flex-grow px-5 pt-4">
           {budgetsList.length === 0 ? (
             <Card variant="outline" className="items-center justify-center py-12 bg-white border-slate-200 border-dashed">
@@ -96,7 +101,7 @@ export const BudgetsScreen: React.FC = () => {
             </Card>
           ) : (
             budgetsList.map((budget) => {
-              const spent = categorySpendMap.get(budget.category_id) || 0;
+              const spent = categorySpendMap?.get(budget.category_id) || 0;
               const limit = budget.monthly_limit;
               const pct = limit > 0 ? (spent / limit) * 100 : 0;
               
@@ -192,7 +197,8 @@ export const BudgetsScreen: React.FC = () => {
 
         <Button
           title="Save Budget"
-          disabled={!canWrite}
+          loading={writing}
+          disabled={!canSave}
           onPress={handleSaveBudget}
           variant="primary"
           className="mt-4"

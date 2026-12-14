@@ -4,3 +4,5 @@ export const View = 'View';
 export const Text = 'Text';
 export const TouchableOpacity = 'TouchableOpacity';
 export const Platform = { OS: 'android', select: (o) => o.android ?? o.default };
+export const ActivityIndicator = 'ActivityIndicator';
+export const ScrollView = 'ScrollView';
