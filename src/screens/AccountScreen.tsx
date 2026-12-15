@@ -114,7 +114,7 @@ export function AccountScreen({ onClose }: { onClose(): void }) {
         onPress={confirmSignOut}
         disabled={signingOut || deleting}
         accessibilityRole="button"
-        style={({ pressed }) => [styles.signOut, pressed && { opacity: 0.8 }]}
+        style={[styles.signOut, (signingOut || deleting) && styles.busy]}
       >
         {signingOut ? <ActivityIndicator color={colors.accent} /> : <Text style={styles.signOutText}>Sign out</Text>}
       </Pressable>

@@ -25,13 +25,18 @@ export function OnboardingLayout({ title, description, error, children }: {
 export function OnboardingAction({ label, onPress, disabled, secondary }: {
   label: string; onPress(): void; disabled?: boolean; secondary?: boolean;
 }) {
+  // Pressed state is tracked here because function styles on Pressable are
+  // dropped on device (M31-D2); a static style array renders reliably.
+  const [pressed, setPressed] = React.useState(false);
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [
+      onPressIn={() => setPressed(true)}
+      onPressOut={() => setPressed(false)}
+      style={[
         styles.button, secondary ? styles.secondary : styles.primary,
         (pressed || disabled) && styles.dimmed,
       ]}
