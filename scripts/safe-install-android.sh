@@ -47,6 +47,15 @@ if grep -Fq "Package [$PKG]" <<< "$package_dump"; then
   installed="yes"
 elif [ "$package_dump" = "Unable to find package: $PKG" ]; then
   installed="no"
+elif grep -Eq "^[[:space:]]*Unable to find package: ${PKG//./\\.}\$" <<< "$package_dump" \
+  && listed="$(adb -s "$SERIAL" shell pm list packages -u --user all 2>/dev/null)" \
+  && [ -n "$listed" ] \
+  && ! grep -Fxq "package:$PKG" <<< "${listed//$'\r'/}"; then
+  # Some vendor builds (e.g. Samsung Android 12) print other sections around
+  # the "Unable to find package" line. Absent only if no package block exists
+  # (checked above) AND it is not listed for any user, including apps
+  # uninstalled with their data kept (-u).
+  installed="no"
 else
   echo "REFUSED: could not determine whether $PKG is present"
   exit 3
