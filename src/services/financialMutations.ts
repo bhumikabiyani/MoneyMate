@@ -265,7 +265,23 @@ export function createFinancialMutations(
       const kinds: PendingKind[] = ['expense', 'settlement', 'edit'];
       const entries = await Promise.all(kinds.map((kind) => journal(destination, kind)));
       owner.check();
-      return kinds.filter((_, i) => entries[i] !== null);
+      const found = kinds.filter((_, i) => entries[i] !== null);
+      // Requests saved before the index existed are indexed when found (#15).
+      if (found.length) await trackPending(destination).catch(() => undefined);
+      return found;
+    },
+    /**
+     * Indexes requests saved by earlier versions (before the pending index) in
+     * the given spaces, so account deletion can still find them after the
+     * membership ends. Called with the account's current spaces.
+     */
+    async indexExisting(accountId: string, spaceIds: readonly string[]) {
+      for (const spaceId of spaceIds) {
+        const destination = { accountId, spaceId };
+        const present = await Promise.all(pendingKinds.map((kind) =>
+          storage.getItem(keyFor(destination, kind)).then((raw) => raw !== null, () => true)));
+        if (present.some(Boolean)) await trackPending(destination).catch(() => undefined);
+      }
     },
     /** Called by the Inbox only after its durable claim and secure payload are confirmed. */
     async sendInboxExpense(pending: InboxExpenseRequest, checkClaim: () => void) {

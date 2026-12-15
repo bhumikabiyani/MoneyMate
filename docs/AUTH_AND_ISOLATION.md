@@ -218,15 +218,17 @@ Cancel closes it. The request (`src/services/accountDeletion.ts`):
 | 401 while Auth still knows the user (gateway rejected the JWT, e.g. clock skew), or the confirmation fails on the network or with a 5xx | stay signed in; "Try again". Never treated as deleted |
 | session can't be read or refreshed in time (offline, slow refresh) | nothing is sent; stay signed in; "Try again" |
 
-**Before anything is sent.** Two records must be saved first, or nothing is sent ("couldn't save what it needs", retry):
-- the cleanup marker (`account.deletion.v1`), meaning this device still has local data to purge
+**Before anything is sent.** Two records must be read and saved first, or nothing is sent ("couldn't save what it needs", retry):
+- the cleanup record (`account.deletion.v1`): one entry per user id whose local data this device still has to purge. Accounts are tracked and completed independently, so deleting a second account never replaces the first account's unfinished cleanup.
 - the server-pending record (`account.deletion.pending.v1.<userId>`), meaning the server may have deleted part of the account.
+
+Both live in protected SecureStore: an unreadable value throws instead of being wiped. It is never treated as absent. A failed read offers a retry ("Your profile couldn't be loaded" → Retry re-checks), and the record stays intact.
 
 Then capture must be confirmed stopped. On Android, the account's capture consent is revoked with `setAccountConsent(id, false)`. If that returns `false` or fails, the records are restored and nothing is sent ("notification capture couldn't be stopped", retry). Where capture cannot run (not Android, no native module) there is nothing to stop.
 
 **Capture during deletion.** Once consent is revoked, no notification is captured while the request is in flight, after a 503, or after a lease renewal. After the 200, sign-out unbinds capture and `forgetOwner` removes the queue and consent. Signing in again with the same Google account creates a new user id, which must consent again.
 
-**Partially deleted account (503 after the data was removed).** The session is kept so deletion can be retried, but the server already refuses every financial call for the de-identified profile (`MM001`, zero rows under RLS; checked against a disposable local database). The app shows "Finish deleting your account" (Try again / Sign out) instead of the profile error, including after a restart. This is driven by the server-pending record, which is keyed by user id and kept separate from local cleanup. Signing out and letting cleanup finish does not remove it, so signing in again as the same user still offers the retry. It is cleared only when the server confirms the account is gone (200, or a 401 that Auth confirms). A new account created with the same Google email has a new user id and never inherits it.
+**Partially deleted account (503 after the data was removed).** The session is kept so deletion can be retried, but the server already refuses every financial call for the de-identified profile (`MM001`, zero rows under RLS; checked against a disposable local database). The app shows "Finish deleting your account" (Try again / Sign out) instead of the profile error, including after a restart. This is driven by the server-pending record, which is keyed by user id and kept separate from local cleanup. Signing out and letting cleanup finish does not remove it, so signing in again as the same user still offers the retry. It is cleared only when the server confirms the account is gone: a 200, or a 401 where Auth reports `user_not_found`. A 401 for a revoked or expired session (`session_not_found`) signs out but keeps the record, because the account's status is unknown. A new account created with the same Google email has a new user id and never inherits it.
 
 **What the purge removes** (`src/services/accountDataPurge.ts`):
 - the Inbox queue, plus the native queue and capture consent, via `forgetOwner`, which the native side refuses while the account is still bound
@@ -238,7 +240,7 @@ Then capture must be confirmed stopped. On Android, the account's capture consen
 
 Order matters so that a failed or interrupted cleanup can always retry:
 - Inbox submission records are removed before the queue that lists their ids. The queue is kept until every record is gone.
-- Pending financial requests are found through `financial.index.v1.<userId>`, which the request writer updates before storing each request. They are not found only through the server's membership list, which no longer includes spaces whose membership ended (and is empty if the query fails). The index is removed last.
+- Pending financial requests are found through `financial.index.v1.<userId>`, which the request writer updates before storing each request. Requests saved by earlier versions (no index) are indexed when the space list loads, or when a space's pending requests are read, while the membership is still active. A request in a space the user left before running this version cannot be found: RLS no longer lists that space. Backend support is needed to list a caller's former space ids. They are not found only through the server's membership list, which no longer includes spaces whose membership ended (and is empty if the query fails). The index is removed last.
 
 The session itself was already removed by sign-out. A marker (`{accountId, spaceIds}`) records any attempt that wasn't fully cleaned up, including a purge interrupted by the app being killed. Once the app is no longer signed in as that account (and never while the session is still restoring), the purge runs or is completed. Everything is keyed by the old user id, so it can never touch a new account created later with the same Google email. Server push tokens and all server data are removed by the Edge Function itself.
 

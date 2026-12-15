@@ -75,6 +75,12 @@ function useWorkspace(accountId: string, adapter: SpaceAdapter, isCurrentAccount
   const data = isCurrentAccount() ? visibleSpaceSnapshot(view, minimumRevision) : null;
   const index = useMemo(() => data ? indexSpaceData(data) : null, [data]);
   const workspaceError = view.kind === 'error' ? view.error : view.kind === 'content' ? view.staleError : null;
+  // Index requests saved by earlier app versions while their spaces are still listed (#15).
+  const listedSpaces = index ? index.data.spaces.map((space) => space.id).join(',') : '';
+  useEffect(() => {
+    if (!writer || !listedSpaces || !isCurrentAccount()) return;
+    void writer.indexExisting(accountId, listedSpaces.split(',')).catch(() => undefined);
+  }, [accountId, isCurrentAccount, listedSpaces, writer]);
   useEffect(() => {
     if (!reads || !isCurrentAccount() || state.pending) return;
     if (workspaceError || !index) {

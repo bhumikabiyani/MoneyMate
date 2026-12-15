@@ -16,7 +16,9 @@ import { makeGoTrue as makeGoTrueRaw } from './test-support/fakeGoTrue.mjs';
 import * as CredentialStub from './test-support/stubs/googleCredential.mjs';
 
 const { credential: google } = CredentialStub;
-const { secureSessionStorage, AUTH_STORAGE_KEY } = await import('../src/services/secureSessionStorage.ts');
+const { secureSessionStorage, AUTH_STORAGE_KEY, createChunkedSecureStorage, createSecureStoreBackend } = await import('../src/services/secureSessionStorage.ts');
+// As in the app: deletion records live in protected storage (unreadable throws, never wiped).
+const protectedStorage = createChunkedSecureStorage(createSecureStoreBackend(), { preserveUnreadable: true });
 const { safeProcessLock } = await import('../src/services/authLock.ts');
 const { createAuthService } = await import('../src/services/auth.ts');
 const { createGoogleAuth } = await import('../src/services/googleAuth.ts');
@@ -93,7 +95,7 @@ function bootApp(gotrue, { timeoutMs = 2000 } = {}) {
     snapshot: async () => ({ spaceIds: snapshotSpaces.value }),
     purge: guardedPurge,
     pauseCapture: (accountId) => InboxService.setAccountConsent(accountId, false),
-    markers: secureSessionStorage,
+    markers: protectedStorage,
     timeoutMs,
   });
   const app = { client, service, deletion, forgottenWidgets, snapshotSpaces, crash, kill() { dead = true; service.stop(); } };
@@ -138,6 +140,14 @@ async function assertNothingLeftFor(accountId, itemId) {
   assert.equal(await secureSessionStorage.getItem(pushDeviceKey(accountId)), null, 'push device record gone');
   assert.equal(await secureSessionStorage.getItem(DELETION_MARKER_KEY), null, 'marker cleared');
   assert.equal(await secureSessionStorage.getItem(AUTH_STORAGE_KEY), null, 'session gone from SecureStore');
+}
+
+/** Everything gone for the account, without requiring the shared cleanup record to be empty. */
+async function assertNothingLeftForExceptMarker(accountId, itemId) {
+  assert.equal(asyncStore.has(`expense.inbox.v3.${accountId}`), false);
+  assert.equal(await secureSessionStorage.getItem(inboxSubmissionKey(accountId, itemId)), null);
+  assert.equal(await secureSessionStorage.getItem(pendingIndexKey(accountId)), null);
+  assert.equal(await secureSessionStorage.getItem(pushDeviceKey(accountId)), null);
 }
 
 beforeEach(() => {
@@ -700,6 +710,117 @@ describe('review fixes (PR #35)', () => {
       native.reset();
       __resetInboxForTests();
     }
+  });
+});
+
+// ==================================================================
+describe('second review fixes (PR #35)', () => {
+  test('S1. a revoked session after a partial deletion signs out but keeps the retry; the same user finishes deleting', async () => {
+    const g = makeGoTrue();
+    const app = bootApp(g);
+    await app.service.start();
+    const a = await signIn(g, app, 'alice@example.test');
+    g.deleteMode = 'commitThen503';
+    assert.equal((await app.deletion.deleteAccount()).reason, 'unavailable');
+    g.revokeAll('alice@example.test'); // 401 from the function, session_not_found from Auth
+    assert.deepEqual(await app.deletion.deleteAccount(), { ok: true, outcome: 'staleSession' });
+    assert.equal(app.service.getState().status, 'signedOut', 'signed out on the stale session');
+    assert.equal(await app.deletion.isPending(a), true, 'account status unknown: pending record kept');
+
+    assert.equal(await signIn(g, app, 'alice@example.test'), a, 'same user id');
+    assert.equal(await app.deletion.isPending(a), true, '"Finish deleting your account" offered');
+    assert.deepEqual(await app.deletion.deleteAccount(), { ok: true, outcome: 'deleted' });
+    assert.equal(await app.deletion.isPending(a), false);
+  });
+
+  test('S1b. only Auth user_not_found clears the pending record after a 401', async () => {
+    const g = makeGoTrue();
+    const app = bootApp(g);
+    await app.service.start();
+    const a = await signIn(g, app, 'alice@example.test');
+    g.deleteMode = 'lost'; // deleted on the server; the answer is lost
+    await app.deletion.deleteAccount();
+    assert.equal(await app.deletion.isPending(a), true);
+    g.deleteMode = 'ok';
+    assert.deepEqual(await app.deletion.deleteAccount(), { ok: true, outcome: 'staleSession' });
+    assert.equal(await app.deletion.isPending(a), false, 'Auth confirmed the user is gone');
+  });
+
+  test('S2. a transient read failure is reported as unknown and leaves both records intact', async () => {
+    const g = makeGoTrue();
+    const app = bootApp(g);
+    await app.service.start();
+    const a = await signIn(g, app, 'alice@example.test');
+    g.deleteMode = 'commitThen503';
+    await app.deletion.deleteAccount();
+    let faults = 1;
+    secureFaults.failGet = (key) => key.startsWith(pendingDeletionKey(a)) && faults-- > 0;
+    assert.equal(await app.deletion.isPending(a), null, 'unreadable: retry offered, not "not pending"');
+    assert.equal(await app.deletion.isPending(a), true, 'record intact once storage recovers');
+
+    secureFaults.failGet = (key) => key.startsWith(DELETION_MARKER_KEY);
+    assert.deepEqual(await app.deletion.deleteAccount(), { ok: false, reason: 'storage', retryable: true },
+      'unreadable cleanup record: nothing sent, nothing overwritten');
+    assert.equal(g.deleteRequests.length, 1);
+    await app.service.signOut();
+    await app.deletion.reconcile(); // must not treat the unreadable record as absent
+    secureFaults.failGet = null;
+    assert.ok(await secureSessionStorage.getItem(DELETION_MARKER_KEY), 'cleanup record intact');
+    await app.deletion.reconcile();
+    assert.equal(await secureSessionStorage.getItem(DELETION_MARKER_KEY), null, 'completed after recovery');
+    assert.equal(await app.deletion.isPending(a), true);
+  });
+
+  test('S3. cleanups of two deleted accounts are tracked independently and both complete after restart', async () => {
+    const g = makeGoTrue();
+    const app = bootApp(g);
+    await app.service.start();
+    const a = await signIn(g, app, 'alice@example.test');
+    const itemA = await seedLocalData(a);
+    const subA = inboxSubmissionKey(a, itemA);
+    secureFaults.failDelete = (key) => key.startsWith(subA); // A's cleanup keeps failing
+    assert.equal((await app.deletion.deleteAccount()).outcome, 'deleted');
+    assert.ok(await secureSessionStorage.getItem(subA));
+
+    const b = await signIn(g, app, 'bob@example.test');
+    const itemB = await seedLocalData(b);
+    assert.equal((await app.deletion.deleteAccount()).outcome, 'deleted');
+    await assertNothingLeftForExceptMarker(b, itemB);
+    assert.ok(await secureSessionStorage.getItem(DELETION_MARKER_KEY), "B did not clear A's cleanup");
+    const c = await signIn(g, app, 'carol@example.test'); // an unrelated account on the device
+    const itemC = await seedLocalData(c);
+
+    app.kill();
+    __resetInboxForTests();
+    secureFaults.failDelete = null; // storage recovers
+    const next = bootApp(g);
+    await next.service.start(); // still signed in as carol
+    await next.deletion.reconcile();
+    await assertNothingLeftForExceptMarker(a, itemA);
+    assert.ok(native.forgotten.includes(a), "A's native queue and consent forgotten");
+    assert.equal(await secureSessionStorage.getItem(DELETION_MARKER_KEY), null, 'both cleanups complete');
+    assert.ok(await secureSessionStorage.getItem(inboxSubmissionKey(c, itemC)), 'unrelated account untouched');
+    assert.ok(asyncStore.has(`expense.inbox.v3.${c}`));
+  });
+
+  test('S4. requests saved before the index existed are indexed when found and removed at deletion; others kept', async () => {
+    const g = makeGoTrue();
+    const app = bootApp(g);
+    await app.service.start();
+    const a = await signIn(g, app, 'alice@example.test');
+    // The format main-revamp already writes: a request with no index entry.
+    const old = { accountId: a, spaceId: 'space-left-later' };
+    await secureSessionStorage.setItem(pendingMutationKey(old, 'expense'), JSON.stringify({ kind: 'expense', accountId: a, spaceId: old.spaceId }));
+    const other = { accountId: 'other-user', spaceId: 'space-left-later' };
+    await secureSessionStorage.setItem(pendingMutationKey(other, 'expense'), '{"kind":"expense"}');
+    const writer = createFinancialMutations({}, () => 1, secureSessionStorage, () => 'unused');
+    await writer.indexExisting(a, ['space-left-later', 'space-without-requests']); // while still a member
+    assert.deepEqual(JSON.parse(await secureSessionStorage.getItem(pendingIndexKey(a))), ['space-left-later']);
+
+    app.snapshotSpaces.value = []; // membership has since ended
+    assert.equal((await app.deletion.deleteAccount()).outcome, 'deleted');
+    assert.equal(await secureSessionStorage.getItem(pendingMutationKey(old, 'expense')), null);
+    assert.ok(await secureSessionStorage.getItem(pendingMutationKey(other, 'expense')), 'other account untouched');
   });
 });
 

@@ -176,8 +176,9 @@ export function makeGoTrue() {
     if (path === '/user') {
       const sid = g.access.get(bearer(init));
       const s = sid && g.sessions.get(sid);
+      // GoTrue loads the user from the JWT's sub before the session.
+      if (s && g.deletedIds.has(s.userId)) return json(403, { code: 'user_not_found', msg: 'User from sub claim in JWT does not exist' });
       if (!s || s.revoked) return json(403, { code: 'session_not_found', msg: 'Session from session_id claim in JWT does not exist' });
-      if (g.deletedIds.has(s.userId)) return json(403, { code: 'user_not_found', msg: 'User from sub claim in JWT does not exist' });
       return json(200, [...g.users.values()].find((u) => u.id === s.userId));
     }
     return json(404, { code: 'not_found', msg: 'not found' });

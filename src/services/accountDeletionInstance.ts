@@ -6,7 +6,7 @@ import { createAccountPurge } from './accountDataPurge';
 import { InboxService } from './inbox';
 import { inboxConsent } from './inboxConsent';
 import { onboardingDraftStore } from './onboardingDraft';
-import { createChunkedSecureStorage, createSecureStoreBackend, secureSessionStorage } from './secureSessionStorage';
+import { createChunkedSecureStorage, createSecureStoreBackend } from './secureSessionStorage';
 import { supabase } from './supabase';
 import { forgetAccountWidgets } from '../widgets/GroupBalanceWidget';
 
@@ -45,6 +45,7 @@ export const accountDeletion: AccountDeletion | null = supabase && authService
         if (Platform.OS !== 'android' || !inboxConsent.supported()) return true;
         return InboxService.setAccountConsent(accountId, false);
       },
-      markers: secureSessionStorage,
+      // Protected: an unreadable record throws instead of being wiped.
+      markers: recordStorage,
     })
   : null;

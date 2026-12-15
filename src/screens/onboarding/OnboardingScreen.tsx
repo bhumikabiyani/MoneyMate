@@ -140,10 +140,10 @@ function AccountOnboarding({ accountId, signOut }: { accountId: string; signOut(
       );
     case 'profileError':
       // A partially deleted account can no longer load its profile: let it finish deleting.
-      if (deletionPending) return <PendingDeletionPanel signOut={signOut} />;
+      if (deletionPending.pending) return <PendingDeletionPanel signOut={signOut} />;
       return (
         <OnboardingLayout title="Your profile couldn’t be loaded" description="Check your connection and try again.">
-          <OnboardingAction label="Retry" onPress={() => void flow.load()} />
+          <OnboardingAction label="Retry" onPress={() => { deletionPending.recheck(); void flow.load(); }} />
           <OnboardingAction label="Sign out" secondary onPress={signOut} />
         </OnboardingLayout>
       );

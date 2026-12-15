@@ -9,14 +9,16 @@ import { deletionErrorMessage } from './accountDeletionController';
  * server had already de-identified the profile, so every read now fails). The
  * session is kept so the deletion can be finished; nothing else is reachable.
  */
-export function usePendingDeletion(accountId: string): boolean {
-  const [pending, setPending] = useState(false);
+export function usePendingDeletion(accountId: string): { pending: boolean | null; recheck(): void } {
+  // null: the record could not be read (offer a retry; it is never treated as absent).
+  const [pending, setPending] = useState<boolean | null>(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
     void accountDeletion?.isPending(accountId).then((value) => { if (active) setPending(value); });
     return () => { active = false; };
-  }, [accountId]);
-  return pending;
+  }, [accountId, attempt]);
+  return { pending, recheck: () => setAttempt((n) => n + 1) };
 }
 
 export function PendingDeletionPanel({ signOut }: { signOut(): void }) {
