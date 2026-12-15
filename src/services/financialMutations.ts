@@ -12,6 +12,20 @@ type Destination = { accountId: string; spaceId: string };
 export const pendingKinds: readonly PendingKind[] = ['expense', 'settlement', 'edit'];
 export const pendingMutationKey = ({ accountId, spaceId }: Destination, kind: PendingKind) =>
   `financial.v1.${accountId}.${spaceId}.${kind}`;
+/**
+ * Spaces in which this account has ever stored a pending request on this device.
+ * Written before the request itself, so account deletion can find every record
+ * even after the server no longer lists those spaces (#15).
+ */
+export const pendingIndexKey = (accountId: string) => `financial.index.v1.${accountId}`;
+export function parsePendingIndex(raw: string | null): string[] {
+  try {
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 export type InboxExpenseRequest = Destination & { requestId: string; fields: ExpenseFields };
 type Pending = Destination & (
   { kind: 'expense'; requestId: string; fields: ExpenseFields } |
@@ -66,6 +80,18 @@ export function createFinancialMutations(
 ) {
   const inFlight = new Set<string>();
   const keyFor = pendingMutationKey;
+  let indexTail: Promise<unknown> = Promise.resolve();
+
+  /** Adds the space to the account's pending index; serialized so concurrent writes are not lost. */
+  function trackPending({ accountId, spaceId }: Destination): Promise<void> {
+    const run = indexTail.then(async () => {
+      const key = pendingIndexKey(accountId);
+      const spaces = parsePendingIndex(await storage.getItem(key));
+      if (!spaces.includes(spaceId)) await storage.setItem(key, JSON.stringify([...spaces, spaceId]));
+    });
+    indexTail = run.catch(() => undefined);
+    return run;
+  }
 
   async function exclusive<T>(key: string, run: () => Promise<T>) {
     if (inFlight.has(key)) throw new FinancialMutationError('duplicate');
@@ -177,7 +203,11 @@ export function createFinancialMutations(
       // The connection is checked before recording the request and again before the RPC.
       const connection = await owner.connect();
       const { request, authorization, expense } = connection;
-      if (serialized) await storage.setItem(key, serialized);
+      if (serialized) {
+        // Indexed first: a record is never stored where account deletion cannot find it.
+        await trackPending(destination);
+        await storage.setItem(key, serialized);
+      }
       owner.check();
       let reconciledEdit = false;
       try {

@@ -406,30 +406,37 @@ export const InboxService = {
   },
 
   /**
+   * The ids of the items this device holds for an account (read only). Account
+   * deletion (#15) removes their submission records before forgetAccount()
+   * removes the queue, so a failed or interrupted cleanup can always retry.
+   * Rejects if the queue cannot be read: the caller must not treat that as empty.
+   */
+  accountItemIds(accountId: string): Promise<string[]> {
+    if (!accountId) return Promise.reject(new Error('No account.'));
+    return withQueueLock(async () => {
+      const raw = await AsyncStorage.getItem(storageKeyFor(accountId));
+      if (raw === null) return [];
+      const parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.items)) return [];
+      return parsed.items.map((item: { id?: unknown }) => item?.id).filter((id: unknown): id is string => typeof id === 'string');
+    });
+  },
+
+  /**
    * Deletes everything this device keeps in the Inbox for an account that was
    * deleted (#15): its queue here and, natively, its captured notifications and
    * capture consent. Refused for the bound account: sign out first (that stops
-   * capture). Returns the ids of the items it held, so their submission records
-   * can be removed too, and whether the native side confirmed the purge.
+   * capture). Call only after the items' submission records are removed.
+   * Returns whether the native side confirmed the purge.
    */
-  forgetAccount(accountId: string): Promise<{ itemIds: string[]; nativeCleared: boolean }> {
+  forgetAccount(accountId: string): Promise<{ nativeCleared: boolean }> {
     if (!accountId || accountId === activeUserId) {
       return Promise.reject(new Error('Sign out before forgetting this account.'));
     }
     return withQueueLock(async () => {
-      let itemIds: string[] = [];
-      try {
-        const raw = await AsyncStorage.getItem(storageKeyFor(accountId));
-        const parsed = raw ? JSON.parse(raw) : null;
-        if (parsed && Array.isArray(parsed.items)) {
-          itemIds = parsed.items.map((item: { id?: unknown }) => item?.id).filter((id: unknown): id is string => typeof id === 'string');
-        }
-      } catch {
-        // unreadable: still removed below
-      }
       await AsyncStorage.removeItem(storageKeyFor(accountId));
       const nativeCleared = Platform.OS !== 'android' || await forgetOwner(accountId);
-      return { itemIds, nativeCleared };
+      return { nativeCleared };
     });
   },
 

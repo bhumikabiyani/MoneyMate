@@ -9,7 +9,7 @@
 import { test, describe, beforeEach, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient } from '@supabase/supabase-js';
-import { secureStore, resetSecureStore } from './test-support/stubs/secureStore.mjs';
+import { secureStore, resetSecureStore, secureFaults } from './test-support/stubs/secureStore.mjs';
 import { store as asyncStore } from './test-support/stubs/asyncStorage.mjs';
 import { native } from './test-support/stubs/expenseInbox.mjs';
 import { makeGoTrue as makeGoTrueRaw } from './test-support/fakeGoTrue.mjs';
@@ -21,10 +21,10 @@ const { safeProcessLock } = await import('../src/services/authLock.ts');
 const { createAuthService } = await import('../src/services/auth.ts');
 const { createGoogleAuth } = await import('../src/services/googleAuth.ts');
 const { InboxService, __resetInboxForTests } = await import('../src/services/inbox.ts');
-const { createAccountDeletion, classifyDeletionResponse, DELETION_MARKER_KEY } = await import('../src/services/accountDeletion.ts');
+const { createAccountDeletion, classifyDeletionResponse, DELETION_MARKER_KEY, pendingDeletionKey } = await import('../src/services/accountDeletion.ts');
 const { createAccountPurge, pushDeviceKey } = await import('../src/services/accountDataPurge.ts');
 const { createOnboardingDraftStore } = await import('../src/services/onboardingDraft.ts');
-const { pendingMutationKey, pendingKinds } = await import('../src/services/financialMutations.ts');
+const { pendingMutationKey, pendingKinds, pendingIndexKey, createFinancialMutations } = await import('../src/services/financialMutations.ts');
 const { inboxSubmissionKey } = await import('../src/services/inboxSubmissions.ts');
 const {
   createDeleteAccountController, DELETE_ACCOUNT_POINTS, deletionErrorMessage, deletionNoticeMessage,
@@ -72,6 +72,7 @@ function bootApp(gotrue, { timeoutMs = 2000 } = {}) {
   const forgottenWidgets = [];
   const purge = createAccountPurge({
     storage: secureSessionStorage,
+    inboxItemIds: (accountId) => InboxService.accountItemIds(accountId),
     forgetInbox: (accountId) => InboxService.forgetAccount(accountId),
     clearOnboardingDraft: (accountId) => drafts.clear(accountId),
     forgetWidgets: async (accountId) => { forgottenWidgets.push(accountId); },
@@ -114,6 +115,8 @@ async function seedLocalData(accountId) {
   const [item] = await InboxService.getPending(accountId);
   assert.ok(item, 'an inbox item exists');
   await secureSessionStorage.setItem(inboxSubmissionKey(accountId, item.id), JSON.stringify({ state: 'staged', itemId: item.id }));
+  // As the financial request writer does: indexed before the record itself.
+  await secureSessionStorage.setItem(pendingIndexKey(accountId), JSON.stringify(['space-personal', 'space-flat']));
   for (const spaceId of ['space-personal', 'space-flat']) {
     await secureSessionStorage.setItem(pendingMutationKey({ accountId, spaceId }, 'expense'), JSON.stringify({ kind: 'expense', amount: 12 }));
   }
@@ -130,6 +133,7 @@ async function assertNothingLeftFor(accountId, itemId) {
   for (const spaceId of ['space-personal', 'space-flat']) {
     for (const kind of pendingKinds) assert.equal(await secureSessionStorage.getItem(pendingMutationKey({ accountId, spaceId }, kind)), null);
   }
+  assert.equal(await secureSessionStorage.getItem(pendingIndexKey(accountId)), null, 'pending index gone');
   assert.equal(await secureSessionStorage.getItem(`moneymate.onboarding.v1.${accountId}`), null, 'onboarding draft gone');
   assert.equal(await secureSessionStorage.getItem(pushDeviceKey(accountId)), null, 'push device record gone');
   assert.equal(await secureSessionStorage.getItem(DELETION_MARKER_KEY), null, 'marker cleared');
@@ -549,6 +553,153 @@ describe('pre-device safety checks', () => {
     assert.equal(native.owner, fresh);
     assert.equal(native.consentFor(fresh), false, 'a new account must consent again');
     assert.equal(native.capturingWithConsent, false);
+  });
+});
+
+// ==================================================================
+describe('review fixes (PR #35)', () => {
+  test('R1. signing out after a partial deletion keeps the retry: same user after sign-out and restart, never a new account', async () => {
+    const g = makeGoTrue();
+    const app = bootApp(g);
+    await app.service.start();
+    const a = await signIn(g, app, 'alice@example.test');
+    const itemId = await seedLocalData(a);
+    g.deleteMode = 'commitThen503'; // data step committed, Auth deletion failed
+    assert.equal((await app.deletion.deleteAccount()).reason, 'unavailable');
+    assert.equal(await app.service.signOut().then(() => app.service.getState().status), 'signedOut');
+    await app.deletion.reconcile(); // local cleanup completes...
+    await assertNothingLeftFor(a, itemId);
+    assert.equal(await app.deletion.isPending(a), true, '...but the server deletion is still pending for this user id');
+
+    app.kill(); // restart
+    __resetInboxForTests();
+    const next = bootApp(g);
+    await next.service.start();
+    assert.equal(await next.deletion.isPending(a), true, 'survives a restart');
+    assert.equal(await signIn(g, next, 'alice@example.test'), a, 'the Auth user still exists: same id');
+    assert.equal(await next.deletion.isPending(a), true, '"Finish deleting your account" is offered');
+    assert.deepEqual(await next.deletion.deleteAccount(), { ok: true, outcome: 'deleted' });
+    assert.equal(await next.deletion.isPending(a), false, 'cleared once the server confirmed');
+
+    const fresh = await signIn(g, next, 'alice@example.test'); // same email, new account
+    assert.notEqual(fresh, a);
+    assert.equal(await next.deletion.isPending(fresh), false, 'a new account never inherits the pending state');
+  });
+
+  test('R1b. a pending server deletion of one user does not mark a new account with the same email', async () => {
+    const g = makeGoTrue();
+    const app = bootApp(g);
+    await app.service.start();
+    const a = await signIn(g, app, 'alice@example.test');
+    g.deleteMode = 'lost'; // deleted on the server, answer lost: pending kept
+    await app.deletion.deleteAccount();
+    assert.equal(await app.deletion.isPending(a), true);
+    g.deleteMode = 'ok';
+    await app.service.signOut();
+    const fresh = await signIn(g, app, 'alice@example.test');
+    assert.notEqual(fresh, a);
+    assert.equal(await app.deletion.isPending(fresh), false);
+  });
+
+  for (const fault of ['false', 'throw']) {
+    test(`R2. capture that cannot be confirmed stopped (${fault}) blocks the request; renewal cannot restart capture after a partial deletion`, async () => {
+      const g = makeGoTrue();
+      const app = bootApp(g);
+      await app.service.start();
+      const a = await signIn(g, app, 'alice@example.test');
+      assert.equal(await InboxService.setAccountConsent(a, true), true);
+      assert.ok(native.capturingWithConsent);
+      native.consentFault = fault;
+      g.deleteMode = 'commitThen503';
+      assert.deepEqual(await app.deletion.deleteAccount(), { ok: false, reason: 'capture', retryable: true });
+      assert.equal(g.deleteRequests.length, 0, 'nothing sent while capture is still running');
+      assert.equal(await app.deletion.isPending(a), false, 'nothing recorded as pending');
+      assert.equal(await secureSessionStorage.getItem(DELETION_MARKER_KEY), null, 'records restored');
+
+      native.consentFault = null; // revocation works again
+      assert.equal((await app.deletion.deleteAccount()).reason, 'unavailable'); // committed, then 503
+      assert.equal(g.deleteRequests.length, 1);
+      assert.equal(native.consentFor(a), false);
+      await InboxService.renewCaptureLease(a);
+      assert.equal(native.capturingWithConsent, false, 'lease renewal does not restart capture');
+    });
+  }
+
+  test('R3. pending requests in spaces the server no longer lists (and a failed membership query) are still removed; others kept', async () => {
+    const g = makeGoTrue();
+    const app = bootApp(g);
+    await app.service.start();
+    const a = await signIn(g, app, 'alice@example.test');
+    // The real writer: a request whose answer is lost stays pending on this device.
+    const offline = {
+      auth: { getSession: async () => ({ data: { session: { user: { id: a }, access_token: 'token-a' } }, error: null }) },
+      rpc() {
+        return { setHeader() { return this; }, abortSignal() { return this; },
+          then(resolve) { return Promise.resolve({ status: 0, error: { code: 'fetch' }, data: null }).then(resolve); } };
+      },
+    };
+    const writer = createFinancialMutations(offline, () => 1, secureSessionStorage, () => '00000000-0000-4000-8000-0000000000aa');
+    const former = { accountId: a, spaceId: 'space-former' };
+    await assert.rejects(writer.createSettlement(former, {
+      p_paid_by: a, p_paid_to: 'bob', p_amount: 5, p_date: '2026-12-15T00:00:00.000Z', p_note: null,
+    }), /could not be confirmed/);
+    assert.ok(await secureSessionStorage.getItem(pendingMutationKey(former, 'settlement')), 'request kept for retry');
+    assert.deepEqual(JSON.parse(await secureSessionStorage.getItem(pendingIndexKey(a))), ['space-former'], 'indexed');
+    // Another account's record must survive.
+    const other = { accountId: 'other-user', spaceId: 'space-former' };
+    await secureSessionStorage.setItem(pendingMutationKey(other, 'expense'), '{"kind":"expense"}');
+
+    app.snapshotSpaces.value = []; // membership ended / the membership query failed
+    assert.deepEqual(await app.deletion.deleteAccount(), { ok: true, outcome: 'deleted' });
+    assert.equal(await secureSessionStorage.getItem(pendingMutationKey(former, 'settlement')), null, 'removed via the local index');
+    assert.equal(await secureSessionStorage.getItem(pendingIndexKey(a)), null);
+    assert.ok(await secureSessionStorage.getItem(pendingMutationKey(other, 'expense')), 'other account untouched');
+    assert.equal(await secureSessionStorage.getItem(DELETION_MARKER_KEY), null);
+  });
+
+  test('R4. a failed submission removal keeps the Inbox queue; a retry after restart removes the record, then the queue', async () => {
+    const g = makeGoTrue();
+    const app = bootApp(g);
+    await app.service.start();
+    const a = await signIn(g, app, 'alice@example.test');
+    const itemId = await seedLocalData(a);
+    const submission = inboxSubmissionKey(a, itemId);
+    let failures = 1;
+    secureFaults.failDelete = (key) => key.startsWith(submission) && failures-- > 0;
+    assert.deepEqual(await app.deletion.deleteAccount(), { ok: true, outcome: 'deleted' });
+    assert.ok(await secureSessionStorage.getItem(submission), 'record still there (delete failed)');
+    assert.ok(asyncStore.has(`expense.inbox.v3.${a}`), 'queue kept: it still lists the item id');
+    assert.ok(await secureSessionStorage.getItem(DELETION_MARKER_KEY), 'cleanup not reported complete');
+
+    app.kill(); // restart between the two steps
+    __resetInboxForTests();
+    const next = bootApp(g);
+    await next.service.start();
+    await next.deletion.reconcile();
+    await assertNothingLeftFor(a, itemId);
+  });
+
+  test('R5. if the recovery records cannot be saved, nothing is sent', async () => {
+    for (const target of [DELETION_MARKER_KEY, 'account.deletion.pending.v1.']) {
+      const g = makeGoTrue();
+      const app = bootApp(g);
+      await app.service.start();
+      const a = await signIn(g, app, 'alice@example.test');
+      assert.equal(await InboxService.setAccountConsent(a, true), true);
+      g.deleteMode = 'commitThen503';
+      secureFaults.failSet = (key) => key.startsWith(target);
+      assert.deepEqual(await app.deletion.deleteAccount(), { ok: false, reason: 'storage', retryable: true });
+      assert.equal(g.deleteRequests.length, 0, `zero deletion requests (${target})`);
+      assert.equal(app.service.getState().status, 'signedIn');
+      assert.equal(native.consentFor(a), true, 'capture untouched: nothing was sent');
+      assert.equal(await secureSessionStorage.getItem(DELETION_MARKER_KEY), null);
+      assert.equal(await secureSessionStorage.getItem(pendingDeletionKey(a)), null);
+      secureFaults.failSet = null;
+      app.kill();
+      resetSecureStore();
+      native.reset();
+      __resetInboxForTests();
+    }
   });
 });
 

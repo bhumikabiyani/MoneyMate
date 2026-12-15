@@ -39,7 +39,7 @@ export const native = {
     queues.clear();
     consent.clear();
     this.owner = null; this.leaseUntil = 0; this.legacyQueue = []; this.enabled = true;
-    this.calls = { begin: 0, ack: 0, setOwner: 0, renew: 0 }; this.failBegin = false; this.unsupported = false; this.beginDelayMs = 0; this.forgotten = [];
+    this.calls = { begin: 0, ack: 0, setOwner: 0, renew: 0 }; this.failBegin = false; this.unsupported = false; this.beginDelayMs = 0; this.forgotten = []; this.consentFault = null;
   },
 };
 let seq = 0;
@@ -101,6 +101,9 @@ export async function openAccessSettings() { return true; }
 
 export function supportsAccountCaptureConsent() { return !native.unsupported; }
 export async function setAccountCaptureConsent(owner, allowed) {
+  // consentFault: 'false' | 'throw' makes revoking consent fail (account deletion tests)
+  if (!allowed && native.consentFault === 'throw') throw new Error('native consent write failed');
+  if (!allowed && native.consentFault === 'false') return false;
   if (native.unsupported || owner !== native.owner || (allowed && !native.enabled)) return false;
   consent.set(owner, allowed);
   return true;

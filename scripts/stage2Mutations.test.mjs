@@ -76,7 +76,9 @@ test('create persists the original payload before sending and blocks duplicate t
   const fake = harness();
   const writer = fake.create();
   fake.stub.respond = (method, args) => {
-    const entry = JSON.parse([...fake.rows.values()][0]);
+    // The pending-space index (#15) is written first; the request is the financial.v1 record.
+    assert.deepEqual(JSON.parse(fake.rows.get(`financial.index.v1.${actor}`)), [space]);
+    const entry = JSON.parse([...fake.rows].find(([key]) => key.startsWith('financial.v1.'))[1]);
     assert.equal(entry.requestId, args.p_client_request_id);
     assert.deepEqual(entry.fields.p_splits, fields.p_splits);
     assert.equal(entry.accountId, actor);

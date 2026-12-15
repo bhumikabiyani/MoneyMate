@@ -19,8 +19,16 @@
  * Sign-out is the existing flow (stops notification capture first, removes the
  * session from SecureStore, clears Credential Manager state, unbinds widgets).
  * Then everything this device kept for the account is purged; see purgeAccount.
- * A marker records the attempt, so an interrupted cleanup is finished once the
- * app is no longer signed in as that account (reconcile()).
+ * Two records are kept, both written before the request is sent (if either
+ * cannot be saved, nothing is sent):
+ * - the cleanup marker: this device still has local data to purge for the
+ *   account; finished by reconcile() once the app is no longer signed in as it;
+ * - the server-pending record, keyed by user id: the server may have deleted
+ *   part of the account. It survives sign-out and local cleanup, so signing in
+ *   again as the same user offers "Finish deleting your account". A new account
+ *   with the same Google email has a new user id and never sees it. It is only
+ *   cleared once the server confirms the account is gone.
+ * Capture must be confirmed stopped before the request is sent.
  *
  * Nothing here logs; the access token is only placed in the request header.
  */
@@ -32,6 +40,8 @@ export type DeletionFailure =
   | 'network' // no answer (offline, timeout): may or may not have happened; safe to retry
   | 'uncertain' // an unexpected answer; safe to retry
   | 'rejected' // 400: the request was refused (nothing changed)
+  | 'storage' // the recovery records could not be saved: nothing was sent
+  | 'capture' // notification capture could not be confirmed stopped: nothing was sent
   | 'notSignedIn';
 
 export type DeletionResult =
@@ -73,16 +83,20 @@ export interface AccountDeletionDeps {
   /** Deletes everything this device keeps for the account. Resolves true when complete. */
   purge(accountId: string, snapshot: AccountSnapshot): Promise<boolean>;
   /**
-   * Stops notification capture for the account as soon as a deletion request is
+   * Stops notification capture for the account before a deletion request is
    * sent (it is not resumed: a partially deleted account cannot use the Inbox).
+   * Resolves true only when capture is confirmed stopped (or cannot run on this
+   * device); otherwise the request is not sent.
    */
-  pauseCapture?(accountId: string): Promise<unknown>;
+  pauseCapture?(accountId: string): Promise<boolean>;
   /** Where the in-progress marker is kept (SecureStore). */
   markers: Pick<SessionStorage, 'getItem' | 'setItem' | 'removeItem'>;
   timeoutMs?: number;
 }
 
 export const DELETION_MARKER_KEY = 'account.deletion.v1';
+/** Server deletion started for this user id and not yet confirmed complete. */
+export const pendingDeletionKey = (accountId: string) => `account.deletion.pending.v1.${accountId}`;
 
 export function createAccountDeletion(deps: AccountDeletionDeps) {
   const timeoutMs = deps.timeoutMs ?? 20_000;
@@ -104,7 +118,9 @@ export function createAccountDeletion(deps: AccountDeletionDeps) {
   };
 
   /** Signs out (if still signed in as the account), then purges; clears the marker once complete. */
-  const finish = async (accountId: string, snapshot: AccountSnapshot) => {
+  const finish = async (accountId: string, snapshot: AccountSnapshot, serverGone: boolean) => {
+    // The server confirmed the account is gone: nothing left to finish there.
+    if (serverGone) await deps.markers.removeItem(pendingDeletionKey(accountId)).catch(() => undefined);
     if (deps.currentAccount() === accountId) await deps.signOut();
     // Purging needs the account unbound (capture stopped); sign-out did that.
     if (deps.currentAccount() === accountId) return;
@@ -149,7 +165,8 @@ export function createAccountDeletion(deps: AccountDeletionDeps) {
           return { ok: false, reason: 'network', retryable: true };
         }
         notice = 'staleSession';
-        await finish(accountId, { spaceIds: (await readMarker())?.spaceIds ?? [] });
+        // Not confirmed by the server: the pending record (if any) is kept.
+        await finish(accountId, { spaceIds: (await readMarker())?.spaceIds ?? [] }, false);
         return { ok: true, outcome: 'staleSession' };
       }
       accessToken = session.access_token;
@@ -159,13 +176,42 @@ export function createAccountDeletion(deps: AccountDeletionDeps) {
     if (deps.currentAccount() !== accountId) return { ok: false, reason: 'notSignedIn', retryable: false };
 
     // What this device will need to purge, recorded before anything is deleted.
+    const previousRaw = await deps.markers.getItem(DELETION_MARKER_KEY).catch(() => null);
     const previous = await readMarker();
+    const pendingKey = pendingDeletionKey(accountId);
+    const hadPending = (await deps.markers.getItem(pendingKey).catch(() => null)) !== null;
     const snapshot = await deps.snapshot(accountId, accessToken).catch(() => ({ spaceIds: [] as string[] }));
     const spaceIds = [...new Set([...(previous?.accountId === accountId ? previous.spaceIds : []), ...snapshot.spaceIds])];
-    await deps.markers.setItem(DELETION_MARKER_KEY, JSON.stringify({ accountId, spaceIds })).catch(() => undefined);
 
-    // From here the deletion may happen at any moment: capture stops now.
-    await deps.pauseCapture?.(accountId).catch(() => undefined);
+    /** Puts both records back as they were: used only when nothing was sent. */
+    const restore = async () => {
+      await (previousRaw === null
+        ? deps.markers.removeItem(DELETION_MARKER_KEY)
+        : deps.markers.setItem(DELETION_MARKER_KEY, previousRaw)).catch(() => undefined);
+      if (!hadPending) await deps.markers.removeItem(pendingKey).catch(() => undefined);
+    };
+
+    // Both recovery records must be durable before the server can delete anything.
+    try {
+      await deps.markers.setItem(DELETION_MARKER_KEY, JSON.stringify({ accountId, spaceIds }));
+      await deps.markers.setItem(pendingKey, JSON.stringify({ accountId }));
+    } catch {
+      await restore();
+      return { ok: false, reason: 'storage', retryable: true };
+    }
+
+    // From here the deletion may happen at any moment: capture must be stopped first.
+    const stopped = deps.pauseCapture
+      ? await deps.pauseCapture(accountId).then((value) => value === true, () => false)
+      : true;
+    if (!stopped) {
+      await restore();
+      return { ok: false, reason: 'capture', retryable: true };
+    }
+    if (deps.currentAccount() !== accountId) {
+      await restore();
+      return { ok: false, reason: 'notSignedIn', retryable: false };
+    }
 
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), timeoutMs);
@@ -190,12 +236,12 @@ export function createAccountDeletion(deps: AccountDeletionDeps) {
 
     if (answer === 'deleted' || answer === 'stale') {
       notice = answer === 'deleted' ? 'deleted' : 'staleSession';
-      await finish(accountId, { spaceIds });
+      await finish(accountId, { spaceIds }, true);
       return { ok: true, outcome: answer === 'deleted' ? 'deleted' : 'staleSession' };
     }
     if (answer === 'rejected') {
-      // Refused before anything changed: nothing to clean up later.
-      await deps.markers.removeItem(DELETION_MARKER_KEY).catch(() => undefined);
+      // This request changed nothing; an earlier attempt's records still apply.
+      await restore();
       return { ok: false, reason: 'rejected', retryable: false };
     }
     // 503 / no answer / odd answer: the session is kept; retrying is safe. The
@@ -215,9 +261,16 @@ export function createAccountDeletion(deps: AccountDeletionDeps) {
       return attempt;
     },
 
-    /** True if a deletion of `accountId` was started on this device and not yet completed. */
+    /**
+     * True if this device sent a deletion of `accountId` that the server has not
+     * confirmed complete. Survives sign-out and local cleanup; keyed by user id.
+     */
     async isPending(accountId: string): Promise<boolean> {
-      return (await readMarker())?.accountId === accountId;
+      try {
+        return (await deps.markers.getItem(pendingDeletionKey(accountId))) !== null;
+      } catch {
+        return false;
+      }
     },
 
     get inProgress(): boolean {
@@ -234,7 +287,9 @@ export function createAccountDeletion(deps: AccountDeletionDeps) {
     /**
      * Finishes an interrupted deletion: once the app is no longer signed in as the
      * account in the marker (signed out, expired, revoked, or another account),
-     * that account's local data is purged. Call on auth state changes.
+     * that account's local data is purged. Call on auth state changes. The
+     * server-pending record is not touched: the same user can still sign in and
+     * finish deleting.
      */
     reconcile(): Promise<void> {
       if (reconciling) return reconciling;

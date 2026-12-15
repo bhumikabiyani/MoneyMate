@@ -1,8 +1,10 @@
 /** The app's account deletion (#15), wired to the real services. No network on import. */
+import { Platform } from 'react-native';
 import { authService } from './auth';
 import { createAccountDeletion, type AccountDeletion } from './accountDeletion';
 import { createAccountPurge } from './accountDataPurge';
 import { InboxService } from './inbox';
+import { inboxConsent } from './inboxConsent';
 import { onboardingDraftStore } from './onboardingDraft';
 import { createChunkedSecureStorage, createSecureStoreBackend, secureSessionStorage } from './secureSessionStorage';
 import { supabase } from './supabase';
@@ -13,6 +15,7 @@ const recordStorage = createChunkedSecureStorage(createSecureStoreBackend(), { p
 
 export const purgeAccountData = createAccountPurge({
   storage: recordStorage,
+  inboxItemIds: (accountId) => InboxService.accountItemIds(accountId),
   forgetInbox: (accountId) => InboxService.forgetAccount(accountId),
   clearOnboardingDraft: (accountId) => onboardingDraftStore.clear(accountId),
   forgetWidgets: forgetAccountWidgets,
@@ -36,8 +39,12 @@ export const accountDeletion: AccountDeletion | null = supabase && authService
         return { spaceIds: [...new Set((data ?? []).map((row) => row.space_id))] };
       },
       purge: purgeAccountData,
-      // Revoke this account's capture consent the moment the request is sent.
-      pauseCapture: (accountId) => InboxService.setAccountConsent(accountId, false),
+      // Capture must be confirmed stopped before the request is sent. Where it
+      // cannot run (not Android, no native module) there is nothing to stop.
+      pauseCapture: async (accountId) => {
+        if (Platform.OS !== 'android' || !inboxConsent.supported()) return true;
+        return InboxService.setAccountConsent(accountId, false);
+      },
       markers: secureSessionStorage,
     })
   : null;

@@ -23,6 +23,10 @@ export function deletionErrorMessage(reason: DeletionFailure): string {
       return "We couldn't confirm whether your account was deleted. You're still signed in. Trying again is safe.";
     case 'rejected':
       return "The deletion request wasn't accepted. Please update the app and try again.";
+    case 'storage':
+      return "Nothing was deleted: this device couldn't save what it needs to finish safely. You're still signed in. Please try again.";
+    case 'capture':
+      return "Nothing was deleted: notification capture couldn't be stopped. You're still signed in. Please try again.";
     default:
       return "You're not signed in.";
   }
