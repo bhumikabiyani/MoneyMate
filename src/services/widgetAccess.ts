@@ -121,5 +121,13 @@ export function createWidgetController(
     forget(widgetId: number) {
       return serialize(() => storage.removeItem(key(widgetId)));
     },
+
+    /** Removes this widget's selection if it belongs to `accountId` (account deletion, #15). */
+    forgetAccount(widgetId: number, accountId: string) {
+      return serialize(async () => {
+        const selection = await read(widgetId).catch(() => null);
+        if (selection?.accountId === accountId) await storage.removeItem(key(widgetId));
+      });
+    },
   };
 }

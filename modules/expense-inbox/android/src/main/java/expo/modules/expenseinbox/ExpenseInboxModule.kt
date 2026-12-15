@@ -62,5 +62,11 @@ class ExpenseInboxModule : Module() {
       val ctx = appContext.reactContext ?: return@AsyncFunction false
       InboxEventStore.store(ctx).ack(owner, batchId)
     }
+
+    /** Deletes a deleted account's queue and consent (#15). Refused while it is bound. */
+    AsyncFunction("forgetOwner") { owner: String ->
+      val ctx = appContext.reactContext ?: return@AsyncFunction false
+      InboxEventStore.store(ctx).forgetOwner(owner)
+    }
   }
 }

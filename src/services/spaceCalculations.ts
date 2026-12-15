@@ -1,7 +1,7 @@
 import { computeGroupBalances } from './spaceBalances';
 import { paise, rupees } from './money';
 import { monthRange, type DateRange } from './dateRanges';
-import type { SpaceExpense, SpaceSettlement, SpaceSnapshot } from './spaces';
+import type { SpaceExpense, SpaceSettlement, SpaceSnapshot, SpaceProfile } from './spaces';
 
 const append = <T>(map: Map<string, T[]>, id: string, value: T) => {
   const rows = map.get(id);
@@ -73,12 +73,21 @@ export function analyticsSummary(index: SpaceIndex, scope: SpaceScope, range: Da
     chartData, highestCategory: chartData[0] ?? null };
 }
 
+/**
+ * The name shown for a person in shared history, balances and exports. A
+ * de-identified profile (account deleted, #15) is always "Deleted user"; names
+ * only, never amounts.
+ */
+export function profileLabel(profile: SpaceProfile | undefined): string {
+  if (profile?.deleted_at) return 'Deleted user';
+  return profile?.display_name ?? 'Unknown member';
+}
+
 export function spaceLedger(index: SpaceIndex, spaceId: string) {
-  const members = (index.members.get(spaceId) ?? []).map((member) => ({
-    id: member.user_id,
-    name: index.profiles.get(member.user_id)?.display_name ?? 'Unknown member',
-    avatar: index.profiles.get(member.user_id)?.avatar ?? '',
-  }));
+  const members = (index.members.get(spaceId) ?? []).map((member) => {
+    const profile = index.profiles.get(member.user_id);
+    return { id: member.user_id, name: profileLabel(profile), avatar: profile?.deleted_at ? '' : profile?.avatar ?? '' };
+  });
   const expenses = index.expenses.get(spaceId) ?? [];
   const settlements = index.settlements.get(spaceId) ?? [];
   return { expenses, settlements, ...computeGroupBalances(members, expenses, settlements, index.splits.get(spaceId) ?? []) };
@@ -139,7 +148,7 @@ export function buildSpaceHistoryCsv(index: SpaceIndex, scope: SpaceScope, rows:
     const safe = /^[\t\r\n]|^\s*[=+@-]/.test(value) ? `'${value}` : value;
     return `"${safe.replace(/"/g, '""')}"`;
   };
-  const profile = (id: string) => index.profiles.get(id)?.display_name ?? 'Unknown member';
+  const profile = (id: string) => profileLabel(index.profiles.get(id));
   const expenses = new Map(inScope(index.data.expenses, index.expenses, scope).map((row) => [row.id, row]));
   const settlements = new Map(inScope(index.data.settlements, index.settlements, scope).map((row) => [row.id, row]));
   const lines = ['Type,Space,Description,Amount,Paid By,Paid To,Category,Date,Notes'];

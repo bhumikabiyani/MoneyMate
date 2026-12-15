@@ -25,6 +25,8 @@ export const native = {
   beginDelayMs: 0,
   /** True while the bound account may capture. */
   get capturing() { return Boolean(this.owner) && this.leaseUntil > Date.now(); },
+  /** The native rule in full (OwnedInboxStore.activeLocked): bound, leased AND consented. */
+  get capturingWithConsent() { return this.capturing && consent.get(this.owner) === true; },
   /** Events captured now go to the capturing account's queue (dropped otherwise). */
   get queue() { return this.owner ? slot(this.owner).queue : []; },
   set queue(events) { if (this.capturing) slot(this.owner).queue = events; },
@@ -37,7 +39,7 @@ export const native = {
     queues.clear();
     consent.clear();
     this.owner = null; this.leaseUntil = 0; this.legacyQueue = []; this.enabled = true;
-    this.calls = { begin: 0, ack: 0, setOwner: 0, renew: 0 }; this.failBegin = false; this.unsupported = false; this.beginDelayMs = 0;
+    this.calls = { begin: 0, ack: 0, setOwner: 0, renew: 0 }; this.failBegin = false; this.unsupported = false; this.beginDelayMs = 0; this.forgotten = []; this.consentFault = null;
   },
 };
 let seq = 0;
@@ -86,11 +88,22 @@ export async function ackDrain(owner, batchId) {
   if (s.inflight && s.inflight.batchId === batchId) { s.inflight = null; return true; }
   return false;
 }
+/** Mirrors OwnedInboxStore.forgetOwner: refused while bound; removes the queue and consent. */
+export async function forgetOwner(owner) {
+  if (native.unsupported || owner === native.owner) return false;
+  native.forgotten = [...(native.forgotten ?? []), owner];
+  queues.delete(owner);
+  consent.delete(owner);
+  return true;
+}
 export async function isListenerEnabled() { return native.enabled; }
 export async function openAccessSettings() { return true; }
 
 export function supportsAccountCaptureConsent() { return !native.unsupported; }
 export async function setAccountCaptureConsent(owner, allowed) {
+  // consentFault: 'false' | 'throw' makes revoking consent fail (account deletion tests)
+  if (!allowed && native.consentFault === 'throw') throw new Error('native consent write failed');
+  if (!allowed && native.consentFault === 'false') return false;
   if (native.unsupported || owner !== native.owner || (allowed && !native.enabled)) return false;
   consent.set(owner, allowed);
   return true;

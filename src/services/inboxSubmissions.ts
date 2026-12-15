@@ -10,6 +10,8 @@ type Submission = Receipt | (InboxExpenseRequest & { itemId: string; state: 'sta
 type Confirmation = { spaceId: string; fields: ExpenseFields };
 
 const encoding = (id: string) => Array.from(id, (char) => char.codePointAt(0)!.toString(16).padStart(6, '0')).join('');
+/** Secure-storage key of one Inbox submission record (also used by account deletion). */
+export const inboxSubmissionKey = (accountId: string, id: string) => `inbox.submission.v1.${accountId}.${encoding(id)}`;
 const correctable = new Set(['MM010', 'MM011', 'MM012', 'MM013', 'MM014', 'MM040']);
 const rejectedBeforeLookup = new Set(['MM001', 'MM002', 'MM003', 'MM004', 'MM005']);
 const storageError = () => new InboxClaimError('unavailable');
@@ -28,7 +30,7 @@ export function createInboxSubmissions(
     checkAccount();
     // Existing notification fingerprints remain the queue identity. Encode the
     // full ID so older imported IDs can also key secure storage without collisions.
-    const key = `inbox.submission.v1.${accountId}.${encoding(id)}`;
+    const key = inboxSubmissionKey(accountId, id);
 
     async function read(item: InboxItem): Promise<Submission | null> {
       try {

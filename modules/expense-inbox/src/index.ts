@@ -24,6 +24,7 @@ type ExpenseInboxNative = {
   setAccountCaptureConsent?(owner: string, allowed: boolean): Promise<boolean>;
   beginOwnedDrain?(owner: string): Promise<{ batchId: string | null; events: RawInboxEvent[] }>;
   ackOwnedDrain?(owner: string, batchId: string): Promise<boolean>;
+  forgetOwner?(owner: string): Promise<boolean>;
 };
 
 export type DrainBatch = {
@@ -74,6 +75,19 @@ export async function openAccessSettings(): Promise<boolean> {
 
 export function supportsAccountCaptureConsent(): boolean {
   return supportsOwnedQueues() && typeof native?.setAccountCaptureConsent === 'function';
+}
+
+/**
+ * Deletes a deleted account's native queue and capture consent (#15). Refused
+ * natively while that account is bound. Never throws; false if not done.
+ */
+export async function forgetOwner(owner: string): Promise<boolean> {
+  if (!supportsOwnedQueues() || typeof native?.forgetOwner !== 'function') return false;
+  try {
+    return (await native.forgetOwner(owner)) === true;
+  } catch {
+    return false;
+  }
 }
 
 export async function setAccountCaptureConsent(owner: string, allowed: boolean): Promise<boolean> {

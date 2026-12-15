@@ -24,21 +24,28 @@ const GoogleG: React.FC<{ size: number }> = ({ size }) => (
   </Svg>
 );
 
-export const GoogleSignInButton: React.FC<{ onPress: () => void; disabled?: boolean }> = ({ onPress, disabled = false }) => (
-  <Pressable
-    onPress={onPress}
-    disabled={disabled}
-    accessibilityRole="button"
-    accessibilityLabel="Continue with Google"
-    accessibilityState={{ disabled }}
-    style={({ pressed }) => [styles.button, pressed && !disabled && styles.pressed, disabled && styles.disabled]}
-  >
-    <View style={styles.content}>
-      <GoogleG size={20} />
-      <Text style={styles.label}>Continue with Google</Text>
-    </View>
-  </Pressable>
-);
+export const GoogleSignInButton: React.FC<{ onPress: () => void; disabled?: boolean }> = ({ onPress, disabled = false }) => {
+  // Pressed state is tracked here because function styles on Pressable are
+  // dropped on device (M31-D2); a static style array renders reliably.
+  const [pressed, setPressed] = React.useState(false);
+  return (
+    <Pressable
+      onPress={onPress}
+      onPressIn={() => setPressed(true)}
+      onPressOut={() => setPressed(false)}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel="Continue with Google"
+      accessibilityState={{ disabled }}
+      style={[styles.button, pressed && !disabled && styles.pressed, disabled && styles.disabled]}
+    >
+      <View style={styles.content}>
+        <GoogleG size={20} />
+        <Text style={styles.label}>Continue with Google</Text>
+      </View>
+    </Pressable>
+  );
+};
 
 const styles = StyleSheet.create({
   button: {

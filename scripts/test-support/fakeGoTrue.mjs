@@ -17,6 +17,11 @@ export function makeGoTrue() {
     rateLimitSeconds: 0,
     accessTtl: 3600,
     googleEnabled: true,
+    deleteMode: 'ok',
+    userSeq: 100,
+    deleteRequests: [],
+    deletedIds: new Set(),
+    committedIds: new Set(),
     googleClientId: 'test-web-client.apps.googleusercontent.com',
     users: new Map(), // email -> user
     codes: new Map(), // email -> code
@@ -104,8 +109,10 @@ export function makeGoTrue() {
         return json(400, { code: 'validation_failed', msg: 'Nonces mismatch' });
       }
       const email = claims.email;
+      // A deleted Auth user is gone: the same Google account signs up again as a new user id.
+      if (g.users.has(email) && g.deletedIds.has(g.users.get(email).id)) g.users.delete(email);
       if (!g.users.has(email)) {
-        const id = `00000000-0000-4000-8000-${String(g.users.size + 1).padStart(12, '0')}`;
+        const id = `00000000-0000-4000-8000-${String(++g.userSeq).padStart(12, '0')}`;
         const at = new Date().toISOString();
         const meta = { iss: claims.iss, sub: claims.sub, email, email_verified: true, provider_id: claims.sub, full_name: 'Test User' };
         g.users.set(email, {
@@ -134,9 +141,43 @@ export function makeGoTrue() {
       if (sid) g.sessions.get(sid).revoked = true;
       return json(204);
     }
+    // account-delete Edge Function (#15), following supabase/functions/_shared/handler.ts:
+    // JWT must belong to an existing user (else 401), body must be exactly
+    // { "confirm": "DELETE" } (else 400). g.deleteMode scripts the outcome:
+    //   'ok' | '503' | 'commitThen503' (data deleted, Auth deletion failed once)
+    //   | 'hang' | 'drop' (fails before reaching the server) | 'lost' (server deletes, response lost)
+    //   | 'oddBody' (200 without deleted:true)
+    if (url.pathname === '/functions/v1/account-delete') {
+      const headers = new Headers(init.headers);
+      g.deleteRequests.push({ body: init.body ?? null, authorization: headers.get('authorization'), method: init.method });
+      if (g.deleteMode === 'drop') throw new TypeError('Network request failed');
+      if (g.deleteMode === 'hang') return new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))));
+      const sid = g.access.get(bearer(init));
+      const session = sid && g.sessions.get(sid);
+      const user = session && !session.revoked && [...g.users.values()].find((u) => u.id === session.userId);
+      if (!user || g.deletedIds.has(user.id)) return json(401, { error: { code: 'not_authenticated', message: 'Sign in to continue.' } });
+      if (body.confirm !== 'DELETE') return json(400, { error: { code: 'confirmation_required', message: 'Confirm deletion with DELETE.' } });
+      if (Object.keys(body).length !== 1) return json(400, { error: { code: 'invalid_input', message: 'Check the request fields.' } });
+      if (g.deleteMode === '503') return json(503, { error: { code: 'unavailable', message: 'The service is temporarily unavailable.' } });
+      // The gateway rejects a JWT it considers expired (e.g. device clock skew) although the user exists.
+      if (g.deleteMode === 'gateway401') return json(401, { msg: 'Invalid JWT' });
+      g.committedIds.add(user.id); // steps 1-6 (idempotent)
+      if (g.deleteMode === 'commitThen503') {
+        g.deleteMode = 'ok'; // Auth deletion fails this time only
+        return json(503, { error: { code: 'unavailable', message: 'The service is temporarily unavailable.' } });
+      }
+      // step 7: the Auth user and all its sessions are gone
+      g.deletedIds.add(user.id);
+      for (const s2 of g.sessions.values()) if (s2.userId === user.id) s2.revoked = true;
+      if (g.deleteMode === 'lost') throw new TypeError('Network request failed');
+      if (g.deleteMode === 'oddBody') return json(200, { ok: 'maybe' });
+      return json(200, { deleted: true });
+    }
     if (path === '/user') {
       const sid = g.access.get(bearer(init));
       const s = sid && g.sessions.get(sid);
+      // GoTrue loads the user from the JWT's sub before the session.
+      if (s && g.deletedIds.has(s.userId)) return json(403, { code: 'user_not_found', msg: 'User from sub claim in JWT does not exist' });
       if (!s || s.revoked) return json(403, { code: 'session_not_found', msg: 'Session from session_id claim in JWT does not exist' });
       return json(200, [...g.users.values()].find((u) => u.id === s.userId));
     }

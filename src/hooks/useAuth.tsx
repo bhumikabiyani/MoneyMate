@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { AppState } from 'react-native';
 import { authService } from '../services/auth';
 import { googleAuth } from '../services/googleAuth';
+import { accountDeletion } from '../services/accountDeletionInstance';
 import type { AuthResult, AuthState } from '../services/auth';
 import { foregroundAction } from './authLifecycle';
 
@@ -43,6 +44,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       service.stop();
     };
   }, [service]);
+
+  // Finish an interrupted account deletion's local cleanup (#15) once the app is
+  // no longer signed in as that account. Never while the session is restoring.
+  const settledAccount = state.status === 'signedIn' ? state.userId : state.status;
+  useEffect(() => {
+    void accountDeletion?.reconcile();
+  }, [settledAccount]);
 
   // Back in the foreground: retry an offline session; periodically confirm a
   // signed-in one with the server (detects revocation and deleted users).

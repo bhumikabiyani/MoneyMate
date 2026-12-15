@@ -8,6 +8,24 @@ import { matchesExpense, parsePaise, splitTotalError, type EditableExpense, type
 type DeleteTable = 'expenses' | 'settlements' | 'categories';
 type PendingKind = 'expense' | 'settlement' | 'edit';
 type Destination = { accountId: string; spaceId: string };
+/** Every kind of pending request, and the secure-storage key of one (also used by account deletion). */
+export const pendingKinds: readonly PendingKind[] = ['expense', 'settlement', 'edit'];
+export const pendingMutationKey = ({ accountId, spaceId }: Destination, kind: PendingKind) =>
+  `financial.v1.${accountId}.${spaceId}.${kind}`;
+/**
+ * Spaces in which this account has ever stored a pending request on this device.
+ * Written before the request itself, so account deletion can find every record
+ * even after the server no longer lists those spaces (#15).
+ */
+export const pendingIndexKey = (accountId: string) => `financial.index.v1.${accountId}`;
+export function parsePendingIndex(raw: string | null): string[] {
+  try {
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 export type InboxExpenseRequest = Destination & { requestId: string; fields: ExpenseFields };
 type Pending = Destination & (
   { kind: 'expense'; requestId: string; fields: ExpenseFields } |
@@ -61,7 +79,19 @@ export function createFinancialMutations(
   notifyCreated?: (input: CreatedPush) => Promise<void>,
 ) {
   const inFlight = new Set<string>();
-  const keyFor = ({ accountId, spaceId }: Destination, kind: PendingKind) => `financial.v1.${accountId}.${spaceId}.${kind}`;
+  const keyFor = pendingMutationKey;
+  let indexTail: Promise<unknown> = Promise.resolve();
+
+  /** Adds the space to the account's pending index; serialized so concurrent writes are not lost. */
+  function trackPending({ accountId, spaceId }: Destination): Promise<void> {
+    const run = indexTail.then(async () => {
+      const key = pendingIndexKey(accountId);
+      const spaces = parsePendingIndex(await storage.getItem(key));
+      if (!spaces.includes(spaceId)) await storage.setItem(key, JSON.stringify([...spaces, spaceId]));
+    });
+    indexTail = run.catch(() => undefined);
+    return run;
+  }
 
   async function exclusive<T>(key: string, run: () => Promise<T>) {
     if (inFlight.has(key)) throw new FinancialMutationError('duplicate');
@@ -173,7 +203,11 @@ export function createFinancialMutations(
       // The connection is checked before recording the request and again before the RPC.
       const connection = await owner.connect();
       const { request, authorization, expense } = connection;
-      if (serialized) await storage.setItem(key, serialized);
+      if (serialized) {
+        // Indexed first: a record is never stored where account deletion cannot find it.
+        await trackPending(destination);
+        await storage.setItem(key, serialized);
+      }
       owner.check();
       let reconciledEdit = false;
       try {
@@ -231,7 +265,23 @@ export function createFinancialMutations(
       const kinds: PendingKind[] = ['expense', 'settlement', 'edit'];
       const entries = await Promise.all(kinds.map((kind) => journal(destination, kind)));
       owner.check();
-      return kinds.filter((_, i) => entries[i] !== null);
+      const found = kinds.filter((_, i) => entries[i] !== null);
+      // Requests saved before the index existed are indexed when found (#15).
+      if (found.length) await trackPending(destination).catch(() => undefined);
+      return found;
+    },
+    /**
+     * Indexes requests saved by earlier versions (before the pending index) in
+     * the given spaces, so account deletion can still find them after the
+     * membership ends. Called with the account's current spaces.
+     */
+    async indexExisting(accountId: string, spaceIds: readonly string[]) {
+      for (const spaceId of spaceIds) {
+        const destination = { accountId, spaceId };
+        const present = await Promise.all(pendingKinds.map((kind) =>
+          storage.getItem(keyFor(destination, kind)).then((raw) => raw !== null, () => true)));
+        if (present.some(Boolean)) await trackPending(destination).catch(() => undefined);
+      }
     },
     /** Called by the Inbox only after its durable claim and secure payload are confirmed. */
     async sendInboxExpense(pending: InboxExpenseRequest, checkClaim: () => void) {
