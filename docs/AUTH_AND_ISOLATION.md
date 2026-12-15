@@ -195,6 +195,45 @@ If the app dies part-way, the next start sees the marker and finishes the sign-o
 If SecureStore cannot delete the session, sign-out reports `storageError` (the user is still shown as signed out).
 If native capture cannot confirm the clear, sign-out still removes the local session and reports `captureCleanupPending`. MoneyMate retries on launch, foregrounding, or before another sign-in. A failed Android disk write stops capture in the running process, but a restart can still see the previously persisted grant until cleanup succeeds or the lease expires.
 
+## Account deletion (#15)
+
+**Account → Delete account** opens an explicit confirmation in the same screen. It explains that:
+- personal data is deleted
+- shared expenses, splits and settlements stay, shown as "Deleted user"
+- owned shared spaces pass to another active member, or are archived if nobody is left
+- deletion can't be undone.
+
+Cancel closes it. The request (`src/services/accountDeletion.ts`):
+- calls the `account-delete` Edge Function with exactly `{ "confirm": "DELETE" }`, the account's own JWT pinned in the header, and a 20 s timeout
+- never sends a user id and never calls `edge_account_delete` (a test enforces both)
+- runs once even if the button is tapped repeatedly.
+
+| Server answer | App |
+|---|---|
+| 200 `{ "deleted": true }` | sign out (existing flow: capture stopped first, session removed, Credential Manager cleared, widgets unbound), purge this device's data for the account, then "Your account was deleted" on the sign-in screen |
+| 401 confirmed by Auth (`getUser` with the same token answers user/session not found), or a session the server refuses to refresh | same sign-out and purge; the notice says the session is no longer valid. Deletion is **never** claimed without the 200 |
+| 503 | stay signed in; "Try again" (safe: the server steps are idempotent) |
+| no answer, timeout, other status, unexpected body | stay signed in; "Try again". If the server had in fact deleted the account, the retry gets 401 and ends as above |
+| 400 | stay signed in; the request was refused |
+| 401 while Auth still knows the user (gateway rejected the JWT, e.g. clock skew), or the confirmation fails on the network or with a 5xx | stay signed in; "Try again". Never treated as deleted |
+| session can't be read or refreshed in time (offline, slow refresh) | nothing is sent; stay signed in; "Try again" |
+
+**Capture during deletion.** Just before the request is sent, the account's capture consent is revoked (`setAccountConsent(id, false)`), so no notification is captured while the request is in flight, after a 503, or after a session renewal. After the 200, sign-out unbinds capture and `forgetOwner` removes the queue and consent. Signing in again with the same Google account creates a new user id, which must consent again.
+
+**Partially deleted account (503 after the data was removed).** The session is kept so deletion can be retried, but the server already refuses every financial call for the de-identified profile (`MM001`, zero rows under RLS; checked against a disposable local database). The app shows "Finish deleting your account" (Try again / Sign out) instead of the profile error, including after a restart.
+
+**What the purge removes** (`src/services/accountDataPurge.ts`):
+- the Inbox queue, plus the native queue and capture consent, via `forgetOwner`, which the native side refuses while the account is still bound
+- Inbox submission records
+- pending financial requests
+- the onboarding draft
+- the push-device record
+- widget selections.
+
+The session itself was already removed by sign-out. A marker (`{accountId, spaceIds}`) records any attempt that wasn't fully cleaned up, including a purge interrupted by the app being killed. Once the app is no longer signed in as that account (and never while the session is still restoring), the purge runs or is completed. Everything is keyed by the old user id, so it can never touch a new account created later with the same Google email. Server push tokens and all server data are removed by the Edge Function itself.
+
+**Contract note:** §7 says the app calls `GoogleSignin.revokeAccess()`. With Credential Manager there is no revoke call; the app clears the credential state on sign-out. Deleting the Auth user also removes the linked Google identity on the server. The user can remove MoneyMate from their Google account permissions themselves.
+
 ## Expense Inbox isolation
 
 Payment notifications are captured natively, so isolation is enforced natively (`OwnedInboxStore.kt`) and in JS (`src/services/inbox.ts`).

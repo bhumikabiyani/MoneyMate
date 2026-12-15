@@ -6,6 +6,8 @@ import { authTheme } from '../../theme/authTheme';
 import { AuthCard, AuthLayout, Banner, styles } from './AuthLayout';
 import { createSignInController, signInErrorMessage, signedOutNotice, type SignInController } from './signInController';
 import { useFormController } from './useFormState';
+import { accountDeletion } from '../../services/accountDeletionInstance';
+import { deletionNoticeMessage } from '../accountDeletionController';
 
 /**
  * The only sign-in screen: Sign in with Google (API contract §1), through
@@ -18,7 +20,12 @@ export const SignInScreen: React.FC = () => {
     createSignInController({ signIn: signInWithGoogle, onChange })
   );
 
-  const notice = auth.status === 'signedOut' ? signedOutNotice(auth.reason) : null;
+  // A deletion that just ended the session explains itself once (#15).
+  const [deletionNotice] = React.useState(() => {
+    const value = accountDeletion?.takeNotice() ?? null;
+    return value ? deletionNoticeMessage(value) : null;
+  });
+  const notice = deletionNotice ?? (auth.status === 'signedOut' ? signedOutNotice(auth.reason) : null);
 
   return (
     <AuthLayout>

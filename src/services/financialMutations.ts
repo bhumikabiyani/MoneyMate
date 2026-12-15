@@ -8,6 +8,10 @@ import { matchesExpense, parsePaise, splitTotalError, type EditableExpense, type
 type DeleteTable = 'expenses' | 'settlements' | 'categories';
 type PendingKind = 'expense' | 'settlement' | 'edit';
 type Destination = { accountId: string; spaceId: string };
+/** Every kind of pending request, and the secure-storage key of one (also used by account deletion). */
+export const pendingKinds: readonly PendingKind[] = ['expense', 'settlement', 'edit'];
+export const pendingMutationKey = ({ accountId, spaceId }: Destination, kind: PendingKind) =>
+  `financial.v1.${accountId}.${spaceId}.${kind}`;
 export type InboxExpenseRequest = Destination & { requestId: string; fields: ExpenseFields };
 type Pending = Destination & (
   { kind: 'expense'; requestId: string; fields: ExpenseFields } |
@@ -61,7 +65,7 @@ export function createFinancialMutations(
   notifyCreated?: (input: CreatedPush) => Promise<void>,
 ) {
   const inFlight = new Set<string>();
-  const keyFor = ({ accountId, spaceId }: Destination, kind: PendingKind) => `financial.v1.${accountId}.${spaceId}.${kind}`;
+  const keyFor = pendingMutationKey;
 
   async function exclusive<T>(key: string, run: () => Promise<T>) {
     if (inFlight.has(key)) throw new FinancialMutationError('duplicate');

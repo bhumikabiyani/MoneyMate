@@ -121,6 +121,24 @@ class OwnedInboxStore(
     logLocked(requester).ack(batchId)
   }
 
+  /**
+   * Deletes everything stored for an account that no longer exists (account
+   * deletion, #15): its queued notifications, its consent and its revocation
+   * marker. Refused while that account is still bound, so it can only follow a
+   * sign-out (which stops capture first). Returns true once nothing remains.
+   */
+  fun forgetOwner(owner: String): Boolean = synchronized(lock) {
+    if (!isValidOwner(owner) || grantLocked()?.owner == owner) return@synchronized false
+    logs.remove(owner)
+    val dir = File(File(filesDir, OWNED_DIR), owner)
+    val queueGone = !dir.exists() || dir.deleteRecursively()
+    val consentGone = try { owners.setConsent(owner, false) } catch (_: Exception) { false }
+    val marker = revocationFile(owner)
+    val markerGone = !marker.exists() || marker.delete()
+    blockedConsent.remove(owner)
+    queueGone && consentGone && markerGone
+  }
+
   /** For tests and diagnostics. */
   fun pendingCount(of: String): Int = synchronized(lock) {
     if (!isValidOwner(of)) 0 else logLocked(of).pendingCount()

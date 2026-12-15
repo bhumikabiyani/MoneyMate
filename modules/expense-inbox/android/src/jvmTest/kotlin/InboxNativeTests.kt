@@ -469,6 +469,29 @@ fun main() {
     check("only the in-lease event kept", listenerOnly.pendingCount(ALICE) == 1)
   }
 
+  test("forgetOwner deletes a deleted account's queue and consent, never the bound account's or another's") {
+    val dir = tempDir()
+    val owners = MemOwner()
+    val store = OwnedInboxStore(dir, owners, clock) { true }
+    store.signIn(ALICE)
+    store.capture { ev(70) }
+    check("alice has a queued event", store.pendingCount(ALICE) == 1)
+    check("refused while alice is bound", !store.forgetOwner(ALICE))
+    check("nothing removed while bound", store.pendingCount(ALICE) == 1 && owners.hasConsent(ALICE))
+    store.setCaptureOwner(null)                                   // sign-out first
+    store.signIn(BOB)
+    store.capture { ev(71) }
+    store.setCaptureOwner(null)
+    check("forget alice after sign-out", store.forgetOwner(ALICE))
+    check("alice queue directory gone", !File(File(dir, OwnedInboxStore.OWNED_DIR), ALICE).exists())
+    check("alice consent gone", !owners.hasConsent(ALICE))
+    check("bob untouched", store.pendingCount(BOB) == 1 && owners.hasConsent(BOB))
+    check("forgetting again is a no-op success", store.forgetOwner(ALICE))
+    check("invalid owner refused", !store.forgetOwner("../x"))
+    store.signIn(ALICE)                                           // the same id signing in later starts empty
+    check("a later binding of that id starts with no events", store.beginDrain(ALICE).events.isEmpty())
+  }
+
   println("native inbox tests: $passed checks passed, ${failures.size} failed")
   failures.forEach { println("FAIL $it") }
   if (failures.isNotEmpty()) kotlin.system.exitProcess(1)

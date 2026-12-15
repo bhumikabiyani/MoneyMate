@@ -158,3 +158,18 @@ export function triggerGroupBalanceWidgetUpdate(mode: 'neutral' | 'refresh' = 'r
 }
 
 widgetAccess.subscribe(triggerGroupBalanceWidgetUpdate);
+
+/**
+ * Account deletion (#15): visits every placed widget, removes any selection that
+ * belonged to the deleted account and shows the neutral tile.
+ */
+export async function forgetAccountWidgets(accountId: string): Promise<void> {
+  if (Platform.OS !== 'android' || !controller) return;
+  await requestWidgetUpdate({
+    widgetName: 'GroupBalanceWidget',
+    renderWidget: async ({ widgetId }) => {
+      await controller.forgetAccount(widgetId, accountId).catch(() => {});
+      return <WidgetPausedLayout />;
+    },
+  }).catch(() => {});
+}

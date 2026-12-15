@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
-import { ackDrain, beginDrain, isListenerEnabled, openAccessSettings, renewCaptureLease, setCaptureOwner } from 'expense-inbox';
+import { ackDrain, beginDrain, forgetOwner, isListenerEnabled, openAccessSettings, renewCaptureLease, setCaptureOwner } from 'expense-inbox';
 import type { RawInboxEvent } from 'expense-inbox';
 import { inboxConsent } from './inboxConsent';
 import { parseEventToExpense, InboxItem } from './inboxParse';
@@ -403,6 +403,34 @@ export const InboxService = {
         .map((i) => (i.status === 'adding' && !i.submission ? { ...i, maybeAdded: true } : i))
         .sort((a, b) => b.whenMs - a.whenMs);
     }, accountId);
+  },
+
+  /**
+   * Deletes everything this device keeps in the Inbox for an account that was
+   * deleted (#15): its queue here and, natively, its captured notifications and
+   * capture consent. Refused for the bound account: sign out first (that stops
+   * capture). Returns the ids of the items it held, so their submission records
+   * can be removed too, and whether the native side confirmed the purge.
+   */
+  forgetAccount(accountId: string): Promise<{ itemIds: string[]; nativeCleared: boolean }> {
+    if (!accountId || accountId === activeUserId) {
+      return Promise.reject(new Error('Sign out before forgetting this account.'));
+    }
+    return withQueueLock(async () => {
+      let itemIds: string[] = [];
+      try {
+        const raw = await AsyncStorage.getItem(storageKeyFor(accountId));
+        const parsed = raw ? JSON.parse(raw) : null;
+        if (parsed && Array.isArray(parsed.items)) {
+          itemIds = parsed.items.map((item: { id?: unknown }) => item?.id).filter((id: unknown): id is string => typeof id === 'string');
+        }
+      } catch {
+        // unreadable: still removed below
+      }
+      await AsyncStorage.removeItem(storageKeyFor(accountId));
+      const nativeCleared = Platform.OS !== 'android' || await forgetOwner(accountId);
+      return { itemIds, nativeCleared };
+    });
   },
 
   setAccountConsent(accountId: string, allowed: boolean): Promise<boolean> {

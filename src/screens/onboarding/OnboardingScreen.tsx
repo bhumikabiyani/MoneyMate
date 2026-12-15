@@ -14,6 +14,7 @@ import { useInviteIntent } from '../../navigation/InviteIntentProvider';
 import { presetAvatars, usageChoices, type PresetAvatar } from '../../services/onboarding';
 import type { OnboardingState, createOnboardingFlow } from '../../services/onboardingFlow';
 import { onboardingTheme } from '../../theme/onboardingTheme';
+import { PendingDeletionPanel, usePendingDeletion } from '../PendingDeletionPanel';
 
 const avatarLabels: Record<PresetAvatar, string> = {
   '🙂': 'Smile', '🌿': 'Leaf', '🌙': 'Moon', '🌻': 'Sunflower', '🪴': 'Plant', '✨': 'Sparkles',
@@ -124,6 +125,7 @@ function AccountOnboarding({ accountId, signOut }: { accountId: string; signOut(
   const [enterCode, setEnterCode] = useState(false);
   const [pushTarget, setPushTarget] = useState<PushTarget | null>(null);
   const open = useCallback((target: PushTarget) => setPushTarget(target), []);
+  const deletionPending = usePendingDeletion(accountId);
   switch (state.status) {
     case 'ready':
       return <>
@@ -137,6 +139,8 @@ function AccountOnboarding({ accountId, signOut }: { accountId: string; signOut(
         </OnboardingLayout>
       );
     case 'profileError':
+      // A partially deleted account can no longer load its profile: let it finish deleting.
+      if (deletionPending) return <PendingDeletionPanel signOut={signOut} />;
       return (
         <OnboardingLayout title="Your profile couldn’t be loaded" description="Check your connection and try again.">
           <OnboardingAction label="Retry" onPress={() => void flow.load()} />
