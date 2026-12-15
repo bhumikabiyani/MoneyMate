@@ -860,6 +860,12 @@ export type Database = {
                     isSetofReturn: false;
                 };
             };
+            "get_my_space_ids": {
+                Args: {
+                    "p_include_former"?: boolean;
+                };
+                Returns: (string)[];
+            };
             "leave_space": {
                 Args: {
                     "p_space_id": string;
