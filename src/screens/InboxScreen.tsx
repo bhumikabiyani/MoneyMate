@@ -198,7 +198,7 @@ export function InboxScreen({ submissions, onBack }: { submissions: InboxSubmiss
       {canCapture && <Card variant="flat" className="bg-amber-50 border border-amber-200 rounded-3xl p-5 mb-4">
         <Text className="text-amber-900 text-sm font-extrabold mb-1">Notification capture</Text>
         <Text className="text-amber-800 text-xs leading-relaxed mb-3">
-          {androidAccess ? 'Android notification access is available. Capture also requires consent for this account.'
+          {androidAccess ? 'Android notification access is on. Capture runs only while it is allowed for this account.'
             : 'Allow Android notification access to review payment suggestions here.'}
         </Text>
         <Button title="Notification access settings" size="sm" onPress={() => setDisclosure(true)} />
