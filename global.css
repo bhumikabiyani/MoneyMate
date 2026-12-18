@@ -1,3 +1,31 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Light defaults; ThemeProvider (src/theme) sets the active scheme. Keep in step with src/theme/tokens.ts. */
+@layer base {
+  :root {
+    --mm-canvas: 247 245 239;
+    --mm-surface: 255 255 255;
+    --mm-raised: 239 235 225;
+    --mm-line: 228 223 211;
+    --mm-ink: 11 43 51;
+    --mm-muted: 86 108 114;
+    --mm-faint: 138 154 157;
+    --mm-primary: 14 94 99;
+    --mm-on-primary: 255 255 255;
+    --mm-primary-soft: 221 239 236;
+    --mm-on-primary-soft: 11 74 78;
+    --mm-aqua: 111 224 210;
+    --mm-gold: 242 193 78;
+    --mm-gold-soft: 251 239 208;
+    --mm-on-gold-soft: 107 78 8;
+    --mm-owed: 14 107 96;
+    --mm-owe: 180 80 28;
+    --mm-owe-soft: 251 230 218;
+    --mm-hero: 11 43 51;
+    --mm-on-hero: 244 241 232;
+    --mm-hero-muted: 185 203 203;
+    --mm-hero-track: 22 64 73;
+  }
+}

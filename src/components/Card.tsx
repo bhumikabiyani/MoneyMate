@@ -1,53 +1,27 @@
 import React from 'react';
-import { View, TouchableOpacity, ViewProps } from 'react-native';
+import { View, ViewProps } from 'react-native';
+import { PressableScale } from './ui/PressableScale';
 
 interface CardProps extends ViewProps {
   onPress?: () => void;
   variant?: 'flat' | 'elevated' | 'outline';
   className?: string;
   children: React.ReactNode;
+  accessibilityLabel?: string;
 }
 
-export const Card: React.FC<CardProps> = ({
-  onPress,
-  variant = 'flat',
-  className = '',
-  children,
-  ...props
-}) => {
-  const getCardStyle = () => {
-    let base = 'rounded-3xl p-5 ';
+const styles = {
+  flat: 'bg-raised',
+  elevated: 'bg-surface shadow-sm shadow-ink/10',
+  outline: 'bg-surface border border-line',
+} as const;
 
-    switch (variant) {
-      case 'flat':
-        base += 'bg-slate-100/80';
-        break;
-      case 'elevated':
-        base += 'bg-white shadow-sm shadow-slate-200';
-        break;
-      case 'outline':
-        base += 'bg-white border border-slate-200';
-        break;
-    }
-
-    return base;
-  };
-
+export const Card: React.FC<CardProps> = ({ onPress, variant = 'flat', className = '', children, accessibilityLabel, ...props }) => {
+  const style = `rounded-card p-5 ${styles[variant]} ${className}`;
   if (onPress) {
-    return (
-      <TouchableOpacity
-        onPress={onPress}
-        activeOpacity={0.7}
-        className={`${getCardStyle()} ${className}`}
-      >
-        {children}
-      </TouchableOpacity>
-    );
-  }
-
-  return (
-    <View className={`${getCardStyle()} ${className}`} {...props}>
+    return <PressableScale accessibilityRole="button" accessibilityLabel={accessibilityLabel} onPress={onPress} className={style} scaleTo={0.98}>
       {children}
-    </View>
-  );
+    </PressableScale>;
+  }
+  return <View className={style} {...props}>{children}</View>;
 };

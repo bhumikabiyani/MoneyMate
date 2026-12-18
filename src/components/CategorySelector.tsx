@@ -1,81 +1,39 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, ScrollView } from 'react-native';
+import { View } from 'react-native';
+import Animated, { FadeIn, LinearTransition, useReducedMotion } from 'react-native-reanimated';
+import { Chip } from './ui/Chip';
+import { Text } from './ui/Text';
 import { Category } from '../types';
 
 interface CategorySelectorProps {
-  categories: Category[];
+  categories: Pick<Category, 'id' | 'name' | 'icon'>[];
   selectedId: string;
   onSelect: (id: string) => void;
+  /** Shows a "+ New category" chip at the end of the list. */
   onAddCustomPress?: () => void;
   label?: string;
   error?: string;
+  disabled?: boolean;
 }
 
+/** Category chips that wrap onto as many rows as needed; the selected one fills with primary. */
 export const CategorySelector: React.FC<CategorySelectorProps> = ({
-  categories,
-  selectedId,
-  onSelect,
-  onAddCustomPress,
-  label,
-  error,
+  categories, selectedId, onSelect, onAddCustomPress, label, error, disabled,
 }) => {
+  const reduced = useReducedMotion();
   return (
     <View className="mb-4">
-      {label && (
-        <Text className="text-slate-600 text-xs font-semibold mb-3 uppercase tracking-wider">
-          {label}
-        </Text>
-      )}
-
-      <View className="flex-row flex-wrap justify-between">
-        {categories.map((category) => {
-          const isSelected = category.id === selectedId;
-          return (
-            <TouchableOpacity
-              key={category.id}
-              onPress={() => onSelect(category.id)}
-              activeOpacity={0.7}
-              className={`w-[23%] aspect-square items-center justify-center rounded-2xl mb-3 ${
-                isSelected
-                  ? 'bg-primary-100 border-2 border-primary-500'
-                  : 'bg-slate-100 border-2 border-transparent'
-              }`}
-            >
-              <Text className="text-2xl mb-1">{category.icon}</Text>
-              <Text
-                className={`text-[10px] text-center px-1 font-semibold ${
-                  isSelected ? 'text-primary-700' : 'text-slate-600'
-                }`}
-                numberOfLines={1}
-              >
-                {category.name}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-
-        {onAddCustomPress && (
-          <TouchableOpacity
-            onPress={onAddCustomPress}
-            activeOpacity={0.7}
-            className="w-[23%] aspect-square items-center justify-center rounded-2xl bg-slate-50 border-2 border-dashed border-slate-300 mb-3"
-          >
-            <Text className="text-xl text-slate-500 mb-1">➕</Text>
-            <Text className="text-[10px] text-slate-500 font-semibold">Custom</Text>
-          </TouchableOpacity>
-        )}
-
-        {/* Empty placeholder items to balance grid layout */}
-        {Array.from({ length: (4 - ((categories.length + (onAddCustomPress ? 1 : 0)) % 4)) % 4 }).map((_, index) => (
-          <View key={`empty-${index}`} className="w-[23%] aspect-square mb-3" />
+      {label && <Text variant="overline" tone="muted" className="mb-2">{label}</Text>}
+      <View className="flex-row flex-wrap gap-2">
+        {categories.map((category) => (
+          <Animated.View key={category.id} entering={reduced ? undefined : FadeIn} layout={reduced ? undefined : LinearTransition}>
+            <Chip label={category.name} leading={category.icon} selected={category.id === selectedId} disabled={disabled}
+              accessibilityLabel={`${category.name} category`} onPress={() => onSelect(category.id)} />
+          </Animated.View>
         ))}
+        {onAddCustomPress && <Chip label="+ New category" dashed disabled={disabled} onPress={onAddCustomPress} />}
       </View>
-
-      {error && (
-        <Text className="text-brand-rose text-xs mt-1 font-medium ml-1">
-          {error}
-        </Text>
-      )}
+      {error && <Text variant="caption" tone="owe" accessibilityRole="alert" className="mt-1.5 ml-1">{error}</Text>}
     </View>
   );
 };

@@ -1,7 +1,10 @@
 import React from 'react';
-import { View, Text, TouchableOpacity } from 'react-native';
-import { Card } from './Card';
+import { View } from 'react-native';
+import { CloudOff, RefreshCw } from 'lucide-react-native';
 import { Button } from './Button';
+import { PressableScale } from './ui/PressableScale';
+import { Text } from './ui/Text';
+import { useTheme } from '../theme/ThemeProvider';
 import { describeLoadError } from '../utils/latestLoad';
 
 /**
@@ -14,29 +17,32 @@ export const LoadErrorCard: React.FC<{
   error?: unknown;
   onRetry: () => void;
   className?: string;
-}> = ({ title = "Couldn't load your data", error, onRetry, className = '' }) => (
-  <Card variant="outline" className={`items-center justify-center py-10 bg-white border-slate-200 ${className}`}>
-    <Text className="text-3xl mb-2">⚠️</Text>
-    <Text className="text-slate-700 font-bold text-sm text-center">{title}</Text>
-    <Text className="text-slate-400 text-xs text-center mt-1 px-6 mb-4">{describeLoadError(error)}</Text>
+}> = ({ title = "Couldn't load your data", error, onRetry, className = '' }) => {
+  const { colors } = useTheme();
+  return <View className={`items-center justify-center py-10 px-6 rounded-card bg-surface border border-line ${className}`}>
+    <View className="w-14 h-14 rounded-full bg-owe-soft items-center justify-center mb-3">
+      <CloudOff size={26} color={colors.owe} strokeWidth={1.75} />
+    </View>
+    <Text variant="bodyStrong" className="text-center">{title}</Text>
+    <Text variant="caption" tone="muted" className="text-center mt-1 mb-4">{describeLoadError(error)}</Text>
     <Button title="Retry" variant="outline" size="sm" onPress={onRetry} />
-  </Card>
-);
+  </View>;
+};
 
 /**
  * Shown above content when the latest refresh failed: the figures on screen are
  * the last ones that loaded successfully, which may be out of date.
  */
-export const StaleDataBanner: React.FC<{ onRetry: () => void; className?: string }> = ({
-  onRetry,
-  className = '',
-}) => (
-  <View className={`flex-row items-center justify-between bg-amber-50 border border-amber-200 rounded-2xl p-3 mb-4 ${className}`}>
-    <Text className="text-amber-800 text-[11px] font-semibold flex-1 mr-3">
+export const StaleDataBanner: React.FC<{ onRetry: () => void; className?: string }> = ({ onRetry, className = '' }) => {
+  const { colors } = useTheme();
+  return <View className={`flex-row items-center bg-gold-soft rounded-control pl-3 pr-1 py-1 mb-3 ${className}`}>
+    <Text variant="caption" tone="gold" className="flex-1 mr-2">
       Couldn't refresh. Showing the last loaded figures, which may be out of date.
     </Text>
-    <TouchableOpacity onPress={onRetry}>
-      <Text className="text-amber-700 text-[11px] font-black uppercase">Retry</Text>
-    </TouchableOpacity>
-  </View>
-);
+    <PressableScale accessibilityRole="button" accessibilityLabel="Retry refresh" onPress={onRetry}
+      className="flex-row items-center min-h-[40px] px-3 rounded-xl">
+      <RefreshCw size={14} color={colors.onGoldSoft} strokeWidth={2.2} />
+      <Text variant="label" tone="gold" weight="extrabold" className="ml-1">Retry</Text>
+    </PressableScale>
+  </View>;
+};
