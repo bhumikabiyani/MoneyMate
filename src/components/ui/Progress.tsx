@@ -9,7 +9,7 @@ import { motion } from '../../theme/tokens';
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
 
 /** A thin bar that grows to `value` (0–1). Put the figure next to it: the bar itself is decorative. */
-export function ProgressBar({ value, color = 'primary' }: { value: number; color?: 'primary' | 'gold' | 'owe' }) {
+export function ProgressBar({ value, color = 'primary', onHero = false }: { value: number; color?: 'primary' | 'aqua' | 'gold' | 'owe'; onHero?: boolean }) {
   const { colors } = useTheme();
   const reduced = useReducedMotion();
   const filled = useSharedValue(reduced ? clamp(value) : 0);
@@ -17,7 +17,7 @@ export function ProgressBar({ value, color = 'primary' }: { value: number; color
     filled.value = reduced ? clamp(value) : withTiming(clamp(value), { duration: motion.progress });
   }, [value, reduced, filled]);
   const bar = useAnimatedStyle(() => ({ width: `${filled.value * 100}%` }));
-  return <View accessible={false} className="h-2 rounded-full bg-raised overflow-hidden">
+  return <View accessible={false} className={`h-2 rounded-full overflow-hidden ${onHero ? 'bg-hero-track' : 'bg-raised'}`}>
     <Animated.View style={[{ height: 8, borderRadius: 4, backgroundColor: colors[color] }, bar]} />
   </View>;
 }

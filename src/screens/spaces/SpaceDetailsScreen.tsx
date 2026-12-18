@@ -11,6 +11,7 @@ import { Icon } from '../../components/ui/Icon';
 import { ListRow, Tile } from '../../components/ui/ListRow';
 import { MoneyText } from '../../components/ui/MoneyText';
 import { PressableScale } from '../../components/ui/PressableScale';
+import { SavedToast } from '../../components/ui/SavedToast';
 import { Segmented } from '../../components/ui/Segmented';
 import { Text } from '../../components/ui/Text';
 import { useTheme } from '../../theme/ThemeProvider';
@@ -42,6 +43,7 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
   const [tab, setTab] = useState<Tab>('activity');
   const [opened, setOpened] = useState<SpaceTransaction | null>(null);
   const [options, setOptions] = useState(false);
+  const [saved, setSaved] = useState<{ id: number; message: string } | null>(null);
   type Form = 'expense' | 'settlement' | EditableExpense | null;
   const [form, setFormState] = useState<Form>(null);
   const editor = useMemo(createExpenseEditorIntent, []);
@@ -146,6 +148,10 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
       if (isCurrentAccount()) setRecheck((value) => value + 1);
     }
   }
+
+  const confirmSaved = (message: string) => {
+    if (isCurrentAccount()) setSaved((previous) => ({ id: (previous?.id ?? 0) + 1, message }));
+  };
 
   // Unlike apply(), this leaves the expense form open and lets it show the error.
   const createCategory = (name: string, icon: string) =>
@@ -301,10 +307,12 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
         baseline={typeof form === 'object' ? form : undefined} personalOwner={space.type === 'personal' ? accountId : undefined}
         categories={categories} people={people} newCategory={{ spaceName: space.name, create: createCategory }}
         onSave={(fields) => apply('expense', (transport) =>
-          typeof form === 'object' ? transport.editExpense(destination, form, fields) : transport.createExpense(destination, fields))} />}
+          typeof form === 'object' ? transport.editExpense(destination, form, fields) : transport.createExpense(destination, fields))
+          .then(() => confirmSaved(typeof form === 'object' ? 'Changes saved' : `${formatMoney(fields.p_amount)} added to ${space.name}`))} />}
     {hasWriteAccess && details && form === 'settlement' && <SettlementForm disabled={!enabled} writing={writing} onClose={closeForm}
       people={people} accountId={accountId} debts={ledger?.debts} onSave={(fields) => apply('settlement', (transport) =>
-        transport.createSettlement(destination, fields))} />}
+        transport.createSettlement(destination, fields)).then(() => confirmSaved(`${formatMoney(fields.p_amount)} settled`))} />}
+    {saved && <SavedToast key={saved.id} message={saved.message} bottom={insets.bottom + 88} onDone={() => setSaved(null)} />}
   </View>;
 }
 

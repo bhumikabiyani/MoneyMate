@@ -9,8 +9,10 @@ import { Icon } from '../components/ui/Icon';
 import { ListRow } from '../components/ui/ListRow';
 import { MoneyText } from '../components/ui/MoneyText';
 import { PressableScale } from '../components/ui/PressableScale';
+import { ProgressBar } from '../components/ui/Progress';
 import { Text } from '../components/ui/Text';
 import type { SpaceShortcut } from '../navigation/types';
+import { paise, rupees } from '../services/money';
 import { dashboardSummary } from '../services/spaceCalculations';
 import type { ScreenReads } from '../services/screenData';
 import type { Space } from '../services/spaces';
@@ -37,6 +39,15 @@ export function DashboardScreen({ target, openSpace, openAccount, joinSpace, set
   const request = useSpaceRead(`dashboard:${year}:${month}`, fetchDashboard, financialRevision('dashboard'));
   const fixtureSummary = useMemo(() => !reads && index ? dashboardSummary(index, new Date(year, month, 1)) : null, [index, month, reads, year]);
   const summary = reads ? request.data : fixtureSummary;
+  // Optional: Home never waits for budgets, and leaves the bar out if there are none or they can't be read.
+  const fetchBudgets = useCallback((reader: ScreenReads, id: string) => reader.budgets(id, year, month), [year, month]);
+  const budgetRead = useSpaceRead(`budgets:${year}:${month}`, fetchBudgets, financialRevision('budgets')).data;
+  const budget = useMemo(() => {
+    if (!budgetRead?.budgets.length) return null;
+    const limit = rupees(budgetRead.budgets.reduce((sum, row) => sum + paise(row.monthly_limit), 0n));
+    const spent = rupees(budgetRead.budgets.reduce((sum, row) => sum + paise(budgetRead.spend.get(row.category_id) ?? 0), 0n));
+    return limit > 0 ? { limit, spent } : null;
+  }, [budgetRead]);
   const spaces = useMemo(() => ({
     active: index?.data.spaces.filter((space) => !space.is_archived) ?? [],
     archived: index?.data.spaces.filter((space) => space.is_archived) ?? [],
@@ -84,6 +95,12 @@ export function DashboardScreen({ target, openSpace, openAccount, joinSpace, set
             <View className="absolute -right-7 -top-7 w-[120px] h-[120px] rounded-full bg-gold opacity-[0.16]" />
             <Text variant="label" tone="heroMuted">Spent this month · all spaces</Text>
             <MoneyText amount={summary.spend} variant="amount" tone="hero" className="mt-2" />
+            {budget && <View className="mt-4" accessible accessibilityLabel={`Budgets: ${formatMoney(budget.spent)} of ${formatMoney(budget.limit)} used`}>
+              <ProgressBar onHero value={budget.spent / budget.limit} color={budget.spent > budget.limit ? 'gold' : 'aqua'} />
+              <Text variant="caption" tone="heroMuted" numeric className="mt-1.5">
+                {budget.spent > budget.limit ? `Budgets over by ${formatMoney(rupees(paise(budget.spent) - paise(budget.limit)))}`
+                  : `${formatMoney(rupees(paise(budget.limit) - paise(budget.spent)))} left of ${formatMoney(budget.limit)} budgeted`}</Text>
+            </View>}
             {summary.saved > 0 && <View className="flex-row items-center mt-3">
               <PiggyBank size={16} color={colors.gold} strokeWidth={2} />
               <Text variant="label" className="ml-2" style={{ color: colors.gold }}>{formatMoney(summary.saved)} saved instead</Text>
