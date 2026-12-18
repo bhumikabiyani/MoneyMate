@@ -5,24 +5,21 @@ import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTimin
 import { motion } from '../../theme/tokens';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
-// Register className for the animated wrapper; styles stay static arrays (function
-// styles on Pressable are dropped on device, see commit 1f97cbb).
-cssInterop(AnimatedPressable, { className: 'style' });
+
+type Props = PressableProps & { className?: string; style?: StyleProp<ViewStyle>; scaleTo?: number };
 
 /**
  * A Pressable that settles to 97% while held: the app's one press feedback.
  * With Reduce Motion on it dims slightly instead of moving.
  */
-export function PressableScale({ style, className, disabled, onPressIn, onPressOut, scaleTo = motion.press.scale, ...props }: PressableProps & {
-  className?: string; style?: StyleProp<ViewStyle>; scaleTo?: number;
-}) {
+export function PressableScale({ style, disabled, onPressIn, onPressOut, scaleTo = motion.press.scale, ...props }: Props) {
   const reduced = useReducedMotion();
   const pressed = useSharedValue(0);
   const animated = useAnimatedStyle(() => reduced
     ? { opacity: 1 - pressed.value * 0.25 }
     : { transform: [{ scale: 1 - pressed.value * (1 - scaleTo) }] });
 
-  return <AnimatedPressable {...props} disabled={disabled} className={className} style={[style, animated]}
+  return <AnimatedPressable {...props} disabled={disabled} style={[style, animated]}
     onPressIn={(event) => {
       pressed.value = withTiming(1, { duration: motion.press.duration });
       onPressIn?.(event);
@@ -32,3 +29,8 @@ export function PressableScale({ style, className, disabled, onPressIn, onPressO
       onPressOut?.(event);
     }} />;
 }
+
+// className becomes a plain `style` prop here, before the animated style is added.
+// Registering the animated component itself drops the class styles on device.
+// Styles stay static arrays (function styles are dropped too, see commit 1f97cbb).
+cssInterop(PressableScale, { className: 'style' });
