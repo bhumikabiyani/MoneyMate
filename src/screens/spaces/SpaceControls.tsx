@@ -17,8 +17,10 @@ const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR
 export const formatTransactionDate = (date: string) => transactionDate.format(new Date(date));
 const transactionDate = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 
-export function SpaceLoadContent({ children, title, readView, retryRead }: {
+export function SpaceLoadContent({ children, title, readView, retryRead, held }: {
   children: ReactNode; title: string; readView?: LoadView<unknown> | null; retryRead?(): void;
+  /** Previous figures for the same view, shown while newer ones load. */
+  held?: unknown;
 }) {
   const { index, view, pending, refresh } = useSpaces();
   const { colors } = useTheme();
@@ -28,7 +30,7 @@ export function SpaceLoadContent({ children, title, readView, retryRead }: {
     const error = view.kind === 'error' ? view.error : view.staleError;
     return <View className="px-5 pt-4"><LoadErrorCard title={title} error={error} onRetry={retry} /></View>;
   }
-  if (readView?.kind === 'loading') return <View className="flex-1 justify-center"><ActivityIndicator size="large" color={colors.primary} /></View>;
+  if (readView?.kind === 'loading' && held == null) return <View className="flex-1 justify-center"><ActivityIndicator size="large" color={colors.primary} /></View>;
   if (readView?.kind === 'error' || (readView?.kind === 'content' && readView.staleError instanceof SpaceAccessError)) {
     const error = readView.kind === 'error' ? readView.error : readView.staleError;
     return <View className="px-5 pt-4"><LoadErrorCard title={title} error={error} onRetry={retryRead ?? retry} /></View>;

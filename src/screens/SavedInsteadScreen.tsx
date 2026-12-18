@@ -26,7 +26,7 @@ export function SavedInsteadScreen({ addShortcut, onShortcut }: { addShortcut?: 
   const { accountId, index, canWriteFinancial, writeFinancial, writing, financialRevision } = useSpaces();
   const fetchSavings = useCallback((reads: ScreenReads, id: string) => reads.savings(id), []);
   const request = useSpaceRead('savings', fetchSavings, financialRevision('savings'));
-  const { savings: savingsList, categories } = request.data ?? { savings: [], categories: [] };
+  const { savings: savingsList, categories } = request.data ?? request.held ?? { savings: [], categories: [] };
   const canSave = canWriteFinancial && request.view?.kind === 'content' && !request.view.staleError;
   const month = useMemo(() => {
     const now = new Date();
@@ -84,7 +84,7 @@ export function SavedInsteadScreen({ addShortcut, onShortcut }: { addShortcut?: 
   const iconOf = (id: string) => categories.find((category) => category.id === id)?.icon ?? '🛍️';
 
   return <View className="flex-1 bg-canvas">
-    <SpaceLoadContent title="Couldn't load your savings" readView={request.view} retryRead={() => void request.load(true)}>
+    <SpaceLoadContent title="Couldn't load your savings" readView={request.view} held={request.held} retryRead={() => void request.load(true)}>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 4, paddingBottom: 40 }}>
         <View className="rounded-card bg-gold-soft p-5 mb-5">
           <Text variant="label" tone="gold">Saved instead this month</Text>

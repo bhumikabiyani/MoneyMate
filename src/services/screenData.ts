@@ -8,6 +8,7 @@ import { analyticsSummary, indexSpaceData, spendByCategory, type SpaceHistoryFil
 import type { Membership, SpaceProfile, SpaceSnapshot } from './spaces';
 
 type ReadDatabase = ReturnType<typeof createReadDatabase>;
+type Tables = Parameters<Parameters<ReadDatabase['withAccess']>[2]>[0];
 const startHistory: HistoryCursor = { expenses: 0, settlements: 0 };
 
 function emptySnapshot(accountId: string): SpaceSnapshot {
@@ -22,6 +23,12 @@ function bySpace<T extends { space_id: string }>(rows: T[]) {
     else groups.set(row.space_id, [row]);
   }
   return groups;
+}
+
+/** Members with their profiles, so callers can load this next to reads that don't need it. */
+async function membersWithProfiles(db: { memberships: Tables['memberships']; profiles: Tables['profiles'] }, ids: string[]) {
+  const memberships = await db.memberships(ids);
+  return { memberships, profiles: await db.profiles(memberships.map((member) => member.user_id)) };
 }
 
 function balanceMembers(members: Membership[], profiles: SpaceProfile[]) {
@@ -58,8 +65,7 @@ export function createScreenReads(database: ReadDatabase) {
     workspace(accountId: string) {
       return database.withAccess(accountId, null, async (db, spaces): Promise<SpaceSnapshot> => {
         const ids = spaces.map((space) => space.id);
-        const [memberships, categories] = await Promise.all([db.memberships(ids), db.categories(ids)]);
-        const profiles = await db.profiles(memberships.map((member) => member.user_id));
+        const [{ memberships, profiles }, categories] = await Promise.all([membersWithProfiles(db, ids), db.categories(ids)]);
         return { ...emptySnapshot(accountId), spaces, memberships, categories, profiles };
       });
     },
@@ -99,11 +105,10 @@ export function createScreenReads(database: ReadDatabase) {
       return database.withAccess(accountId, spaceId, async (db, [space]) => {
         const ids = [space.id];
         const sharedIds = space.type === 'shared' ? ids : [];
-        const [memberships, categories, expenses, splits, settlements, history] = await Promise.all([
-          db.memberships(ids), db.categories(ids), db.ledgerExpenses(sharedIds), db.ledgerSplits(sharedIds),
+        const [{ memberships, profiles }, categories, expenses, splits, settlements, history] = await Promise.all([
+          membersWithProfiles(db, ids), db.categories(ids), db.ledgerExpenses(sharedIds), db.ledgerSplits(sharedIds),
           db.ledgerSettlements(sharedIds), db.history(ids, noHistoryFilters, startHistory),
         ]);
-        const profiles = await db.profiles(memberships.map((member) => member.user_id));
         const { balances, debts } = computeGroupBalances(balanceMembers(memberships, profiles), expenses, settlements, splits);
         return { space, memberships, categories, profiles, balances, debts, splits, history };
       });

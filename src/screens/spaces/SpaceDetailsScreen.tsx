@@ -90,7 +90,7 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
     if (!reads) throw new Error('Activity reads are unavailable.');
     return reads.history(accountId, spaceId, emptyHistoryFilters, cursor);
   });
-  const history = reads ? pager.rows ?? [] : fixtureHistory;
+  const history = reads ? pager.rows ?? request.held?.history.rows ?? [] : fixtureHistory;
   const profiles = useMemo(() => new Map(details?.profiles.map((profile) => [profile.id, profile])), [details]);
   const myShares = useMemo(() => new Map(details?.splits.filter((split) => split.user_id === accountId)
     .map((split) => [split.expense_id, split.amount_owed])), [details, accountId]);
@@ -214,7 +214,7 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
       </View>
     </View>
 
-    <SpaceLoadContent title="Couldn't load this space" readView={request.view} retryRead={() => void request.load(true)}>
+    <SpaceLoadContent title="Couldn't load this space" readView={request.view} held={request.held} retryRead={() => void request.load(true)}>
       <FlatList data={tab === 'activity' ? history : []} keyExtractor={({ kind, row }) => `${kind}:${row.id}`}
         className="flex-1" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 4, paddingBottom: 110 + insets.bottom }}
         initialNumToRender={12} maxToRenderPerBatch={12} windowSize={7} showsVerticalScrollIndicator={false}

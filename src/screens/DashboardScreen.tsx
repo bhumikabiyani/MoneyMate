@@ -11,6 +11,7 @@ import { MoneyText } from '../components/ui/MoneyText';
 import { PressableScale } from '../components/ui/PressableScale';
 import { ProgressBar } from '../components/ui/Progress';
 import { Text } from '../components/ui/Text';
+import { useLaunchReady } from '../navigation/LaunchScreen';
 import type { SpaceShortcut } from '../navigation/types';
 import { paise, rupees } from '../services/money';
 import { dashboardSummary } from '../services/spaceCalculations';
@@ -28,7 +29,7 @@ export function DashboardScreen({ target, openSpace, openAccount, joinSpace, set
   target?: { spaceId: string | null; shortcut?: 'add-expense' | 'saved'; isCurrent(): boolean; dismiss(): void; opened(): void };
   openSpace(id: string, shortcut?: SpaceShortcut): void; openAccount(): void; joinSpace(): void; settleUp?: () => void; logSaving(): void;
 }) {
-  const { accountId, adapter, index, canWrite, refresh, refreshing, mutate, reads, financialRevision, pending, isCurrentSnapshot } = useSpaces();
+  const { accountId, adapter, index, canWrite, refresh, refreshing, mutate, reads, financialRevision, pending, isCurrentSnapshot, view } = useSpaces();
   const { colors } = useTheme();
   const [creating, setCreating] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
@@ -38,10 +39,13 @@ export function DashboardScreen({ target, openSpace, openAccount, joinSpace, set
   const fetchDashboard = useCallback((reader: ScreenReads, id: string) => reader.dashboard(id, year, month), [year, month]);
   const request = useSpaceRead(`dashboard:${year}:${month}`, fetchDashboard, financialRevision('dashboard'));
   const fixtureSummary = useMemo(() => !reads && index ? dashboardSummary(index, new Date(year, month, 1)) : null, [index, month, reads, year]);
-  const summary = reads ? request.data : fixtureSummary;
+  // Content or an error: either way there is something to show.
+  useLaunchReady(index ? !reads || (request.view !== null && request.view.kind !== 'loading') : view.kind !== 'loading' && !pending);
+  const summary = reads ? request.data ?? request.held : fixtureSummary;
   // Optional: Home never waits for budgets, and leaves the bar out if there are none or they can't be read.
   const fetchBudgets = useCallback((reader: ScreenReads, id: string) => reader.budgets(id, year, month), [year, month]);
-  const budgetRead = useSpaceRead(`budgets:${year}:${month}`, fetchBudgets, financialRevision('budgets')).data;
+  const budgetRequest = useSpaceRead(`budgets:${year}:${month}`, fetchBudgets, financialRevision('budgets'));
+  const budgetRead = budgetRequest.data ?? budgetRequest.held;
   const budget = useMemo(() => {
     if (!budgetRead?.budgets.length) return null;
     const limit = rupees(budgetRead.budgets.reduce((sum, row) => sum + paise(row.monthly_limit), 0n));
@@ -79,14 +83,14 @@ export function DashboardScreen({ target, openSpace, openAccount, joinSpace, set
     <View className="flex-row items-center justify-between px-5 pt-3 pb-2">
       <View className="flex-1 mr-3">
         <Text variant="overline" tone="muted">{now.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}</Text>
-        <Text variant="title" accessibilityRole="header" numberOfLines={1}>{name ? `Hi, ${name}` : 'Hi there'}</Text>
+        <Text variant="title" accessibilityRole="header" numberOfLines={1}>{name ? `Hi, ${name}` : index ? 'Hi there' : ' '}</Text>
       </View>
       <PressableScale accessibilityRole="button" accessibilityLabel="Account" onPress={openAccount} hitSlop={4}
         className="w-11 h-11 rounded-full bg-raised border-2 border-aqua items-center justify-center">
-        <Text variant="bodyStrong" weight="extrabold">{(name ?? '?').charAt(0).toUpperCase()}</Text>
+        <Text variant="bodyStrong" weight="extrabold">{(name ?? (index ? '?' : ' ')).charAt(0).toUpperCase()}</Text>
       </PressableScale>
     </View>
-    <SpaceLoadContent title="Couldn't load your spaces" readView={request.view} retryRead={() => void request.load(true)}>
+    <SpaceLoadContent title="Couldn't load your spaces" readView={request.view} held={request.held} retryRead={() => void request.load(true)}>
       <ScrollView className="flex-1" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 40 }}
         showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} colors={[colors.primary]}
           tintColor={colors.primary} onRefresh={() => void refresh({ force: true, refreshing: true })} />}>

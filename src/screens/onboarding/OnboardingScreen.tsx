@@ -13,6 +13,7 @@ import {
 } from '../../components/onboarding/OnboardingControls';
 import { useAuth } from '../../hooks/useAuth';
 import { useOnboarding } from '../../hooks/useOnboarding';
+import { useLaunchReady } from '../../navigation/LaunchScreen';
 import { useInviteIntent } from '../../navigation/InviteIntentProvider';
 import { presetAvatars, usageChoices, type PresetAvatar } from '../../services/onboarding';
 import type { OnboardingState, createOnboardingFlow } from '../../services/onboardingFlow';
@@ -124,6 +125,8 @@ export function OnboardingScreen() {
 function AccountOnboarding({ accountId, signOut }: { accountId: string; signOut(): void }) {
   const { colors } = useTheme();
   const { state, flow, notificationAccessAvailable } = useOnboarding(accountId);
+  // When setup is done, Home decides when the launch screen lifts.
+  useLaunchReady(state.status === 'setup' || state.status === 'profileError');
   const { pending, queue } = useInviteIntent(accountId);
   const [enterCode, setEnterCode] = useState(false);
   const [pushTarget, setPushTarget] = useState<PushTarget | null>(null);

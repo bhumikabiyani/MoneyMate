@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { ScrollView, View } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
 import { ChartNoAxesColumn } from 'lucide-react-native';
 import { Button } from '../components/Button';
 import { DatePicker } from '../components/DatePicker';
@@ -37,10 +38,12 @@ export const AnalyticsScreen: React.FC = () => {
     [filterType, customStart, customEnd, year, month]);
   const fetchAnalytics = useCallback((reader: ScreenReads, id: string) => reader.analytics(id, scope, range, prevRange, oneColor),
     [scope, range, prevRange]);
-  const request = useSpaceRead(JSON.stringify(['analytics', scope, range, prevRange]), fetchAnalytics, financialRevision('analytics', scope));
+  // Opening a space changes the scope under this tab too. Don't load that until the tab is on screen.
+  const visible = useIsFocused();
+  const request = useSpaceRead(visible || scope === null ? JSON.stringify(['analytics', scope, range, prevRange]) : null, fetchAnalytics, financialRevision('analytics', scope));
   const fixtureSummary = useMemo(() => !reads && index ? analyticsSummary(index, scope, range, prevRange, oneColor) : null,
     [reads, index, scope, range, prevRange]);
-  const summary = reads ? request.data : fixtureSummary;
+  const summary = reads ? request.data ?? request.held : fixtureSummary;
   const total = summary?.totalSpend ?? 0;
   const previous = summary?.prevMonthSpend ?? 0;
   const categories = summary?.chartData ?? [];
@@ -61,7 +64,7 @@ export const AnalyticsScreen: React.FC = () => {
       <Chip label="Last month" selected={filterType === 'last_month'} onPress={() => setFilterType('last_month')} />
       <Chip label={custom ? customLabel : 'Choose dates'} selected={custom} onPress={() => setChoosingDates(true)} />
     </View>
-    <SpaceLoadContent title="Couldn't load your spending" readView={request.view} retryRead={() => void request.load(true)}>
+    <SpaceLoadContent title="Couldn't load your spending" readView={request.view} held={request.held} retryRead={() => void request.load(true)}>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 40 }}>
         {categories.length === 0
           ? <EmptyState icon={<Icon icon={ChartNoAxesColumn} size={28} color="primary" />} title="Nothing spent in this period"

@@ -1,5 +1,4 @@
-import React, { useEffect, useMemo } from 'react';
-import { View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import * as SplashScreen from 'expo-splash-screen';
 import { DarkTheme, DefaultTheme, NavigationContainer, type Theme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -10,11 +9,12 @@ import { SignInScreen } from '../screens/auth/SignInScreen';
 import { InviteIntentProvider } from './InviteIntentProvider';
 import { OnboardingScreen } from '../screens/onboarding/OnboardingScreen';
 import { AppLinkListener } from './AppLinks';
+import { LaunchContext, LaunchScreen } from './LaunchScreen';
 import { useTheme } from '../theme/ThemeProvider';
 
 /*
  * Navigation is gated on the Supabase Auth session (issue #8):
- * - restoring: nothing is rendered and the native splash stays up, so a
+ * - restoring: only the launch screen (a copy of the native splash) shows, so a
  *   signed-in user never sees the sign-in screen flash;
  * - signed out: only the sign-in screens exist;
  * - signed in: only authenticated screens exist, keyed by user id so an account
@@ -39,14 +39,18 @@ const Root = () => {
   // by the auth service (bindAccount), not here: a render can never re-enable
   // capture for an account that is signing out.
 
+  // The launch screen stays until the signed-in app has its first real screen.
+  const key = navigationKeyFor(state);
+  const [readyKey, setReadyKey] = useState<string | null>(null);
+  const ready = useCallback(() => setReadyKey(key), [key]);
+  const launching = route === 'restoring' || (route === 'signedIn' && readyKey !== key);
   useEffect(() => {
-    if (route !== 'restoring') SplashScreen.hideAsync().catch(() => undefined);
-  }, [route]);
+    if (route === 'signedOut') setReadyKey(null);
+    if (!launching) SplashScreen.hideAsync().catch(() => undefined);
+  }, [route, launching]);
 
-  if (route === 'restoring') return <View style={{ flex: 1, backgroundColor: colors.canvas }} />;
-
-  return (
-    <NavigationContainer key={navigationKeyFor(state)} theme={navigationTheme}>
+  return <LaunchContext.Provider value={ready}>
+    {route !== 'restoring' && <NavigationContainer key={key} theme={navigationTheme}>
       {route === 'signedIn' ? (
         <AccountStack.Navigator screenOptions={{ headerShown: false }}>
           <AccountStack.Screen name="AccountHome" component={OnboardingScreen} />
@@ -56,8 +60,9 @@ const Root = () => {
           <AuthStack.Screen name="SignIn" component={SignInScreen} />
         </AuthStack.Navigator>
       )}
-    </NavigationContainer>
-  );
+    </NavigationContainer>}
+    {launching && <LaunchScreen onTimeout={ready} />}
+  </LaunchContext.Provider>;
 };
 
 export function AppNavigator() {

@@ -30,11 +30,12 @@ export const BudgetsScreen: React.FC = () => {
   const fetchBudgets = useCallback((reader: ScreenReads, id: string) => reader.budgets(id, year, month), [year, month]);
   const request = useSpaceRead(`budgets:${year}:${month}`, fetchBudgets, financialRevision('budgets'));
   const canSave = reads ? canWriteFinancial && request.view?.kind === 'content' && !request.view.staleError : canWrite;
-  const budgetsList = (reads ? request.data?.budgets : index?.data.budgets) ?? [];
-  const categories = (reads ? request.data?.categories : index?.data.categories) ?? [];
+  const shown = request.data ?? request.held;
+  const budgetsList = (reads ? shown?.budgets : index?.data.budgets) ?? [];
+  const categories = (reads ? shown?.categories : index?.data.categories) ?? [];
   const fixtureSpend = useMemo(() => !reads && index ? spendByCategory(index, null, monthRange(year, month)) : new Map<string, number>(),
     [reads, index, year, month]);
-  const categorySpendMap = reads ? request.data?.spend : fixtureSpend;
+  const categorySpendMap = reads ? shown?.spend : fixtureSpend;
 
   const [modalVisible, setModalVisible] = useState(false);
   const [selectedCatId, setSelectedCatId] = useState('');
@@ -80,7 +81,7 @@ export const BudgetsScreen: React.FC = () => {
   const firstUnbudgeted = choices.find((category) => !budgetsList.some((budget) => budget.category_id === category.id));
 
   return <View className="flex-1 bg-canvas">
-    <SpaceLoadContent title="Couldn't load your budgets" readView={request.view} retryRead={() => void request.load(true)}>
+    <SpaceLoadContent title="Couldn't load your budgets" readView={request.view} held={request.held} retryRead={() => void request.load(true)}>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 4, paddingBottom: 40 }}>
         {rows.length === 0
           ? <EmptyState icon={<Icon icon={Target} size={28} color="primary" />} title="Set your first budget"

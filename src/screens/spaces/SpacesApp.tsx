@@ -18,6 +18,7 @@ import { authenticatedScreenReads } from '../../services/screenData';
 import { createRemoteSpaces } from '../../services/remoteSpaces';
 import { createRemoteMembers } from '../../services/remoteMembers';
 import { InboxScreen } from '../InboxScreen';
+import { useLaunchReady } from '../../navigation/LaunchScreen';
 import { useInboxCount } from './useInboxCount';
 import { AccountScreen } from '../AccountScreen';
 import { createInboxSubmissions } from '../../services/inboxSubmissions';
@@ -58,6 +59,8 @@ export function SpacesApp({ accountId, target }: { accountId: string; target: Pu
   const memberAdapter = useMemo(() => supabase ? createRemoteMembers(supabase, isCurrentAccount) : undefined, [isCurrentAccount]);
   const { colors, scheme } = useTheme();
   const reduced = useReducedMotion();
+  const available = !!adapter && !!reads && !!writer && !!inbox;
+  useLaunchReady(!available);
   if (!adapter || !reads || !writer || !inbox || !isCurrentAccount()) return <AccountScreen onClose={() => undefined} />;
 
   return <SpaceWorkspaceProvider key={accountId} accountId={accountId} adapter={adapter} reads={reads} writer={writer}

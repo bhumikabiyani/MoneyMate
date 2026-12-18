@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, RefreshControl, View } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
 import { ReceiptText, Search, SearchX, Share2, SlidersHorizontal } from 'lucide-react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
@@ -50,18 +51,20 @@ export function HistoryScreen() {
   const filterKey = JSON.stringify(['history', scope, applied]);
   const currentFilter = useRef(filterKey);
   currentFilter.current = filterKey;
-  const request = useSpaceRead(filterKey, fetchHistory, financialRevision('history', scope));
+  // Opening a space changes the scope under this tab too. Don't load that until the tab is on screen.
+  const visible = useIsFocused();
+  const request = useSpaceRead(visible || scope === null ? filterKey : null, fetchHistory, financialRevision('history', scope));
   const pager = useHistoryPages(request.data ?? undefined, request.key, (cursor) => {
     if (!reads) throw new Error('History reads are unavailable.');
     return reads.history(accountId, scope, applied, cursor);
   });
   const fixtureRows = useMemo(() => !reads && index ? spaceHistory(index, scope, applied) : [], [reads, index, scope, applied]);
-  const rows = reads ? pager.rows ?? [] : fixtureRows;
+  const rows = reads ? pager.rows ?? request.held?.rows ?? [] : fixtureRows;
   const memberName = (id: string) => {
     const profile = index?.profiles.get(id);
     return id === accountId ? 'You' : profile?.deleted_at ? 'Deleted user' : profile?.display_name ?? 'Unknown member';
   };
-  const hasSavings = reads ? !!request.data?.hasSavings : scope === null && !hasFilters && !!index?.data.savings.length;
+  const hasSavings = reads ? !!(request.data ?? request.held)?.hasSavings : scope === null && !hasFilters && !!index?.data.savings.length;
   const canShare = canExport && (!reads || (request.view?.kind === 'content' && !request.view.staleError));
 
   async function exportCsv(includeSavings: boolean) {
@@ -134,7 +137,7 @@ export function HistoryScreen() {
       </PressableScale>
     </View>
     <SpaceSwitcher onSwitch={() => setFilters((previous) => ({ ...previous, categoryId: '', payerId: '' }))} />
-    <SpaceLoadContent title="Couldn't load your activity" readView={request.view} retryRead={() => void request.load(true)}>
+    <SpaceLoadContent title="Couldn't load your activity" readView={request.view} held={request.held} retryRead={() => void request.load(true)}>
       <FlatList data={rows} keyExtractor={({ kind, row }) => `${kind}:${row.id}`} className="flex-1"
         contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 4, paddingBottom: 40 }} showsVerticalScrollIndicator={false}
         initialNumToRender={12} maxToRenderPerBatch={12} windowSize={7} keyboardShouldPersistTaps="handled"
