@@ -1,35 +1,47 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshControl, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { RefreshControl, ScrollView, View } from 'react-native';
+import Animated, { FadeInDown } from 'react-native-reanimated';
+import { ArrowDownLeft, ArrowUpRight, ChevronDown, ChevronUp, HandCoins, PiggyBank, UserPlus, type LucideIcon } from 'lucide-react-native';
 import { Button } from '../components/Button';
 import { Card } from '../components/Card';
+import { EmptyState } from '../components/ui/EmptyState';
+import { Icon } from '../components/ui/Icon';
+import { ListRow } from '../components/ui/ListRow';
+import { MoneyText } from '../components/ui/MoneyText';
+import { PressableScale } from '../components/ui/PressableScale';
+import { Text } from '../components/ui/Text';
+import type { SpaceShortcut } from '../navigation/types';
 import { dashboardSummary } from '../services/spaceCalculations';
-import { spaceKindLabels, type Space } from '../services/spaces';
-import { SpaceEditor, SpaceLoadContent, SpaceSwitcher, formatMoney } from './spaces/SpaceControls';
-import { SpaceDetailsScreen } from './spaces/SpaceDetailsScreen';
+import type { ScreenReads } from '../services/screenData';
+import type { Space } from '../services/spaces';
+import { useTheme } from '../theme/ThemeProvider';
+import { motion, type Palette } from '../theme/tokens';
+import { SpaceEditor, SpaceLoadContent, formatMoney } from './spaces/SpaceControls';
+import { SpaceTile, spaceSubtitle } from './spaces/spaceDisplay';
 import { useSpaces } from './spaces/SpaceWorkspace';
 import { useSpaceRead } from './spaces/useSpaceRead';
-import type { ScreenReads } from '../services/screenData';
 
-export function DashboardScreen({ target }: {
+/** Home: this month's spending, what you get back or owe, and your spaces. */
+export function DashboardScreen({ target, openSpace, openAccount, joinSpace, settleUp, logSaving }: {
   target?: { spaceId: string | null; shortcut?: 'add-expense' | 'saved'; isCurrent(): boolean; dismiss(): void; opened(): void };
-} = {}) {
-  const { accountId, adapter, index, canWrite, refresh, refreshing, scope, select, mutate, reads, financialRevision, pending, isCurrentSnapshot } = useSpaces();
+  openSpace(id: string, shortcut?: SpaceShortcut): void; openAccount(): void; joinSpace(): void; settleUp?: () => void; logSaving(): void;
+}) {
+  const { accountId, adapter, index, canWrite, refresh, refreshing, mutate, reads, financialRevision, pending, isCurrentSnapshot } = useSpaces();
+  const { colors } = useTheme();
   const [creating, setCreating] = useState(false);
-  const [details, setDetails] = useState(false);
-  const [addShortcut, setAddShortcut] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const now = new Date();
   const month = now.getMonth();
   const year = now.getFullYear();
-  const showingDetails = details && scope !== null;
   const fetchDashboard = useCallback((reader: ScreenReads, id: string) => reader.dashboard(id, year, month), [year, month]);
-  const request = useSpaceRead(showingDetails ? null : `dashboard:${year}:${month}`, fetchDashboard, financialRevision('dashboard'));
+  const request = useSpaceRead(`dashboard:${year}:${month}`, fetchDashboard, financialRevision('dashboard'));
   const fixtureSummary = useMemo(() => !reads && index ? dashboardSummary(index, new Date(year, month, 1)) : null, [index, month, reads, year]);
   const summary = reads ? request.data : fixtureSummary;
   const spaces = useMemo(() => ({
     active: index?.data.spaces.filter((space) => !space.is_archived) ?? [],
     archived: index?.data.spaces.filter((space) => space.is_archived) ?? [],
   }), [index]);
+  const name = index?.profiles.get(accountId)?.display_name?.trim().split(/\s+/)[0];
 
   useEffect(() => {
     if (!target || !target.isCurrent() || !index || pending || !isCurrentSnapshot()) return;
@@ -42,91 +54,106 @@ export function DashboardScreen({ target }: {
       target.dismiss();
       return;
     }
-    select(id);
-    setDetails(true);
-    setAddShortcut(target.shortcut === 'add-expense' ? id : null);
+    openSpace(id, target.shortcut === 'add-expense' ? 'expense' : undefined);
     target.opened();
-  }, [target, index, pending, isCurrentSnapshot, select]);
+  }, [target, index, pending, isCurrentSnapshot, openSpace]);
 
-  function openSpace(space: Space) {
-    setAddShortcut(null);
-    select(space.id);
-    setDetails(true);
-  }
+  const row = (space: Space, position: number) => <Animated.View key={space.id}
+    entering={FadeInDown.duration(motion.fade).delay(Math.min(position, motion.staggerMax) * motion.stagger)}>
+    <SpaceRow space={space} divider={position > 0} net={space.is_archived ? undefined : summary?.balances.get(space.id)}
+      members={index?.members.get(space.id)?.filter((member) => member.status === 'active').length} onPress={() => openSpace(space.id)} />
+  </Animated.View>;
 
-  return <View className="flex-1 bg-slate-50">
-    <View className="pt-4 pb-3 bg-white border-b border-slate-100">
-      <View className="px-6 mb-3">
-        <Text className="text-slate-500 text-xs font-semibold uppercase tracking-wider">
-          {now.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}
-        </Text>
-        <Text className="text-2xl font-black text-slate-800 tracking-tight">MoneyMate</Text>
+  return <View className="flex-1 bg-canvas">
+    <View className="flex-row items-center justify-between px-5 pt-3 pb-2">
+      <View className="flex-1 mr-3">
+        <Text variant="overline" tone="muted">{now.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}</Text>
+        <Text variant="title" accessibilityRole="header" numberOfLines={1}>{name ? `Hi, ${name}` : 'Hi there'}</Text>
       </View>
-      <SpaceSwitcher onSwitch={(id) => { setDetails(id !== null); setAddShortcut(null); }} />
+      <PressableScale accessibilityRole="button" accessibilityLabel="Account" onPress={openAccount} hitSlop={4}
+        className="w-11 h-11 rounded-full bg-raised border-2 border-aqua items-center justify-center">
+        <Text variant="bodyStrong" weight="extrabold">{(name ?? '?').charAt(0).toUpperCase()}</Text>
+      </PressableScale>
     </View>
     <SpaceLoadContent title="Couldn't load your spaces" readView={request.view} retryRead={() => void request.load(true)}>
-      {details && scope !== null ? <SpaceDetailsScreen key={scope} spaceId={scope} addShortcut={addShortcut === scope}
-          onShortcut={() => setAddShortcut(null)} onBack={() => { setDetails(false); setAddShortcut(null); }} /> :
-        <ScrollView className="flex-1 px-5 pt-4" refreshControl={<RefreshControl refreshing={refreshing}
-          onRefresh={() => void refresh({ force: true, refreshing: true })} colors={['#22c55e']} />}>
-          {summary && <>
-            <View className="bg-emerald-600 mb-4 rounded-3xl p-6">
-              <Text className="text-emerald-100 text-xs font-bold uppercase tracking-wider">Monthly spending · All my spaces</Text>
-              <Text className="text-white text-4xl font-black mt-1">{formatMoney(summary.spend)}</Text>
-            </View>
-            {summary.saved > 0 && <Card className="bg-emerald-950 mb-4">
-              <Text className="text-emerald-100 text-xs font-bold">Saved Instead this month</Text>
-              <Text className="text-white text-base font-extrabold mt-1">{formatMoney(summary.saved)}</Text>
-            </Card>}
-            <View className="flex-row justify-between mb-6">
-              <Card variant="outline" className="w-[48%] p-4">
-                <Text className="text-slate-500 text-xs font-bold">You are owed</Text>
-                <Text className="text-brand-emerald text-lg font-black">{formatMoney(summary.owed)}</Text>
-              </Card>
-              <Card variant="outline" className="w-[48%] p-4">
-                <Text className="text-slate-500 text-xs font-bold">You owe</Text>
-                <Text className="text-brand-rose text-lg font-black">{formatMoney(summary.owe)}</Text>
-              </Card>
-            </View>
-          </>}
-          <View className="flex-row items-center justify-between mb-3">
-            <Text className="text-slate-800 text-base font-extrabold">Active spaces ({spaces.active.length})</Text>
-            <Button title="Create shared space" size="sm" disabled={!canWrite} onPress={() => setCreating(true)} />
+      <ScrollView className="flex-1" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 40 }}
+        showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} colors={[colors.primary]}
+          tintColor={colors.primary} onRefresh={() => void refresh({ force: true, refreshing: true })} />}>
+        {summary && <>
+          <View className="bg-hero rounded-[24px] p-5 mb-3 overflow-hidden">
+            <View className="absolute -right-7 -top-7 w-[120px] h-[120px] rounded-full bg-gold opacity-[0.16]" />
+            <Text variant="label" tone="heroMuted">Spent this month · all spaces</Text>
+            <MoneyText amount={summary.spend} variant="amount" tone="hero" className="mt-2" />
+            {summary.saved > 0 && <View className="flex-row items-center mt-3">
+              <PiggyBank size={16} color={colors.gold} strokeWidth={2} />
+              <Text variant="label" className="ml-2" style={{ color: colors.gold }}>{formatMoney(summary.saved)} saved instead</Text>
+            </View>}
           </View>
-          {spaces.active.map((space) => <SpaceCard key={space.id} space={space} net={summary?.balances.get(space.id)} onPress={() => openSpace(space)} />)}
-          {spaces.archived.length > 0 && <View className="mt-4 mb-2">
-            <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: showArchived }}
-              onPress={() => setShowArchived(!showArchived)} className="flex-row justify-between items-center py-2 px-1">
-              <Text className="text-slate-600 text-xs font-bold uppercase tracking-wider">Archived spaces ({spaces.archived.length})</Text>
-              <Text className="text-slate-500 text-xs font-bold">{showArchived ? 'Hide' : 'Show'}</Text>
-            </TouchableOpacity>
-            {showArchived && spaces.archived.map((space) => <SpaceCard key={space.id} space={space} onPress={() => openSpace(space)} />)}
-          </View>}
-          <View className="h-10" />
-        </ScrollView>}
+          <View className="flex-row gap-3 mb-3">
+            <Balance label="You get back" amount={summary.owed} direction="owed" />
+            <Balance label="You owe" amount={summary.owe} direction="owe" />
+          </View>
+        </>}
+        <View className="flex-row gap-2.5 mb-5">
+          <QuickAction icon={HandCoins} label="Settle up" disabled={!settleUp} onPress={settleUp} />
+          <QuickAction icon={PiggyBank} label="Saved instead" onPress={logSaving} />
+          <QuickAction icon={UserPlus} label="Join a space" onPress={joinSpace} />
+        </View>
+
+        <View className="flex-row items-center justify-between mb-2">
+          <Text variant="heading" accessibilityRole="header">Your spaces</Text>
+          <Button title="+ New space" accessibilityLabel="New shared space" size="sm" variant="ghost" className="px-0" disabled={!canWrite}
+            onPress={() => setCreating(true)} />
+        </View>
+        {spaces.active.length > 0 ? <View className="rounded-card bg-surface border border-line overflow-hidden">{spaces.active.map(row)}</View>
+          : <EmptyState title="No active spaces" hint="Create a space to start splitting." />}
+
+        {spaces.archived.length > 0 && <>
+          <PressableScale accessibilityRole="button" accessibilityState={{ expanded: showArchived }} scaleTo={0.99}
+            accessibilityLabel={`Archived spaces, ${spaces.archived.length}`}
+            onPress={() => setShowArchived(!showArchived)} className="flex-row justify-between items-center min-h-[48px] px-1 mt-2">
+            <Text variant="label" tone="muted" weight="bold">Archived spaces · {spaces.archived.length}</Text>
+            <Icon icon={showArchived ? ChevronUp : ChevronDown} size={20} color="muted" />
+          </PressableScale>
+          {showArchived && <View className="rounded-card bg-surface border border-line overflow-hidden">{spaces.archived.map(row)}</View>}
+        </>}
+      </ScrollView>
     </SpaceLoadContent>
     {creating && <SpaceEditor enabled={canWrite} onClose={() => setCreating(false)}
-      onSave={(name, kind) => mutate(async () => {
-        await adapter.create(accountId, { p_name: name, p_kind: kind });
+      onSave={(value, kind) => mutate(async () => {
+        await adapter.create(accountId, { p_name: value, p_kind: kind });
         setCreating(false);
       })} />}
   </View>;
 }
 
-function SpaceCard({ space, net, onPress }: { space: Space; net?: number; onPress(): void }) {
-  return <Card variant="outline" className={`mb-3 ${space.is_archived ? 'bg-slate-100' : ''}`} onPress={onPress}>
-    <View className="flex-row justify-between items-center">
-      <View className="flex-1 mr-4">
-        <Text className="text-slate-800 text-base font-bold">{space.name}</Text>
-        <Text className="text-slate-500 text-xs mt-1">{space.type === 'personal' ? 'Personal'
-          : space.kind ? `${spaceKindLabels[space.kind]} · Shared` : 'Shared'}{space.is_archived ? ' · Archived' : ''}</Text>
-      </View>
-      {net !== undefined && <View className="items-end">
-        <Text className="text-slate-500 text-xs">{net > 0 ? 'You are owed' : net < 0 ? 'You owe' : 'Settled'}</Text>
-        {net !== 0 && <Text className={net > 0 ? 'text-brand-emerald font-bold' : 'text-brand-rose font-bold'}>
-          {formatMoney(Math.abs(net))}
-        </Text>}
-      </View>}
+function Balance({ label, amount, direction }: { label: string; amount: number; direction: 'owed' | 'owe' }) {
+  const color: keyof Palette = direction;
+  return <Card variant="outline" className="flex-1 p-3.5">
+    <View className="flex-row items-center mb-1">
+      <Icon icon={direction === 'owed' ? ArrowDownLeft : ArrowUpRight} size={16} color={color} strokeWidth={2.2} />
+      <Text variant="caption" tone="muted" weight="semibold" className="ml-1.5">{label}</Text>
     </View>
+    <MoneyText amount={amount} tone={amount === 0 ? 'ink' : direction} />
   </Card>;
+}
+
+function QuickAction({ icon, label, onPress, disabled = false }: { icon: LucideIcon; label: string; onPress?: () => void; disabled?: boolean }) {
+  return <PressableScale accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
+    className={`flex-1 min-h-[76px] items-center justify-center rounded-2xl bg-surface border border-line px-1 ${disabled ? 'opacity-50' : ''}`}>
+    <Icon icon={icon} size={22} color="primary" />
+    <Text variant="caption" weight="bold" className="mt-1.5 text-center">{label}</Text>
+  </PressableScale>;
+}
+
+function SpaceRow({ space, net, members, divider, onPress }: {
+  space: Space; net?: number; members?: number; divider: boolean; onPress(): void;
+}) {
+  const label = net === undefined ? '' : net > 0 ? 'you get back' : net < 0 ? 'you owe' : 'settled';
+  return <ListRow divider={divider} onPress={onPress} leading={<SpaceTile space={space} />} title={space.name} subtitle={spaceSubtitle(space, members)}
+    accessibilityLabel={[space.name, spaceSubtitle(space, members), label && net ? `${label} ${formatMoney(Math.abs(net))}` : label].filter(Boolean).join(', ')}
+    trailing={label ? <View className="items-end">
+      <Text variant="caption" tone="muted">{label}</Text>
+      {!!net && <Text variant="bodyStrong" weight="extrabold" numeric tone={net > 0 ? 'owed' : 'owe'}>{formatMoney(Math.abs(net))}</Text>}
+    </View> : undefined} />;
 }

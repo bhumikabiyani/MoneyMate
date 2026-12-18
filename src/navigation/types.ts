@@ -1,3 +1,5 @@
+import type { NavigatorScreenParams } from '@react-navigation/native';
+
 /** v1 (device-id) screens. Not mounted since issue #8; kept for porting to schema v2. */
 export type RootStackParamList = {
   MainTabs: undefined;
@@ -32,12 +34,23 @@ export type AccountStackParamList = {
   AccountHome: undefined;
 };
 
-/** Authenticated tabs. */
+export type InsightsView = 'spending' | 'budgets' | 'saved';
+
+/** A form to open as soon as a space has loaded. */
+export type SpaceShortcut = 'expense' | 'settlement';
+
+/** Authenticated tabs. `Add` is an action in the tab bar; it never becomes the current screen. */
 export type SpacesTabParamList = {
-  Dashboard: undefined;
-  History: undefined;
-  Analytics: undefined;
-  Budgets: undefined;
-  SavedInstead: { add?: number } | undefined;
+  Home: undefined;
+  Activity: undefined;
+  Add: undefined;
+  Insights: { view?: InsightsView; add?: number } | undefined;
   Inbox: undefined;
+};
+
+/** Screens pushed over the tabs. */
+export type SpacesStackParamList = {
+  Tabs: NavigatorScreenParams<SpacesTabParamList> | undefined;
+  Space: { spaceId: string; shortcut?: SpaceShortcut };
+  Account: undefined;
 };

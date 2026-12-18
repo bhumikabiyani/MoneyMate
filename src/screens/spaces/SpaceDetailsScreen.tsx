@@ -16,9 +16,10 @@ import { createExpenseEditorIntent } from './expenseEditorIntent';
 import type { EditableExpense } from '../../services/financialInputs';
 import type { FinancialMutations } from '../../services/financialMutations';
 import type { HistoryCursor } from '../../services/db';
+import type { SpaceShortcut } from '../../navigation/types';
 
-export function SpaceDetailsScreen({ spaceId, onBack, addShortcut, onShortcut }: {
-  spaceId: string; onBack(): void; addShortcut?: boolean; onShortcut?(): void;
+export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
+  spaceId: string; onBack(): void; shortcut?: SpaceShortcut; onShortcut?(): void;
 }) {
   const { accountId, adapter, index, memberAdapter, canWrite, reads, mutate, refresh, refreshing,
     writer, canWriteFinancial, writeFinancial, writing, financialRevision, isCurrentSnapshot, isCurrentAccount } = useSpaces();
@@ -65,10 +66,12 @@ export function SpaceDetailsScreen({ spaceId, onBack, addShortcut, onShortcut }:
   const history = reads ? pager.rows ?? [] : fixtureHistory;
   const profiles = useMemo(() => new Map(request.data?.profiles.map((profile) => [profile.id, profile])), [request.data]);
   useEffect(() => {
-    if (!addShortcut || !space || !pending || !request.data || !writer) return;
-    if (!space.is_archived && !pending.includes('expense') && isCurrentSnapshot()) setForm('expense');
+    if (!shortcut || !space || !pending || !request.data || !writer) return;
+    const possible = !space.is_archived && !pending.includes(shortcut) &&
+      (shortcut === 'expense' || (space.type === 'shared' && request.data.memberships.filter((member) => member.status === 'active').length > 1));
+    if (possible && isCurrentSnapshot()) setForm(shortcut);
     onShortcut?.();
-  }, [addShortcut, space, pending, request.data, writer, isCurrentSnapshot, onShortcut, setForm]);
+  }, [shortcut, space, pending, request.data, writer, isCurrentSnapshot, onShortcut, setForm]);
   function goBack() {
     editor.cancel();
     onBack();
@@ -149,10 +152,6 @@ export function SpaceDetailsScreen({ spaceId, onBack, addShortcut, onShortcut }:
       className="flex-1 px-5 pt-4" initialNumToRender={12} maxToRenderPerBatch={12} windowSize={7}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh({ force: true, refreshing: true })} />}
       ListHeaderComponent={<>
-        <View className="flex-row justify-between items-center mb-3">
-          <Text className="text-xl font-black text-slate-800 flex-1 mr-3">{space.name}</Text>
-          <Button title="Back to spaces" size="sm" variant="outline" onPress={goBack} />
-        </View>
         <Text className="text-slate-500 mb-3">{space.type === 'personal' ? 'Personal space'
           : `${space.kind ? spaceKindLabels[space.kind] : 'Shared space'} · ${permissions.role ?? ''}`}</Text>
         {space.is_archived && <Text className="text-amber-800 bg-amber-50 p-3 rounded-xl mb-3">Archived · Financial activity is read-only.</Text>}
