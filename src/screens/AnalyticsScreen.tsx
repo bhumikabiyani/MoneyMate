@@ -12,7 +12,7 @@ import { DatePicker } from '../components/DatePicker';
 import { Modal } from '../components/Modal';
 import { Button } from '../components/Button';
 import { useSpaces } from './spaces/SpaceWorkspace';
-import { SpaceLoadContent, SpaceSwitcher } from './spaces/SpaceControls';
+import { SpaceLoadContent, SpaceSwitcher, formatMoney } from './spaces/SpaceControls';
 import { analyticsSummary } from '../services/spaceCalculations';
 import { getAnalyticsRanges } from '../services/dateRanges';
 import type { ScreenReads } from '../services/screenData';
@@ -193,7 +193,7 @@ export const AnalyticsScreen: React.FC = () => {
                 {/* Inner Text summary (Total spend) */}
                 <View className="absolute items-center">
                   <Text className="text-slate-500 text-[11px] font-extrabold uppercase tracking-wider">Total Spent</Text>
-                  <Text className="text-slate-900 text-2xl font-black mt-0.5">₹{totalSpend.toLocaleString('en-IN')}</Text>
+                  <Text className="text-slate-900 text-2xl font-black mt-0.5">{formatMoney(totalSpend)}</Text>
                 </View>
               </View>
             </Card>
@@ -211,7 +211,7 @@ export const AnalyticsScreen: React.FC = () => {
                       {highestCategory.name}
                     </Text>
                   </View>
-                  <Text className="text-slate-800 text-sm font-black mt-1">₹{highestCategory.amount.toLocaleString('en-IN')}</Text>
+                  <Text className="text-slate-800 text-sm font-black mt-1">{formatMoney(highestCategory.amount)}</Text>
                 </Card>
               )}
 
@@ -225,7 +225,7 @@ export const AnalyticsScreen: React.FC = () => {
                     <Text className="text-slate-500 text-[10px] font-medium">{compData.direction}</Text>
                   </View>
                   <Text className="text-slate-400 text-[9px] mt-2 font-semibold">
-                    Prev: ₹{prevMonthSpend.toLocaleString('en-IN')}
+                    Prev: {formatMoney(prevMonthSpend)}
                   </Text>
                 </Card>
               )}
@@ -246,7 +246,7 @@ export const AnalyticsScreen: React.FC = () => {
                     <Text className="text-slate-700 text-sm font-semibold truncate flex-1" numberOfLines={1}>{item.name}</Text>
                   </View>
                   <View className="items-end">
-                    <Text className="text-slate-800 text-xs font-bold">₹{item.amount.toLocaleString('en-IN')}</Text>
+                    <Text className="text-slate-800 text-xs font-bold">{formatMoney(item.amount)}</Text>
                     <Text className="text-slate-400 text-[10px] font-semibold mt-0.5">{item.percentage}%</Text>
                   </View>
                 </View>
