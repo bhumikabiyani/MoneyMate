@@ -1,6 +1,7 @@
 import React from 'react';
-import { Alert, Text } from 'react-native';
+import { Alert } from 'react-native';
 import { Button } from '../../components/Button';
+import { Text } from '../../components/ui/Text';
 import { InvitationError, invitationErrorMessage } from '../../services/invitations';
 import type { Space } from '../../services/spaces';
 import { useSpaces } from '../spaces/SpaceWorkspace';
@@ -9,7 +10,7 @@ export function LeaveSpaceButton({ space, canLeave, soleOwner, ownerMustTransfer
   space: Space; canLeave: boolean; soleOwner: boolean; ownerMustTransfer: boolean; onLeft(): void; onError(message: string): void;
 }) {
   const { accountId, adapter, canWrite, mutate, refreshAccess } = useSpaces();
-  if (ownerMustTransfer) return <Text className="text-slate-500 text-xs mb-3">Transfer ownership before leaving this space.</Text>;
+  if (ownerMustTransfer) return <Text variant="caption" tone="muted" className="mb-3">Transfer ownership before leaving this space.</Text>;
   if (!canLeave || space.type !== 'shared') return null;
 
   async function leave() {
@@ -27,7 +28,7 @@ export function LeaveSpaceButton({ space, canLeave, soleOwner, ownerMustTransfer
     }
   }
 
-  return <Button title="Leave space" size="sm" variant="outline" className="self-start mb-3" disabled={!canWrite}
+  return <Button title="Leave space" variant="outline" className="mb-3" disabled={!canWrite}
     onPress={() => Alert.alert('Leave this space?', soleOwner
       ? 'You are the only active member. Leaving archives this space and permanently removes your access. You will not be able to restore it.'
       : 'You will lose access to this space and its activity.', [

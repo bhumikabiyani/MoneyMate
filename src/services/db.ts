@@ -119,8 +119,10 @@ export function createReadDatabase(
       },
       async categories(ids: string[]) {
         const select = () => client.from('categories').select(categoryFields).setHeader('Authorization', authorization);
-        const builtIns = await paged(() => select().is('space_id', null).order('id'), byId);
-        const custom = await batched(ids, (chunk) => paged(() => select().in('space_id', chunk).order('id'), byId));
+        const [builtIns, custom] = await Promise.all([
+          paged(() => select().is('space_id', null).order('id'), byId),
+          batched(ids, (chunk) => paged(() => select().in('space_id', chunk).order('id'), byId)),
+        ]);
         return [...builtIns, ...custom];
       },
       spending(ids: string[], ranges: DateRange[]) {
@@ -133,9 +135,8 @@ export function createReadDatabase(
               .gte('date', range.start.toISOString()).lt('date', new Date(range.end.getTime() + 1).toISOString())
               .order('date').order('id'), byId);
           }
-          for (const range of ranges) {
-            for (const expense of await batched(ids, (chunk) => expensePage(chunk, range))) rows.set(expense.id, expense);
-          }
+          const found = await Promise.all(ranges.map((range) => batched(ids, (chunk) => expensePage(chunk, range))));
+          for (const expense of found.flat()) rows.set(expense.id, expense);
           const ownSplits = await batched([...rows.keys()], (chunk) => paged(() =>
             client.from('expense_splits').select(splitFields).setHeader('Authorization', authorization)
               .in('expense_id', chunk).eq('user_id', accountId).order('expense_id').order('user_id'), splitKey));

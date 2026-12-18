@@ -1,13 +1,22 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { Alert, FlatList, RefreshControl, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, RefreshControl, View } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
+import { ReceiptText, Search, SearchX, Share2, SlidersHorizontal } from 'lucide-react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { Button } from '../components/Button';
-import { Card } from '../components/Card';
 import { Input } from '../components/Input';
 import { Modal } from '../components/Modal';
-import { buildSpaceHistoryCsv, emptyHistoryFilters, spaceHistory, type SpaceHistoryFilters } from '../services/spaceCalculations';
-import { SpaceLoadContent, SpaceSwitcher, formatMoney, formatTransactionDate } from './spaces/SpaceControls';
+import { Chip } from '../components/ui/Chip';
+import { EmptyState } from '../components/ui/EmptyState';
+import { Icon } from '../components/ui/Icon';
+import { PressableScale } from '../components/ui/PressableScale';
+import { Text } from '../components/ui/Text';
+import { useTheme } from '../theme/ThemeProvider';
+import { distinctCategoryNames } from '../utils/categoryNames';
+import { buildSpaceHistoryCsv, emptyHistoryFilters, spaceHistory, type SpaceHistoryFilters, type SpaceTransaction } from '../services/spaceCalculations';
+import { SpaceLoadContent, SpaceSwitcher } from './spaces/SpaceControls';
+import { ActivityRow, DayHeader, TransactionSheet } from './spaces/activity';
 import { useSpaces } from './spaces/SpaceWorkspace';
 import { useHistoryPages, useSpaceRead } from './spaces/useSpaceRead';
 import type { ScreenReads } from '../services/screenData';
@@ -15,6 +24,8 @@ import { SpaceAccessError } from '../services/spaces';
 
 export function HistoryScreen() {
   const { accountId, index, scope, reads, canExport, isCurrentSnapshot, refresh, refreshing, invalidateAccess, financialRevision } = useSpaces();
+  const { colors } = useTheme();
+  const [opened, setOpened] = useState<SpaceTransaction | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
   const [filters, setFilters] = useState(emptyHistoryFilters);
   const [exporting, setExporting] = useState(false);
@@ -22,7 +33,7 @@ export function HistoryScreen() {
   const update = (key: keyof SpaceHistoryFilters, value: string) => setFilters((previous) => ({ ...previous, [key]: value }));
   const choices = useMemo(() => {
     if (!index) return { categories: [], profiles: [] };
-    if (scope === null) return { categories: index.data.categories, profiles: index.data.profiles };
+    if (scope === null) return { categories: distinctCategoryNames(index.data.categories, (id) => index.spaces.get(id)?.name), profiles: index.data.profiles };
     const memberIds = new Set((index.members.get(scope) ?? []).map((member) => member.user_id));
     return {
       categories: index.data.categories.filter((category) => category.space_id === null || category.space_id === scope),
@@ -35,22 +46,25 @@ export function HistoryScreen() {
     payerId: choices.profiles.some((profile) => profile.id === filters.payerId) ? filters.payerId : '',
   }), [filters, choices]);
   const hasFilters = Object.values(applied).some((value) => value.trim() !== '');
+  const filterCount = [applied.categoryId, applied.payerId, applied.min.trim() || applied.max.trim()].filter(Boolean).length;
   const fetchHistory = useCallback((reader: ScreenReads, id: string) => reader.history(id, scope, applied), [scope, applied]);
   const filterKey = JSON.stringify(['history', scope, applied]);
   const currentFilter = useRef(filterKey);
   currentFilter.current = filterKey;
-  const request = useSpaceRead(filterKey, fetchHistory, financialRevision('history', scope));
+  // Opening a space changes the scope under this tab too. Don't load that until the tab is on screen.
+  const visible = useIsFocused();
+  const request = useSpaceRead(visible || scope === null ? filterKey : null, fetchHistory, financialRevision('history', scope));
   const pager = useHistoryPages(request.data ?? undefined, request.key, (cursor) => {
     if (!reads) throw new Error('History reads are unavailable.');
     return reads.history(accountId, scope, applied, cursor);
   });
   const fixtureRows = useMemo(() => !reads && index ? spaceHistory(index, scope, applied) : [], [reads, index, scope, applied]);
-  const rows = reads ? pager.rows ?? [] : fixtureRows;
+  const rows = reads ? pager.rows ?? request.held?.rows ?? [] : fixtureRows;
   const memberName = (id: string) => {
     const profile = index?.profiles.get(id);
     return id === accountId ? 'You' : profile?.deleted_at ? 'Deleted user' : profile?.display_name ?? 'Unknown member';
   };
-  const hasSavings = reads ? !!request.data?.hasSavings : scope === null && !hasFilters && !!index?.data.savings.length;
+  const hasSavings = reads ? !!(request.data ?? request.held)?.hasSavings : scope === null && !hasFilters && !!index?.data.savings.length;
   const canShare = canExport && (!reads || (request.view?.kind === 'content' && !request.view.staleError));
 
   async function exportCsv(includeSavings: boolean) {
@@ -104,81 +118,75 @@ export function HistoryScreen() {
     ]);
   }
 
-  return <View className="flex-1 bg-slate-50">
-    <View className="pt-4 pb-3 bg-white border-b border-slate-100">
-      <View className="px-6 mb-3 flex-row justify-between items-center">
-        <View>
-          <Text className="text-slate-500 text-xs font-semibold uppercase tracking-wider">Transactions</Text>
-          <Text className="text-2xl font-black text-slate-800 tracking-tight">Search &amp; Export</Text>
-        </View>
-        <Button title="Export CSV" size="sm" variant="secondary" disabled={!canShare} loading={exporting} onPress={chooseExport} />
-      </View>
-      <SpaceSwitcher onSwitch={() => setFilters((previous) => ({ ...previous, categoryId: '', payerId: '' }))} />
+  return <View className="flex-1 bg-canvas">
+    <View className="px-5 pt-3 pb-3 flex-row justify-between items-center">
+      <Text variant="title" accessibilityRole="header">Activity</Text>
+      <PressableScale accessibilityRole="button" accessibilityLabel="Export CSV" accessibilityState={{ disabled: !canShare, busy: exporting }}
+        disabled={!canShare || exporting} onPress={chooseExport}
+        className={`h-11 px-4 rounded-full bg-surface border border-line flex-row items-center ${canShare ? '' : 'opacity-50'}`}>
+        {exporting ? <ActivityIndicator size="small" color={colors.primary} /> : <Icon icon={Share2} size={18} />}
+        <Text variant="label" weight="bold" className="ml-2">Export</Text>
+      </PressableScale>
     </View>
-    <View className="bg-white border-b border-slate-200/50 px-5 py-3 flex-row items-center">
-      <Input placeholder="Search transactions" value={filters.search} onChangeText={(value) => update('search', value)}
-        containerClassName="mb-0 flex-1 mr-3" className="bg-slate-50 border border-slate-200 py-2.5 rounded-xl text-xs" />
-      <Button title="Filter" variant="outline" size="sm" onPress={() => setModalVisible(true)} />
+    <View className="px-5 pb-2 flex-row items-center">
+      <Input placeholder="Search titles and notes" accessibilityLabel="Search activity" value={filters.search} returnKeyType="search"
+        onChangeText={(value) => update('search', value)} containerClassName="mb-0 flex-1 mr-2" icon={<Icon icon={Search} size={18} color="muted" />} />
+      <PressableScale accessibilityRole="button" accessibilityLabel={filterCount ? `Filters, ${filterCount} on` : 'Filters'} onPress={() => setModalVisible(true)}
+        className={`w-12 h-12 rounded-control border items-center justify-center ${filterCount ? 'bg-primary-soft border-primary' : 'bg-surface border-line'}`}>
+        <Icon icon={SlidersHorizontal} size={20} color={filterCount ? 'primary' : 'ink'} />
+      </PressableScale>
     </View>
-    <SpaceLoadContent title="Couldn't load your transactions" readView={request.view} retryRead={() => void request.load(true)}>
-      <FlatList data={rows} keyExtractor={({ kind, row }) => `${kind}:${row.id}`} className="px-5 pt-4"
+    <SpaceSwitcher onSwitch={() => setFilters((previous) => ({ ...previous, categoryId: '', payerId: '' }))} />
+    <SpaceLoadContent title="Couldn't load your activity" readView={request.view} held={request.held} retryRead={() => void request.load(true)}>
+      <FlatList data={rows} keyExtractor={({ kind, row }) => `${kind}:${row.id}`} className="flex-1"
+        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 4, paddingBottom: 40 }} showsVerticalScrollIndicator={false}
         initialNumToRender={12} maxToRenderPerBatch={12} windowSize={7} keyboardShouldPersistTaps="handled"
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh({ force: true, refreshing: true })} />}
-        ListHeaderComponent={hasFilters ? <View className="flex-row justify-between items-center bg-slate-200/50 p-3 rounded-2xl mb-4">
-          <Text className="text-slate-600 text-xs font-bold">Active filters</Text>
-          <Button title="Clear filters" variant="ghost" size="sm" onPress={() => setFilters(emptyHistoryFilters)} />
-        </View> : null}
-        renderItem={({ item }) => (
-          <Card variant="outline" className="bg-white border-slate-200/50 mb-3 p-4">
-            <View className="flex-row items-center">
-              <View className="w-10 h-10 rounded-full bg-slate-100 items-center justify-center mr-3.5">
-                <Text className="text-lg">{item.kind === 'expense' ? index?.categories.get(item.row.category_id)?.icon ?? '🏷️' : '↔'}</Text>
-              </View>
-              <View className="flex-1 mr-2">
-                <Text className="text-slate-800 text-sm font-bold">{item.kind === 'expense' ? item.row.title : 'Settlement'}</Text>
-                <Text className="text-slate-500 text-xs">{index?.spaces.get(item.row.space_id)?.name}</Text>
-                <Text className="text-slate-500 text-xs">
-                  {item.kind === 'expense' ? `Paid by ${memberName(item.row.paid_by)}` : `${memberName(item.row.paid_by)} → ${memberName(item.row.paid_to)}`}
-                  {' · '}{formatTransactionDate(item.row.date)}
-                </Text>
-                {(item.kind === 'expense' ? item.row.notes : item.row.note) ? <Text numberOfLines={1} className="text-slate-500 text-xs italic">
-                  {item.kind === 'expense' ? item.row.notes : item.row.note}
-                </Text> : null}
-              </View>
-              <Text className="text-slate-800 text-sm font-black">{formatMoney(item.row.amount)}</Text>
-            </View>
-          </Card>
-        )}
-        ListEmptyComponent={<Card variant="outline" className="items-center py-12"><Text className="text-slate-600">No transactions found</Text></Card>}
+        refreshControl={<RefreshControl refreshing={refreshing} colors={[colors.primary]} tintColor={colors.primary}
+          onRefresh={() => void refresh({ force: true, refreshing: true })} />}
+        renderItem={({ item, index: position }) => {
+          const space = index?.spaces.get(item.row.space_id);
+          return <View>
+            <DayHeader date={item.row.date} previous={rows[position - 1]?.row.date} />
+            <ActivityRow item={item} accountId={accountId} memberName={memberName} shared={space?.type === 'shared'} share={null}
+              category={item.kind === 'expense' ? index?.categories.get(item.row.category_id) : undefined}
+              spaceName={scope === null ? space?.name : undefined} onPress={() => setOpened(item)} />
+          </View>;
+        }}
+        ListEmptyComponent={hasFilters
+          ? <EmptyState icon={<Icon icon={SearchX} size={28} color="primary" />} title="No matches" hint="Try a different search or fewer filters."
+            action={<Button title="Clear search and filters" variant="outline" size="sm" onPress={() => setFilters(emptyHistoryFilters)} />} />
+          : <EmptyState icon={<Icon icon={ReceiptText} size={28} color="primary" />} title="Nothing here yet" hint="Expenses and settlements show up here." />}
         onEndReached={pager.error ? undefined : pager.loadMore}
-        ListFooterComponent={pager.hasMore ? <Button title={pager.error ? 'Retry loading transactions' : 'Load more'}
-          variant="outline" size="sm" loading={pager.pending} onPress={pager.loadMore} /> : <View className="h-10" />} />
+        ListFooterComponent={pager.hasMore ? <Button title={pager.error ? 'Retry loading activity' : 'Load more'}
+          variant="outline" size="sm" className="mt-3" loading={pager.pending} onPress={pager.loadMore} /> : null} />
     </SpaceLoadContent>
-    <Modal visible={modalVisible} onClose={() => setModalVisible(false)} title="Filter transactions">
-      <FilterChoices title="Category" selected={applied.categoryId} onSelect={(value) => update('categoryId', value)}
-        options={[{ id: '', label: 'All categories' }, ...choices.categories.map((category) => ({ id: category.id, label: `${category.icon} ${category.name}` }))]} />
+    {opened && <TransactionSheet item={opened} memberName={memberName} share={null} onClose={() => setOpened(null)}
+      spaceName={index?.spaces.get(opened.row.space_id)?.name}
+      category={opened.kind === 'expense' ? index?.categories.get(opened.row.category_id) : undefined} />}
+    <Modal visible={modalVisible} onClose={() => setModalVisible(false)} title="Filters" footer={<View className="flex-row gap-3">
+      <Button title="Clear" variant="outline" className="flex-1" disabled={!filterCount}
+        onPress={() => setFilters((previous) => ({ ...emptyHistoryFilters, search: previous.search }))} />
+      <Button title="Show results" className="flex-1" onPress={() => setModalVisible(false)} />
+    </View>}>
       <FilterChoices title="Paid by" selected={applied.payerId} onSelect={(value) => update('payerId', value)}
-        options={[{ id: '', label: 'Everyone' }, ...choices.profiles.map((profile) => ({
-          id: profile.id, label: memberName(profile.id),
-        }))]} />
-      <View className="flex-row justify-between mb-4">
-        <Input label="Min amount" value={filters.min} onChangeText={(value) => update('min', value)} keyboardType="decimal-pad" containerClassName="w-[47%]" />
-        <Input label="Max amount" value={filters.max} onChangeText={(value) => update('max', value)} keyboardType="decimal-pad" containerClassName="w-[47%]" />
+        options={[{ id: '', label: 'Everyone' }, ...choices.profiles.map((profile) => ({ id: profile.id, label: memberName(profile.id) }))]} />
+      <FilterChoices title="Category" selected={applied.categoryId} onSelect={(value) => update('categoryId', value)}
+        options={[{ id: '', label: 'All categories' }, ...choices.categories.map((category) => ({ id: category.id, label: category.name, icon: category.icon }))]} />
+      <View className="flex-row gap-3">
+        <Input label="From ₹" placeholder="Any" value={filters.min} onChangeText={(value) => update('min', value)} keyboardType="decimal-pad" containerClassName="flex-1" />
+        <Input label="Up to ₹" placeholder="Any" value={filters.max} onChangeText={(value) => update('max', value)} keyboardType="decimal-pad" containerClassName="flex-1" />
       </View>
-      <Button title="Apply filters" onPress={() => setModalVisible(false)} />
     </Modal>
   </View>;
 }
 
 function FilterChoices({ title, options, selected, onSelect }: {
-  title: string; options: { id: string; label: string }[]; selected: string; onSelect(id: string): void;
+  title: string; options: { id: string; label: string; icon?: string }[]; selected: string; onSelect(id: string): void;
 }) {
-  return <>
-    <Text className="text-slate-600 text-xs font-semibold mb-2 uppercase tracking-wider">{title}</Text>
-    <View className="flex-row flex-wrap mb-4">
-      {options.map(({ id, label }) => <TouchableOpacity key={id} accessibilityRole="button" accessibilityState={{ selected: selected === id }}
-        className={`px-3 py-2 rounded-xl mr-2 mb-2 ${selected === id ? 'bg-primary-100 border border-primary-500' : 'bg-slate-100'}`}
-        onPress={() => onSelect(id)}><Text className="text-xs font-semibold text-slate-700">{label}</Text></TouchableOpacity>)}
+  return <View className="mb-5">
+    <Text variant="overline" tone="muted" className="mb-2">{title}</Text>
+    <View className="flex-row flex-wrap gap-2">
+      {options.map(({ id, label, icon }) => <Chip key={id} label={label} leading={icon} selected={selected === id} onPress={() => onSelect(id)} />)}
     </View>
-  </>;
+  </View>;
 }

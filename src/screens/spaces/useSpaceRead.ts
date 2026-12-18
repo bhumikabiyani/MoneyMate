@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useLatestLoad } from '../../hooks/useLatestLoad';
 import type { HistoryCursor } from '../../services/db';
 import type { ScreenReads } from '../../services/screenData';
@@ -9,7 +9,7 @@ import { useSpaces } from './SpaceWorkspace';
 
 export function useSpaceRead<T>(screenKey: string | null, fetch: (reads: ScreenReads, accountId: string) => Promise<T>, financialRevision = 0) {
   const { accountId, index, reads, view, invalidateAccess, isCurrentAccount } = useSpaces();
-  const { state, run } = useLatestLoad<T>();
+  const { state, getState, run } = useLatestLoad<T>();
   // An ordinary offline refresh keeps the last authorized revision. A denied
   // result removes the workspace index and therefore every scoped read key.
   const revision = view.kind === 'content' && index ? view.data.revision : null;
@@ -19,15 +19,32 @@ export function useSpaceRead<T>(screenKey: string | null, fetch: (reads: ScreenR
     return run(key, () => fetch(reads, accountId), { force, ...spaceRefreshOptions });
   }, [accountId, fetch, isCurrentAccount, key, reads, run]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    // The key carries the data revisions, so rows already held for it are current
+    // (a tab that stopped reading while a space covered it, then came back).
+    const held = getState();
+    if (key !== null && held.dataKey === key && held.error === null) return;
+    void load();
+  }, [getState, key, load]);
   const readView = key === null ? null : deriveLoadView(state, key);
   const error = readView?.kind === 'error' ? readView.error : readView?.kind === 'content' ? readView.staleError : null;
   useEffect(() => {
     if (error instanceof SpaceAccessError) invalidateAccess();
   }, [error, invalidateAccess]);
 
-  return { key, view: readView, load,
-    data: readView?.kind === 'content' && !(error instanceof SpaceAccessError) ? readView.data : null };
+  const data = readView?.kind === 'content' && !(error instanceof SpaceAccessError) ? readView.data : null;
+
+  // While newer figures load, screens keep showing the previous ones instead of a
+  // spinner. Display only: `view` stays 'loading', so nothing can be written or
+  // shared from them. They are dropped on any error, and when the spaces this
+  // account can open are no longer the ones they were read for.
+  const shownFor = index ? JSON.stringify([accountId, index.data.spaces.map((space) => space.id).sort(), screenKey]) : null;
+  const last = useRef<{ shownFor: string; data: T } | null>(null);
+  if (data !== null && shownFor !== null) last.current = { shownFor, data };
+  else if (shownFor === null || readView?.kind === 'error' || error !== null) last.current = null;
+  const held = readView?.kind === 'loading' && last.current?.shownFor === shownFor ? last.current?.data ?? null : null;
+
+  return { key, view: readView, load, data, held };
 }
 
 type HistoryPage = { rows: SpaceTransaction[]; next: HistoryCursor | null };

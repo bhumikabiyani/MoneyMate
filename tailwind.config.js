@@ -1,42 +1,74 @@
 /** @type {import('tailwindcss').Config} */
+
+// Theme colours are CSS variables set by src/theme/ThemeProvider.tsx from
+// src/theme/tokens.ts, so one class (bg-surface, text-ink …) serves light and dark.
+const token = (name) => `rgb(var(--mm-${name}) / <alpha-value>)`;
+
+// Plus Jakarta Sans ships one file per weight: the weight classes pick the face
+// (a custom family with fontWeight would be faked or ignored on Android).
+const faces = {
+  thin: 'PlusJakartaSans_400Regular',
+  extralight: 'PlusJakartaSans_400Regular',
+  light: 'PlusJakartaSans_400Regular',
+  normal: 'PlusJakartaSans_400Regular',
+  medium: 'PlusJakartaSans_500Medium',
+  semibold: 'PlusJakartaSans_600SemiBold',
+  bold: 'PlusJakartaSans_700Bold',
+  extrabold: 'PlusJakartaSans_800ExtraBold',
+  black: 'PlusJakartaSans_800ExtraBold',
+};
+
 module.exports = {
-  // NOTE: Include App.tsx/ts and all files in src/
   content: [
     "./App.{js,jsx,ts,tsx}",
     "./src/**/*.{js,jsx,ts,tsx}"
   ],
   presets: [require("nativewind/preset")],
+  corePlugins: { fontWeight: false },
   theme: {
     extend: {
+      fontFamily: { sans: [faces.medium] },
+      borderRadius: { chip: '8px', control: '14px', card: '20px', sheet: '28px' },
       colors: {
+        canvas: token('canvas'),
+        surface: token('surface'),
+        raised: token('raised'),
+        line: token('line'),
+        ink: token('ink'),
+        muted: token('muted'),
+        faint: token('faint'),
+        'on-primary': token('on-primary'),
+        aqua: token('aqua'),
+        gold: { DEFAULT: token('gold'), soft: token('gold-soft'), ink: token('on-gold-soft') },
+        owed: token('owed'),
+        owe: { DEFAULT: token('owe'), soft: token('owe-soft') },
+        hero: { DEFAULT: token('hero'), ink: token('on-hero'), muted: token('hero-muted'), track: token('hero-track') },
+        // `primary` keeps the old numbered shades so screens not yet migrated
+        // pick up the new palette: light shades → soft tint, dark shades → primary.
         primary: {
-          50: '#f0fdf4',
-          100: '#dcfce7',
-          500: '#22c55e', // green-500
-          600: '#16a34a',
-          700: '#15803d',
-          900: '#14532d',
+          DEFAULT: token('primary'),
+          soft: token('primary-soft'),
+          'soft-ink': token('on-primary-soft'),
+          50: token('primary-soft'),
+          100: token('primary-soft'),
+          300: token('primary'),
+          500: token('primary'),
+          600: token('primary'),
+          700: token('primary'),
+          900: token('on-primary-soft'),
         },
-        slate: {
-          50: '#f8fafc',
-          100: '#f1f5f9',
-          200: '#e2e8f0',
-          300: '#cbd5e1',
-          400: '#94a3b8',
-          500: '#64748b',
-          600: '#475569',
-          700: '#334155',
-          800: '#1e293b',
-          900: '#0f172a',
-        },
+        // Legacy names, mapped onto the money colours until each screen migrates.
         brand: {
-          emerald: '#10b981',
-          indigo: '#6366f1',
-          rose: '#f43f5e',
-          amber: '#f59e0b',
-        }
+          emerald: token('owed'),
+          rose: token('owe'),
+          amber: token('gold'),
+          indigo: token('primary'),
+        },
       },
     },
   },
-  plugins: [],
+  plugins: [
+    ({ addUtilities }) => addUtilities(Object.fromEntries(
+      Object.entries(faces).map(([weight, family]) => [`.font-${weight}`, { fontFamily: family }]))),
+  ],
 };

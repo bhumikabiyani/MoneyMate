@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
-import { Alert, Text, View } from 'react-native';
+import { Alert, View } from 'react-native';
+import { ChevronDown, ChevronUp } from 'lucide-react-native';
 import { Avatar } from '../../components/Avatar';
 import { Button } from '../../components/Button';
-import { Card } from '../../components/Card';
 import { Modal } from '../../components/Modal';
+import { Icon } from '../../components/ui/Icon';
+import { ListRow } from '../../components/ui/ListRow';
+import { Text } from '../../components/ui/Text';
 import { SpaceInvitations } from '../../components/invite/SpaceInvitations';
 import { InvitationError, invitationErrorMessage } from '../../services/invitations';
 import { memberName, memberPermissions } from '../../services/memberPermissions';
@@ -17,9 +20,10 @@ const statuses: Record<Membership['status'], string> = { active: 'Active', left:
 export function MembersScreen({ spaceId, onClose, onLeft }: { spaceId: string; onClose(): void; onLeft(): void }) {
   const { accountId, index, view, memberAdapter, canWrite, isCurrentAccount, isCurrentSnapshot, mutate, refreshAccess } = useSpaces();
   const [error, setError] = useState('');
+  const [openId, setOpenId] = useState<string | null>(null);
   const space = index?.spaces.get(spaceId);
   if (!index || !space || !memberAdapter) return null;
-  const members = index.members.get(spaceId) ?? [];
+  const members = [...index.members.get(spaceId) ?? []].sort((a, b) => Number(b.status === 'active') - Number(a.status === 'active'));
   const permissions = memberPermissions(space, members, accountId);
   if (!permissions.canRead) return null;
 
@@ -31,24 +35,23 @@ export function MembersScreen({ spaceId, onClose, onLeft }: { spaceId: string; o
     });
   }
 
-  return <Modal visible title="Members" onClose={onClose}>
-    <Text className="text-slate-600 text-xs mb-3">{space.name}</Text>
-    {error && <Text accessibilityRole="alert" className="text-brand-rose mb-3">{error}</Text>}
-    {members.map((member) => {
+  return <Modal visible title={`Members of ${space.name}`} onClose={onClose}>
+    {error !== '' && <Text variant="label" tone="owe" accessibilityRole="alert" className="bg-owe-soft rounded-control p-3 mb-3">{error}</Text>}
+    <View className="rounded-card bg-surface border border-line overflow-hidden mb-4">{members.map((member, position) => {
       const profile = index.profiles.get(member.user_id);
       const name = member.user_id === accountId ? 'You' : memberName(profile, member.status);
       const manageRole = !profile?.deleted_at && permissions.canChangeRole(member);
       const manageRemoval = !profile?.deleted_at && permissions.canRemove(member);
       const nextRole = member.role === 'admin' ? 'member' : 'admin';
-      return <Card key={member.user_id} variant="outline" className="mb-2 p-4">
-        <View className="flex-row items-center gap-3">
-          <Avatar name={name} emoji={profile?.deleted_at ? undefined : profile?.avatar ?? undefined} size="sm" />
-          <View className="flex-1">
-            <Text className="text-slate-800 font-bold">{name}</Text>
-            <Text className="text-slate-500 text-xs">{roles[member.role]} · {statuses[member.status]}</Text>
-          </View>
-        </View>
-        {(manageRole || manageRemoval) && <View className="flex-row flex-wrap gap-2 mt-3">
+      const manageable = manageRole || manageRemoval;
+      const open = manageable && openId === member.user_id;
+      return <View key={member.user_id}>
+        <ListRow divider={position > 0} title={name} subtitle={member.status === 'active' ? roles[member.role] : statuses[member.status]}
+          leading={<Avatar name={name} emoji={profile?.deleted_at ? undefined : profile?.avatar ?? undefined} size="sm" />}
+          accessibilityLabel={`${name}, ${member.status === 'active' ? roles[member.role] : statuses[member.status]}${manageable ? open ? '. Hide options' : '. Show options' : ''}`}
+          trailing={manageable ? <Icon icon={open ? ChevronUp : ChevronDown} size={20} color="muted" /> : undefined}
+          onPress={manageable ? () => setOpenId(open ? null : member.user_id) : undefined} />
+        {open && <View className="flex-row flex-wrap gap-2 px-4 pb-4">
           {manageRole && <>
             <Button title={`Make ${nextRole}`} size="sm" variant="outline" disabled={!canWrite} onPress={() =>
               Alert.alert('Change member role?', `${name} will become a ${nextRole}.`, [
@@ -73,13 +76,13 @@ export function MembersScreen({ spaceId, onClose, onLeft }: { spaceId: string; o
               })) },
             ])} />}
         </View>}
-      </Card>;
-    })}
-    <LeaveSpaceButton space={space} {...permissions} onLeft={onLeft} onError={setError} />
+      </View>;
+    })}</View>
     {(permissions.role === 'owner' || permissions.role === 'admin') && <SpaceInvitations key={JSON.stringify([accountId, spaceId, permissions.role])}
       accountId={accountId} spaceId={spaceId} role={permissions.role} adapter={memberAdapter}
       workspaceRevision={view.kind === 'content' ? view.data.revision : null}
       canInvite={permissions.canInvite} canInviteAdmin={permissions.canInviteAdmin} enabled={canWrite}
       isCurrentAccount={isCurrentAccount} isCurrentSnapshot={isCurrentSnapshot} onAccessChanged={refreshAccess} />}
+    <LeaveSpaceButton space={space} {...permissions} onLeft={onLeft} onError={setError} />
   </Modal>;
 }

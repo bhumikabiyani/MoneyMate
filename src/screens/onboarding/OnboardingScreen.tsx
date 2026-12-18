@@ -3,17 +3,20 @@ import type { PushTarget } from '../../navigation/pushIntent';
 import { ReadyNavigation } from '../../navigation/AppLinks';
 import { SpacesApp } from '../spaces/SpacesApp';
 import { InvitationCodeEntry } from '../../components/invite/InvitationCodeEntry';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, View } from 'react-native';
+import { PressableScale } from '../../components/ui/PressableScale';
+import { Text } from '../../components/ui/Text';
+import { useTheme } from '../../theme/ThemeProvider';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
-  OnboardingAction, OnboardingChoice, OnboardingField, OnboardingLayout, OnboardingPanel, onboardingStyles as styles,
+  OnboardingAction, OnboardingChoice, OnboardingField, OnboardingLayout, OnboardingPanel,
 } from '../../components/onboarding/OnboardingControls';
 import { useAuth } from '../../hooks/useAuth';
 import { useOnboarding } from '../../hooks/useOnboarding';
+import { useLaunchReady } from '../../navigation/LaunchScreen';
 import { useInviteIntent } from '../../navigation/InviteIntentProvider';
 import { presetAvatars, usageChoices, type PresetAvatar } from '../../services/onboarding';
 import type { OnboardingState, createOnboardingFlow } from '../../services/onboardingFlow';
-import { onboardingTheme } from '../../theme/onboardingTheme';
 import { PendingDeletionPanel, usePendingDeletion } from '../PendingDeletionPanel';
 
 const avatarLabels: Record<PresetAvatar, string> = {
@@ -35,18 +38,18 @@ function SetupStep({ state, flow, notificationAccessAvailable }: {
       return (
         <OnboardingLayout title="Set up your profile" description="Choose the name people will see in shared spaces." error={error}>
           <OnboardingField label="Display name" value={displayName} maxLength={80} onChangeText={(value) => flow.edit({ displayName: value })} disabled={busy} />
-          <View style={styles.group}>
-            <Text style={styles.label}>Avatar · Optional</Text>
-            <View style={styles.avatarRow} accessibilityRole="radiogroup">
+          <View className="mb-6">
+            <Text variant="overline" tone="muted" className="mb-2">Avatar · Optional</Text>
+            <View className="flex-row flex-wrap gap-2.5" accessibilityRole="radiogroup">
               {presetAvatars.map((preset) => (
-                <Pressable
+                <PressableScale
                   key={preset} accessibilityRole="radio" accessibilityLabel={avatarLabels[preset]}
                   accessibilityState={{ checked: avatar === preset, disabled: busy }} disabled={busy}
                   onPress={() => flow.edit({ avatar: avatar === preset ? null : preset })}
-                  style={[styles.avatar, avatar === preset && styles.avatarSelected]}
+                  className={`w-[52px] h-[52px] rounded-full items-center justify-center border-2 ${avatar === preset ? 'bg-primary-soft border-primary' : 'bg-surface border-line'}`}
                 >
-                  <Text style={styles.avatarText}>{preset}</Text>
-                </Pressable>
+                  <Text style={{ fontSize: 24, lineHeight: 32 }}>{preset}</Text>
+                </PressableScale>
               ))}
             </View>
             {avatar && <OnboardingAction label="Use default avatar" secondary disabled={busy} onPress={() => flow.edit({ avatar: null })} />}
@@ -57,13 +60,13 @@ function SetupStep({ state, flow, notificationAccessAvailable }: {
     case 'usage':
       return (
         <OnboardingLayout title="How will you use MoneyMate?" description="Your personal space is already set up." error={error}>
-          <View accessibilityRole="radiogroup" style={styles.group}>
+          <View accessibilityRole="radiogroup" className="gap-3">
             {usageChoices.map(({ value, label, description }) => (
               <OnboardingChoice key={value} label={label} description={description}
                 selected={usage === value} disabled={busy} onPress={() => flow.edit({ usage: value })} />
             ))}
           </View>
-          <View style={styles.actions}>
+          <View className="gap-2 mt-6">
             <OnboardingAction label="Continue" disabled={busy || !usage} onPress={() => { if (usage) void flow.usage(usage); }} />
             {back}
           </View>
@@ -73,7 +76,7 @@ function SetupStep({ state, flow, notificationAccessAvailable }: {
       return (
         <OnboardingLayout title="Name your shared space" description="You'll own this space. Your personal finances have their own space." error={error}>
           <OnboardingField label="Shared space name" value={sharedName} maxLength={120} onChangeText={(value) => flow.edit({ sharedName: value })} disabled={busy} />
-          <View style={styles.actions}>
+          <View className="gap-2 mt-6">
             <OnboardingAction label="Continue" disabled={busy} onPress={() => void flow.shared(sharedName)} />
             {back}
           </View>
@@ -83,17 +86,17 @@ function SetupStep({ state, flow, notificationAccessAvailable }: {
       return (
         <OnboardingLayout title="Smart expense tracking" description="Optional Android notification access" error={error}>
           <OnboardingPanel>
-            <Text style={styles.label}>What MoneyMate reads</Text>
-            <Text style={styles.description}>MoneyMate reads payment alert previews from supported wallet, bank, SMS and Gmail apps, even when MoneyMate is closed. It uses the app, title and preview text to suggest expenses.</Text>
-            <Text style={styles.label}>What stays private</Text>
-            <Text style={styles.description}>Previews and suggestions stay in private storage on this device. Only expense details you choose to save will sync. Members of a shared space can see expenses you save there.</Text>
-            <Text style={styles.label}>How to turn it off</Text>
-            <Text style={styles.description}>Open Notification access in Android settings and turn off MoneyMate.</Text>
+            <Text variant="bodyStrong" className="mb-1">What MoneyMate reads</Text>
+            <Text tone="muted" className="mb-4">MoneyMate reads payment alert previews from supported wallet, bank, SMS and Gmail apps, even when MoneyMate is closed. It uses the app, title and preview text to suggest expenses.</Text>
+            <Text variant="bodyStrong" className="mb-1">What stays private</Text>
+            <Text tone="muted" className="mb-4">Previews and suggestions stay in private storage on this device. Only expense details you choose to save will sync. Members of a shared space can see expenses you save there.</Text>
+            <Text variant="bodyStrong" className="mb-1">How to turn it off</Text>
+            <Text tone="muted" className="mb-4">Open Notification access in Android settings and turn off MoneyMate.</Text>
           </OnboardingPanel>
-          <View style={styles.actions}>
+          <View className="gap-2 mt-6">
             {notificationAccessAvailable ? (
               <OnboardingAction label="Allow notification access" disabled={busy} onPress={() => void flow.allowNotifications()} />
-            ) : <Text style={styles.description}>Notification access is unavailable on this device.</Text>}
+            ) : <Text tone="muted" className="mb-4">Notification access is unavailable on this device.</Text>}
             <OnboardingAction label="Not now" secondary={notificationAccessAvailable} disabled={busy} onPress={() => void flow.skipNotifications()} />
             {back}
           </View>
@@ -104,7 +107,7 @@ function SetupStep({ state, flow, notificationAccessAvailable }: {
         <OnboardingLayout title="Finish setup" description={draft.sharedName
           ? `Your personal space is ready. We'll set up ${draft.sharedName} when you finish.`
           : 'Your personal space is ready.'} error={error}>
-          <View style={styles.actions}>
+          <View className="gap-2 mt-6">
             <OnboardingAction label={busy ? 'Finishing…' : 'Finish setup'} disabled={busy} onPress={() => void flow.finish()} />
             {!draft.completionPending && back}
           </View>
@@ -120,7 +123,10 @@ export function OnboardingScreen() {
 }
 
 function AccountOnboarding({ accountId, signOut }: { accountId: string; signOut(): void }) {
+  const { colors } = useTheme();
   const { state, flow, notificationAccessAvailable } = useOnboarding(accountId);
+  // When setup is done, Home decides when the launch screen lifts.
+  useLaunchReady(state.status === 'setup' || state.status === 'profileError');
   const { pending, queue } = useInviteIntent(accountId);
   const [enterCode, setEnterCode] = useState(false);
   const [pushTarget, setPushTarget] = useState<PushTarget | null>(null);
@@ -135,7 +141,7 @@ function AccountOnboarding({ accountId, signOut }: { accountId: string; signOut(
     case 'loading':
       return (
         <OnboardingLayout title="Loading your profile">
-          <ActivityIndicator color={onboardingTheme.colors.accent} />
+          <ActivityIndicator color={colors.primary} />
         </OnboardingLayout>
       );
     case 'profileError':
@@ -149,10 +155,10 @@ function AccountOnboarding({ accountId, signOut }: { accountId: string; signOut(
       );
     case 'setup': {
       return (
-        <View style={{ flex: 1, backgroundColor: onboardingTheme.colors.background }}>
+        <View className="flex-1 bg-canvas">
           <SetupStep key={state.draft.step} state={state} flow={flow} notificationAccessAvailable={notificationAccessAvailable} />
-          <SafeAreaView edges={['bottom']} style={{ paddingHorizontal: onboardingTheme.spacing.screen, paddingBottom: onboardingTheme.spacing.compact }}>
-            {pending && <Text style={styles.description}>You can review your invitation after setup.</Text>}
+          <SafeAreaView edges={['bottom']} style={{ paddingHorizontal: 24, paddingBottom: 10 }}>
+            {pending && <Text tone="muted" className="mb-4">You can review your invitation after setup.</Text>}
             {!pending && state.draft.step === 'finish' && <OnboardingAction label="Enter invitation code" secondary
               disabled={state.busy} onPress={() => setEnterCode(true)} />}
             <OnboardingAction label="Sign out" secondary onPress={signOut} />

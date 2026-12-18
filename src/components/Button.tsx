@@ -1,5 +1,8 @@
 import React from 'react';
-import { TouchableOpacity, Text, ActivityIndicator, View } from 'react-native';
+import { ActivityIndicator, View } from 'react-native';
+import { PressableScale } from './ui/PressableScale';
+import { Text } from './ui/Text';
+import { useTheme } from '../theme/ThemeProvider';
 
 interface ButtonProps {
   title: string;
@@ -13,108 +16,47 @@ interface ButtonProps {
   icon?: React.ReactNode;
 }
 
+const container = {
+  primary: 'bg-primary',
+  secondary: 'bg-raised',
+  outline: 'bg-surface border border-line',
+  danger: 'bg-owe',
+  ghost: 'bg-transparent',
+} as const;
+
+const label = { primary: 'onPrimary', secondary: 'ink', outline: 'ink', danger: 'onPrimary', ghost: 'primary' } as const;
+
+// Heights keep 40+ px visible and a 48 px touch target (hitSlop) for small buttons.
+const sizes = {
+  sm: { box: 'min-h-[40px] px-4 rounded-xl', variant: 'label', slop: 4 },
+  md: { box: 'min-h-[48px] px-5 rounded-control', variant: 'bodyStrong', slop: 0 },
+  lg: { box: 'min-h-[56px] px-6 rounded-2xl', variant: 'bodyStrong', slop: 0 },
+} as const;
+
 export const Button: React.FC<ButtonProps> = ({
-  title,
-  accessibilityLabel,
-  onPress,
-  variant = 'primary',
-  size = 'md',
-  loading = false,
-  disabled = false,
-  className = '',
-  icon,
+  title, accessibilityLabel, onPress, variant = 'primary', size = 'md', loading = false, disabled = false, className = '', icon,
 }) => {
-  const getContainerStyle = () => {
-    let base = 'flex-row items-center justify-center rounded-2xl ';
-    
-    if (disabled || loading) {
-      base += 'opacity-50 ';
-    }
-
-    switch (variant) {
-      case 'primary':
-        base += 'bg-primary-500 active:bg-primary-600';
-        break;
-      case 'secondary':
-        base += 'bg-slate-200 active:bg-slate-300';
-        break;
-      case 'outline':
-        base += 'bg-transparent border border-slate-300 active:bg-slate-100';
-        break;
-      case 'danger':
-        base += 'bg-brand-rose active:bg-rose-600';
-        break;
-      case 'ghost':
-        base += 'bg-transparent active:bg-slate-100';
-        break;
-    }
-
-    switch (size) {
-      case 'sm':
-        base += ' px-4 py-2';
-        break;
-      case 'md':
-        base += ' px-6 py-3.5';
-        break;
-      case 'lg':
-        base += ' px-8 py-4.5';
-        break;
-    }
-
-    return base;
-  };
-
-  const getTextStyle = () => {
-    let base = 'font-semibold text-center ';
-
-    switch (variant) {
-      case 'primary':
-      case 'danger':
-        base += 'text-white';
-        break;
-      case 'secondary':
-        base += 'text-slate-800';
-        break;
-      case 'outline':
-        base += 'text-slate-700';
-        break;
-      case 'ghost':
-        base += 'text-slate-600';
-        break;
-    }
-
-    switch (size) {
-      case 'sm':
-        base += ' text-xs';
-        break;
-      case 'md':
-        base += ' text-sm';
-        break;
-      case 'lg':
-        base += ' text-base';
-        break;
-    }
-
-    return base;
-  };
-
+  const { colors } = useTheme();
+  const inactive = disabled || loading;
+  const s = sizes[size];
   return (
-    <TouchableOpacity
+    <PressableScale
       accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
+      accessibilityLabel={accessibilityLabel ?? title}
+      accessibilityState={{ disabled: inactive, busy: loading }}
       onPress={onPress}
-      disabled={disabled || loading}
-      activeOpacity={0.7}
-      className={`${getContainerStyle()} ${className}`}
+      disabled={inactive}
+      hitSlop={s.slop}
+      className={`flex-row items-center justify-center ${s.box} ${container[variant]} ${inactive ? 'opacity-50' : ''} ${className}`}
     >
       {loading ? (
-        <ActivityIndicator color={variant === 'primary' || variant === 'danger' ? '#fff' : '#64748b'} size="small" />
+        <ActivityIndicator color={variant === 'primary' || variant === 'danger' ? colors.onPrimary : colors.muted} size="small" />
       ) : (
         <View className="flex-row items-center justify-center">
           {icon && <View className="mr-2">{icon}</View>}
-          <Text className={getTextStyle()}>{title}</Text>
+          <Text variant={s.variant} tone={label[variant]} className="text-center">{title}</Text>
         </View>
       )}
-    </TouchableOpacity>
+    </PressableScale>
   );
 };
