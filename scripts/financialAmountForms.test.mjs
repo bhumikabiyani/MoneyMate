@@ -6,6 +6,7 @@ import ts from 'typescript';
 import * as financialInputs from '../src/services/financialInputs.ts';
 import * as money from '../src/services/money.ts';
 import * as dateRanges from '../src/services/dateRanges.ts';
+import * as categoryNames from '../src/utils/categoryNames.ts';
 import * as tokens from '../src/theme/tokens.ts';
 
 const invalidAmounts = [
@@ -88,9 +89,14 @@ function fixture(kind) {
       shared[prefix + name] = { [name]: module };
     }
   }
-  for (const name of ['Chip', 'Icon', 'Segmented', 'Text']) shared[`../../components/ui/${name}`] = { [name]: name };
-  shared['../../components/ui/MoneyText'] = { formatInr: String };
-  shared['lucide-react-native'] = { ArrowLeftRight: 'ArrowLeftRight', ArrowRight: 'ArrowRight' };
+  const ui = (prefix) => ({
+    ...Object.fromEntries(['Chip', 'Icon', 'Segmented', 'Text', 'EmptyState', 'PressableScale'].map((name) => [prefix + name, { [name]: name }])),
+    [`${prefix}ListRow`]: { ListRow: 'ListRow', Tile: 'Tile' },
+    [`${prefix}MoneyText`]: { MoneyText: 'MoneyText', formatInr: String },
+    [`${prefix}Progress`]: { ProgressBar: 'ProgressBar', ProgressRing: 'ProgressRing' },
+  });
+  Object.assign(shared, ui('../../components/ui/'));
+  shared['lucide-react-native'] = new Proxy({}, { get: (_, name) => name });
   shared['../../services/financialInputs'] = financialInputs;
   shared['../services/financialInputs'] = financialInputs;
   const render = (component, props) => {
@@ -112,14 +118,16 @@ function fixture(kind) {
         accountId: 'me', index: { categories: new Map([[category.id, category]]) }, reads: {},
         canWriteFinancial: true, financialRevision: () => 0, writeFinancial: (_area, _space, run) => run(writer),
       }) },
-      './spaces/SpaceControls': { SpaceLoadContent: 'SpaceLoadContent' },
+      './spaces/SpaceControls': { SpaceLoadContent: 'SpaceLoadContent', formatTransactionDate: String },
+      '../utils/categoryNames': categoryNames,
+      ...ui('../components/ui/'),
       './spaces/useSpaceRead': { useSpaceRead: () => ({ view: { kind: 'content' }, data: { categories: [category], savings: [] } }) },
     };
     const component = kind === 'budget'
       ? loadScreen('../src/screens/BudgetsScreen.tsx', modules).BudgetsScreen
       : loadScreen('../src/screens/SavedInsteadScreen.tsx', modules).SavedInsteadScreen;
     const view = () => render(component);
-    find(view(), 'TouchableOpacity', kind === 'budget' ? { accessibilityLabel: 'Add budget' } : {}).onPress();
+    find(view(), 'Button', { title: kind === 'budget' ? 'New budget' : 'Log a skipped purchase' }).onPress();
     if (kind === 'saving') find(view(), 'Input', { label: 'What did you avoid buying?' }).onChangeText('Synthetic purchase');
     return { view, writes, AmountInput, setAmount, label: kind === 'budget' ? 'Monthly Limit' : 'Amount Saved',
       button: kind === 'budget' ? 'Save Budget' : 'Log Savings' };
@@ -234,6 +242,15 @@ describe('a new category from the expense form', () => {
     assert.equal(save.disabled, false);
     await save.onPress();
     assert.deepEqual(writes.map(({ p_title, p_amount, p_category_id }) => [p_title, p_amount, p_category_id]), [['Lunch', 120, 'office']]);
+  });
+});
+
+describe('category names across spaces', () => {
+  test('adds the space only where two categories share a name', () => {
+    const rows = [{ id: '1', name: 'Fuel', icon: 'a', space_id: 'home' }, { id: '2', name: 'fuel', icon: 'b', space_id: 'trip' },
+      { id: '3', name: 'Food', icon: 'c', space_id: null }, { id: '4', name: 'Pets', icon: 'd', space_id: 'home' }];
+    const names = categoryNames.distinctCategoryNames(rows, (id) => ({ home: 'Home', trip: 'Goa' })[id]).map(({ name }) => name);
+    assert.deepEqual(names, ['Fuel · Home', 'fuel · Goa', 'Food', 'Pets']);
   });
 });
 

@@ -19,6 +19,7 @@ import { authenticatedScreenReads } from '../../services/screenData';
 import { createRemoteSpaces } from '../../services/remoteSpaces';
 import { createRemoteMembers } from '../../services/remoteMembers';
 import { InboxScreen } from '../InboxScreen';
+import { useInboxCount } from './useInboxCount';
 import { AccountScreen } from '../AccountScreen';
 import { createInboxSubmissions } from '../../services/inboxSubmissions';
 import { createFinancialMutations } from '../../services/financialMutations';
@@ -96,7 +97,8 @@ function TabScene({ children }: { children: ReactNode }) {
 function SpacesTabs({ target, navigation }: {
   target: PushTarget | null; navigation: NativeStackNavigationProp<SpacesStackParamList, 'Tabs'>;
 }) {
-  const { index, select } = useSpaces();
+  const { accountId, index, select } = useSpaces();
+  const [inboxCount, setInboxCount] = useInboxCount(accountId);
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const [picking, setPicking] = useState<{ shortcut: SpaceShortcut; spaces: Space[] } | null>(null);
@@ -160,8 +162,10 @@ function SpacesTabs({ target, navigation }: {
           onChange={(view) => tabs.setParams({ view, add: undefined })} addSaving={route.params?.add}
           onAddSaving={() => tabs.setParams({ add: undefined })} /></TabScene>}
       </Tabs.Screen>
-      <Tabs.Screen name="Inbox" options={{ tabBarIcon: icons.Inbox }}>
-        {({ navigation: tabs }) => <TabScene><InboxScreen submissions={inbox!} onBack={() => tabs.navigate('Home')} /></TabScene>}
+      <Tabs.Screen name="Inbox" options={{ tabBarIcon: icons.Inbox, tabBarBadge: inboxCount > 0 ? (inboxCount > 99 ? '99+' : inboxCount) : undefined,
+        tabBarBadgeStyle: { backgroundColor: colors.gold, color: colors.onGoldSoft, fontFamily: fontFamily.extrabold, fontSize: 11 },
+        tabBarAccessibilityLabel: inboxCount > 0 ? `Inbox, ${inboxCount} to review` : 'Inbox' }}>
+        {() => <TabScene><InboxScreen submissions={inbox!} onCount={setInboxCount} /></TabScene>}
       </Tabs.Screen>
     </Tabs.Navigator>
     {picking && <SpacePicker title={picking.shortcut === 'expense' ? 'Add expense to' : 'Settle up in'} spaces={picking.spaces}

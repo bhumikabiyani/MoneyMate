@@ -1,286 +1,102 @@
-import React, { useState, useMemo, useCallback } from 'react';
-import {
-  View,
-  Text,
-  ScrollView,
-  TouchableOpacity
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import Svg, { Circle } from 'react-native-svg';
-import { Card } from '../components/Card';
+import React, { useCallback, useMemo, useState } from 'react';
+import { ScrollView, View } from 'react-native';
+import { ChartNoAxesColumn } from 'lucide-react-native';
+import { Button } from '../components/Button';
 import { DatePicker } from '../components/DatePicker';
 import { Modal } from '../components/Modal';
-import { Button } from '../components/Button';
-import { useSpaces } from './spaces/SpaceWorkspace';
-import { SpaceLoadContent, SpaceSwitcher, formatMoney } from './spaces/SpaceControls';
-import { analyticsSummary } from '../services/spaceCalculations';
-import { getAnalyticsRanges } from '../services/dateRanges';
+import { Chip } from '../components/ui/Chip';
+import { EmptyState } from '../components/ui/EmptyState';
+import { Icon } from '../components/ui/Icon';
+import { Tile } from '../components/ui/ListRow';
+import { MoneyText } from '../components/ui/MoneyText';
+import { ProgressBar } from '../components/ui/Progress';
+import { Text } from '../components/ui/Text';
+import { getAnalyticsRanges, type AnalyticsFilterType } from '../services/dateRanges';
 import type { ScreenReads } from '../services/screenData';
+import { analyticsSummary } from '../services/spaceCalculations';
+import { SpaceLoadContent, SpaceSwitcher, formatMoney } from './spaces/SpaceControls';
+import { useSpaces } from './spaces/SpaceWorkspace';
 import { useSpaceRead } from './spaces/useSpaceRead';
 
-const CATEGORY_COLORS: Record<string, string> = {
-  food: '#F59E0B',           // Amber
-  online_grocery: '#6366F1', // Indigo
-  offline_grocery: '#06B6D4',// Cyan
-  shopping: '#EC4899',      // Pink
-  travel: '#10B981',        // Emerald
-  entertainment: '#8B5CF6', // Violet
-  bills: '#EF4444',         // Red
-  health: '#14B8A6',        // Teal
-  home: '#3B82F6',          // Blue
-  other: '#64748B',         // Slate
-};
+// Bars share one colour: length says how much, the icon and name say what.
+const oneColor = () => '';
+const monthName = new Intl.DateTimeFormat('en-IN', { month: 'long' });
+const shortDay = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
 
-const HASHED_COLORS = [
-  '#F43F5E', '#10B981', '#6366F1', '#D946EF', '#F59E0B',
-  '#06B6D4', '#8B5CF6', '#84CC16', '#EC4899', '#3B82F6'
-];
-
-const getCategoryColor = (id: string, index: number) => {
-  if (CATEGORY_COLORS[id]) return CATEGORY_COLORS[id];
-  return HASHED_COLORS[index % HASHED_COLORS.length];
-};
-
+/** Where the money went in a period, biggest category first. */
 export const AnalyticsScreen: React.FC = () => {
   const { index, scope, reads, financialRevision } = useSpaces();
-  const [filterType, setFilterType] = useState<'this_month' | 'last_month' | 'custom'>('this_month');
+  const [filterType, setFilterType] = useState<AnalyticsFilterType>('this_month');
   const [customStart, setCustomStart] = useState(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [customEnd, setCustomEnd] = useState(new Date());
-  const [customFilterModalVisible, setCustomFilterModalVisible] = useState(false);
+  const [choosingDates, setChoosingDates] = useState(false);
   const today = new Date();
   const year = today.getFullYear();
   const month = today.getMonth();
   const { range, prevRange } = useMemo(() => getAnalyticsRanges(filterType, customStart, customEnd, new Date(year, month, 1)),
     [filterType, customStart, customEnd, year, month]);
-  const fetchAnalytics = useCallback((reader: ScreenReads, id: string) => reader.analytics(id, scope, range, prevRange, getCategoryColor),
+  const fetchAnalytics = useCallback((reader: ScreenReads, id: string) => reader.analytics(id, scope, range, prevRange, oneColor),
     [scope, range, prevRange]);
   const request = useSpaceRead(JSON.stringify(['analytics', scope, range, prevRange]), fetchAnalytics, financialRevision('analytics', scope));
-  const fixtureSummary = useMemo(() => !reads && index ? analyticsSummary(index, scope, range, prevRange, getCategoryColor) : null,
+  const fixtureSummary = useMemo(() => !reads && index ? analyticsSummary(index, scope, range, prevRange, oneColor) : null,
     [reads, index, scope, range, prevRange]);
   const summary = reads ? request.data : fixtureSummary;
-  const totalSpend = summary?.totalSpend ?? 0;
-  const prevMonthSpend = summary?.prevMonthSpend ?? 0;
-  const highestCategory = summary?.highestCategory ?? null;
-  const chartData = summary?.chartData ?? [];
+  const total = summary?.totalSpend ?? 0;
+  const previous = summary?.prevMonthSpend ?? 0;
+  const categories = summary?.chartData ?? [];
+  const custom = filterType === 'custom';
+  const customLabel = `${shortDay.format(customStart)} – ${shortDay.format(customEnd)}`;
+  const previousMonth = monthName.format(prevRange.start);
+  // This month is still running, so it is compared with *all* of the last one, and says so.
+  const difference = Math.round((total - previous) * 100) / 100;
+  const comparison = previous === 0 ? `Nothing recorded in ${previousMonth}`
+    : custom ? `${previousMonth} came to ${formatMoney(previous)}`
+      : difference === 0 ? `The same as all of ${previousMonth}`
+        : `${formatMoney(Math.abs(difference))} ${difference > 0 ? 'more' : 'less'} than all of ${previousMonth}`;
 
-  const getMonthlyComparisonText = () => {
-    if (totalSpend === 0 && prevMonthSpend === 0) return 'No spending data available';
-    if (prevMonthSpend === 0) return 'First month of transactions tracked';
-
-    const diff = totalSpend - prevMonthSpend;
-    const pct = Math.abs((diff / prevMonthSpend) * 100).toFixed(0);
-    const direction = diff > 0 ? 'more' : 'less';
-    const arrow = diff > 0 ? '▲' : '▼';
-    const colorClass = diff > 0 ? 'text-brand-rose' : 'text-brand-emerald';
-
-    return {
-      arrow,
-      pct,
-      direction,
-      colorClass,
-    };
-  };
-
-  const compData = getMonthlyComparisonText();
-
-  // Donut SVG parameters
-  const size = 180;
-  const strokeWidth = 18;
-  const radius = (size - strokeWidth) / 2;
-  const circumference = 2 * Math.PI * radius;
-
-  // Compute segments coordinates
-  let cumulativePercentage = 0;
-
-  return (
-    <SafeAreaView edges={[]} className="flex-1 bg-slate-50">
-      {/* Header with space switcher */}
-      <View className="pt-4 pb-3 bg-white border-b border-slate-100">
-        <View className="px-6 mb-3">
-          <Text className="text-slate-500 text-xs font-semibold uppercase tracking-wider">Analytics</Text>
-          <Text className="text-2xl font-black text-slate-800 tracking-tight">Category Spending</Text>
-        </View>
-
-        <SpaceSwitcher />
-      </View>
-
-      {/* Date Filter selector tabs */}
-      <View className="flex-row bg-white border-b border-slate-200/50 px-5 py-3">
-        <TouchableOpacity
-          onPress={() => setFilterType('this_month')}
-          className={`flex-1 items-center py-2 rounded-xl ${
-            filterType === 'this_month' ? 'bg-primary-100 border border-primary-300' : 'bg-transparent'
-          }`}
-        >
-          <Text className={`text-xs font-bold ${filterType === 'this_month' ? 'text-primary-700' : 'text-slate-500'}`}>
-            This Month
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          onPress={() => setFilterType('last_month')}
-          className={`flex-1 items-center py-2 rounded-xl mx-2 ${
-            filterType === 'last_month' ? 'bg-primary-100 border border-primary-300' : 'bg-transparent'
-          }`}
-        >
-          <Text className={`text-xs font-bold ${filterType === 'last_month' ? 'text-primary-700' : 'text-slate-500'}`}>
-            Last Month
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          onPress={() => {
-            setFilterType('custom');
-            setCustomFilterModalVisible(true);
-          }}
-          className={`flex-1 items-center py-2 rounded-xl ${
-            filterType === 'custom' ? 'bg-primary-100 border border-primary-300' : 'bg-transparent'
-          }`}
-        >
-          <Text className={`text-xs font-bold ${filterType === 'custom' ? 'text-primary-700' : 'text-slate-500'}`}>
-            Custom Range
-          </Text>
-        </TouchableOpacity>
-      </View>
-
-      <SpaceLoadContent title="Couldn't load your analytics" readView={request.view} retryRead={() => void request.load(true)}>
-        <ScrollView showsVerticalScrollIndicator={false} className="flex-grow px-5 pt-4">
-
-          {/* SVG Donut Chart */}
-          {chartData.length === 0 ? (
-            <Card variant="outline" className="items-center justify-center py-12 bg-white border-slate-200/50 mb-4">
-              <Text className="text-4xl mb-2">📊</Text>
-              <Text className="text-slate-700 font-bold text-sm">No spendings in this period</Text>
-              <Text className="text-slate-400 text-xs text-center mt-1">
-                Change your filter or log new expenses inside spaces to see analytics.
-              </Text>
-            </Card>
-          ) : (
-            <Card variant="outline" className="bg-white border-slate-200/50 mb-4 items-center p-6">
-              <View className="relative w-[180px] h-[180px] justify-center items-center">
-                {/* SVG Drawing circles */}
-                <Svg width={size} height={size} style={{ transform: [{ rotate: '-90deg' }] }}>
-                  <Circle
-                    cx={size / 2}
-                    cy={size / 2}
-                    r={radius}
-                    stroke="#f1f5f9" // background circle
-                    strokeWidth={strokeWidth}
-                    fill="transparent"
-                  />
-                  {chartData.map((item, index) => {
-                    const strokeDashoffset = circumference - (circumference * item.percentage) / 100;
-                    const rotateAngle = (cumulativePercentage / 100) * 360;
-                    cumulativePercentage += item.percentage;
-
-                    return (
-                      <Circle
-                        key={`segment-${index}`}
-                        cx={size / 2}
-                        cy={size / 2}
-                        r={radius}
-                        stroke={item.color}
-                        strokeWidth={strokeWidth}
-                        strokeDasharray={`${circumference} ${circumference}`}
-                        strokeDashoffset={strokeDashoffset}
-                        fill="transparent"
-                        transform={`rotate(${rotateAngle} ${size / 2} ${size / 2})`}
-                      />
-                    );
-                  })}
-                </Svg>
-
-                {/* Inner Text summary (Total spend) */}
-                <View className="absolute items-center">
-                  <Text className="text-slate-500 text-[11px] font-extrabold uppercase tracking-wider">Total Spent</Text>
-                  <Text className="text-slate-900 text-2xl font-black mt-0.5">{formatMoney(totalSpend)}</Text>
-                </View>
-              </View>
-            </Card>
-          )}
-
-          {/* Highest spend and MoM analytics cards */}
-          {chartData.length > 0 && (
-            <View className="flex-row justify-between mb-4">
-              {highestCategory && (
-                <Card variant="outline" className="w-[48%] bg-white border-slate-100 p-4">
-                  <Text className="text-slate-400 text-[9px] font-bold uppercase tracking-wider">Highest Spend</Text>
-                  <View className="flex-row items-center mt-1.5">
-                    <Text className="text-base mr-1">{highestCategory.icon}</Text>
-                    <Text className="text-slate-800 text-xs font-black truncate flex-1" numberOfLines={1}>
-                      {highestCategory.name}
-                    </Text>
-                  </View>
-                  <Text className="text-slate-800 text-sm font-black mt-1">{formatMoney(highestCategory.amount)}</Text>
-                </Card>
-              )}
-
-              {typeof compData === 'object' && (
-                <Card variant="outline" className="w-[48%] bg-white border-slate-100 p-4">
-                  <Text className="text-slate-400 text-[9px] font-bold uppercase tracking-wider">MoM Comparison</Text>
-                  <View className="flex-row items-center mt-2">
-                    <Text className={`${compData.colorClass} text-xs font-black mr-1`}>
-                      {compData.arrow} {compData.pct}%
-                    </Text>
-                    <Text className="text-slate-500 text-[10px] font-medium">{compData.direction}</Text>
-                  </View>
-                  <Text className="text-slate-400 text-[9px] mt-2 font-semibold">
-                    Prev: {formatMoney(prevMonthSpend)}
-                  </Text>
-                </Card>
-              )}
+  return <View className="flex-1 bg-canvas">
+    <SpaceSwitcher />
+    <View className="flex-row flex-wrap gap-2 px-5 pt-2 pb-1">
+      <Chip label="This month" selected={filterType === 'this_month'} onPress={() => setFilterType('this_month')} />
+      <Chip label="Last month" selected={filterType === 'last_month'} onPress={() => setFilterType('last_month')} />
+      <Chip label={custom ? customLabel : 'Choose dates'} selected={custom} onPress={() => setChoosingDates(true)} />
+    </View>
+    <SpaceLoadContent title="Couldn't load your spending" readView={request.view} retryRead={() => void request.load(true)}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 40 }}>
+        {categories.length === 0
+          ? <EmptyState icon={<Icon icon={ChartNoAxesColumn} size={28} color="primary" />} title="Nothing spent in this period"
+            hint="Try another month or space, or add an expense." />
+          : <>
+            <View className="rounded-card bg-hero p-5 mb-4">
+              <Text variant="label" tone="heroMuted">{custom ? `Spent ${customLabel}` : `Spent in ${monthName.format(range.start)}`}</Text>
+              <MoneyText amount={total} variant="amount" tone="hero" numberOfLines={1} />
+              <Text variant="label" tone="heroMuted" className="mt-1">{comparison}</Text>
             </View>
-          )}
-
-          {/* Categories details list */}
-          {chartData.length > 0 && (
-            <Card variant="outline" className="bg-white border-slate-200/50 mb-6 p-4">
-              <Text className="text-slate-500 text-xs font-bold uppercase tracking-wider mb-3">Categories Share</Text>
-              
-              {chartData.map((item) => (
-                <View key={item.id} className="flex-row items-center justify-between py-2.5 border-b border-slate-50 last:border-0">
-                  <View className="flex-row items-center flex-1 mr-3">
-                    {/* Circle Color Dot */}
-                    <View className="w-3 h-3 rounded-full mr-2" style={{ backgroundColor: item.color }} />
-                    <Text className="text-slate-500 text-sm mr-2">{item.icon}</Text>
-                    <Text className="text-slate-700 text-sm font-semibold truncate flex-1" numberOfLines={1}>{item.name}</Text>
+            <Text variant="overline" tone="muted" className="mb-2">By category</Text>
+            <View className="rounded-card bg-surface border border-line px-4 py-1">
+              {categories.map((category, position) => <View key={category.id} accessible
+                accessibilityLabel={`${category.name}, ${formatMoney(category.amount)}, ${category.percentage}% of spending`}
+                className={`flex-row items-center py-3 ${position ? 'border-t border-line' : ''}`}>
+                <Tile size={40}>{category.icon}</Tile>
+                <View className="flex-1 ml-3">
+                  <View className="flex-row items-baseline mb-1.5">
+                    <Text variant="bodyStrong" numberOfLines={1} className="flex-1 mr-3">{category.name}</Text>
+                    <Text variant="bodyStrong" weight="extrabold" numeric>{formatMoney(category.amount)}</Text>
+                    <Text variant="caption" tone="muted" numeric className="w-11 text-right">{Math.round(category.percentage) || '<1'}%</Text>
                   </View>
-                  <View className="items-end">
-                    <Text className="text-slate-800 text-xs font-bold">{formatMoney(item.amount)}</Text>
-                    <Text className="text-slate-400 text-[10px] font-semibold mt-0.5">{item.percentage}%</Text>
-                  </View>
+                  <ProgressBar value={category.percentage / 100} />
                 </View>
-              ))}
-            </Card>
-          )}
-          
-          <View className="h-10" />
-        </ScrollView>
-      </SpaceLoadContent>
-
-      {/* CUSTOM RANGE PICKER MODAL */}
-      <Modal
-        visible={customFilterModalVisible}
-        onClose={() => setCustomFilterModalVisible(false)}
-        title="Custom Date Range"
-      >
-        <DatePicker
-          label="Start Date"
-          value={customStart}
-          onChange={setCustomStart}
-        />
-        <DatePicker
-          label="End Date"
-          value={customEnd}
-          onChange={setCustomEnd}
-        />
-        <Button
-          title="Apply Range"
-          onPress={() => setCustomFilterModalVisible(false)}
-          variant="primary"
-          className="mt-4"
-        />
-      </Modal>
-    </SafeAreaView>
-  );
+              </View>)}
+            </View>
+          </>}
+      </ScrollView>
+    </SpaceLoadContent>
+    <Modal visible={choosingDates} onClose={() => setChoosingDates(false)} title="Choose dates"
+      footer={<Button title="Show spending" size="lg" disabled={customEnd < customStart && customEnd.toDateString() !== customStart.toDateString()}
+        onPress={() => { setFilterType('custom'); setChoosingDates(false); }} />}>
+      <DatePicker label="From" value={customStart} onChange={setCustomStart} />
+      <DatePicker label="To" value={customEnd} onChange={setCustomEnd}
+        error={customEnd < customStart && customEnd.toDateString() !== customStart.toDateString() ? 'Choose a date on or after the first one.' : undefined} />
+    </Modal>
+  </View>;
 };

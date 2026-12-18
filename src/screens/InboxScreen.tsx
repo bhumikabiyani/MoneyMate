@@ -1,18 +1,23 @@
 import React, { useCallback, useRef, useState } from 'react';
-import {
-  View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Alert, AppState, RefreshControl,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ActivityIndicator, Alert, AppState, RefreshControl, ScrollView, View } from 'react-native';
+import { BellRing, Inbox as InboxIcon, ReceiptText } from 'lucide-react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { InboxService, type PendingInboxItem } from '../services/inbox';
 import { inboxConsent } from '../services/inboxConsent';
 import { FinancialMutationError } from '../services/financialMutations';
 import type { ExpenseFields } from '../services/financialInputs';
 import type { InboxSubmissions } from '../services/inboxSubmissions';
-import { Card } from '../components/Card';
 import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
+import { EmptyState } from '../components/ui/EmptyState';
+import { Icon } from '../components/ui/Icon';
+import { Tile } from '../components/ui/ListRow';
+import { formatInr } from '../components/ui/MoneyText';
+import { PressableScale } from '../components/ui/PressableScale';
+import { Text } from '../components/ui/Text';
+import { useTheme } from '../theme/ThemeProvider';
 import { ExpenseForm } from './spaces/FinancialForms';
+import { SpacePicker } from './spaces/SpacePicker';
 import { useSpaces } from './spaces/SpaceWorkspace';
 
 function relativeTime(ms: number): string {
@@ -25,8 +30,9 @@ function relativeTime(ms: number): string {
   return days === 1 ? 'yesterday' : `${days}d ago`;
 }
 
-export function InboxScreen({ submissions, onBack }: { submissions: InboxSubmissions; onBack(): void }) {
+export function InboxScreen({ submissions, onCount }: { submissions: InboxSubmissions; onCount(count: number): void }) {
   const { accountId, index, canWriteFinancial, writeFinancial, writing, isCurrentAccount, refresh: refreshSpaces } = useSpaces();
+  const { colors } = useTheme();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [androidAccess, setAndroidAccess] = useState(false);
@@ -57,6 +63,7 @@ export function InboxScreen({ submissions, onBack }: { submissions: InboxSubmiss
       if (current()) {
         setAndroidAccess(enabled);
         setItems(pending);
+        onCount(pending.length);
         setLegacyCount(legacy.total);
         setSyncFailed(InboxService.lastSyncFailed());
       }
@@ -70,7 +77,7 @@ export function InboxScreen({ submissions, onBack }: { submissions: InboxSubmiss
         setRefreshing(false);
       }
     }
-  }, [accountId, isCurrentAccount]);
+  }, [accountId, isCurrentAccount, onCount]);
 
   useFocusEffect(useCallback(() => {
     mounted.current = true;
@@ -169,102 +176,90 @@ export function InboxScreen({ submissions, onBack }: { submissions: InboxSubmiss
   }).sort((a, b) => Number(b.id === accountId) - Number(a.id === accountId));
   const dismissible = items.filter((item) => !item.submission);
 
-  return <SafeAreaView edges={[]} className="flex-1 bg-slate-50">
-    <View className="px-6 pt-4 pb-3 flex-row items-center justify-between bg-white border-b border-slate-100">
-      <View className="flex-row items-center">
-        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Back to dashboard" onPress={onBack}
-          className="w-9 h-9 rounded-full bg-slate-100 items-center justify-center mr-3">
-          <Text className="text-slate-600 text-base font-bold">‹</Text>
-        </TouchableOpacity>
-        <View>
-          <Text className="text-slate-500 text-[10px] font-semibold uppercase tracking-wider">Auto-import</Text>
-          <Text className="text-xl font-black text-slate-800 tracking-tight">Expense Inbox 📥</Text>
-        </View>
+  // With a single space there is nothing to choose.
+  const startReview = (item: PendingInboxItem) => {
+    if (!isCurrentAccount()) return;
+    if (canWriteFinancial && spaces.length === 1) setReview({ item, spaceId: spaces[0].id });
+    else setPickerFor(item);
+  };
+
+  return <View className="flex-1 bg-canvas">
+    <View className="px-5 pt-3 pb-3 flex-row items-center justify-between">
+      <View>
+        {items.length > 0 && <Text variant="overline" tone="muted">{items.length} to review</Text>}
+        <Text variant="title" accessibilityRole="header">Inbox</Text>
       </View>
-      {dismissible.length > 1 && <TouchableOpacity disabled={writing} onPress={() => Alert.alert(
-        'Ignore unsubmitted payments?', `${dismissible.length} payments will be dismissed.`, [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Ignore', style: 'destructive', onPress: () => ignore() },
-        ])}>
-        <Text className="text-brand-rose text-xs font-bold">Ignore all</Text>
-      </TouchableOpacity>}
+      {canCapture && androidAccess && <PressableScale accessibilityRole="button" accessibilityLabel="Capture settings" onPress={() => setDisclosure(true)}
+        className="h-11 px-4 rounded-full bg-surface border border-line flex-row items-center">
+        <Icon icon={BellRing} size={18} /><Text variant="label" weight="bold" className="ml-2">Capture</Text>
+      </PressableScale>}
     </View>
 
-    <ScrollView className="flex-1 px-5 pt-4" showsVerticalScrollIndicator={false}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => {
+    <ScrollView className="flex-1" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40 }}
+      refreshControl={<RefreshControl refreshing={refreshing} colors={[colors.primary]} tintColor={colors.primary} onRefresh={() => {
         void refresh(true);
         void refreshSpaces({ force: true });
       }} />}>
-      {canCapture && <Card variant="flat" className="bg-amber-50 border border-amber-200 rounded-3xl p-5 mb-4">
-        <Text className="text-amber-900 text-sm font-extrabold mb-1">Notification capture</Text>
-        <Text className="text-amber-800 text-xs leading-relaxed mb-3">
-          {androidAccess ? 'Android notification access is on. Capture runs only while it is allowed for this account.'
-            : 'Allow Android notification access to review payment suggestions here.'}
-        </Text>
-        <Button title="Notification access settings" size="sm" onPress={() => setDisclosure(true)} />
-      </Card>}
-      {legacyCount > 0 && <Card variant="outline" className="mb-4">
-        <Text className="text-slate-800 text-xs font-extrabold mb-2">{legacyCount} earlier captures on this phone</Text>
-        <Button title="Review & import" size="sm" variant="outline" onPress={importLegacy} />
-      </Card>}
-      {notice !== '' && <Text accessibilityRole="alert" className="text-slate-700 font-semibold mb-3">{notice}</Text>}
-      {syncFailed && <Card variant="flat" className="bg-amber-50 p-3 mb-4">
-        <Text className="text-amber-800 text-xs mb-2">Could not read the Inbox. Captures stay on this device.</Text>
-        <Button title="Retry Inbox" size="sm" variant="outline" onPress={() => void refresh(true)} />
-      </Card>}
-      {loading ? <ActivityIndicator className="py-16" color="#22c55e" /> : !items.length && !syncFailed ?
-        <Card variant="outline" className="items-center py-12 bg-white border-dashed border-slate-300">
-          <Text className="text-3xl mb-2">🎉</Text>
-          <Text className="text-slate-700 font-bold">All caught up</Text>
-          <Text className="text-slate-500 text-xs mt-2 text-center">Detected payments will appear here for review.</Text>
-        </Card> : items.map((item) => {
+      {!loading && canCapture && !androidAccess && <View className="rounded-card bg-gold-soft p-4 mb-4">
+        <Text variant="bodyStrong" tone="gold">Catch payments automatically</Text>
+        <Text variant="label" tone="gold" className="mt-1 mb-3">MoneyMate can read payment alerts and suggest expenses here. Nothing is added until you say so.</Text>
+        <Button title="Set up capture" size="sm" className="self-start" onPress={() => setDisclosure(true)} />
+      </View>}
+      {legacyCount > 0 && <View className="rounded-card bg-surface border border-line p-4 mb-4">
+        <Text variant="bodyStrong" className="mb-3">{legacyCount} earlier {legacyCount === 1 ? 'capture' : 'captures'} on this phone</Text>
+        <Button title="Review & import" size="sm" variant="outline" className="self-start" onPress={importLegacy} />
+      </View>}
+      {notice !== '' && <Text variant="label" accessibilityRole="alert" className="bg-raised rounded-control p-3 mb-3">{notice}</Text>}
+      {syncFailed && <View className="rounded-card bg-gold-soft p-4 mb-4">
+        <Text variant="label" tone="gold" className="mb-3">Could not read the Inbox. Captures stay on this device.</Text>
+        <Button title="Retry Inbox" size="sm" variant="outline" className="self-start" onPress={() => void refresh(true)} />
+      </View>}
+      {loading ? <ActivityIndicator className="py-16" color={colors.primary} /> : !items.length && !syncFailed
+        ? <EmptyState icon={<Icon icon={InboxIcon} size={28} color="primary" />} title="All caught up" hint="Payments we spot will wait here for you to add or ignore." />
+        : items.map((item) => {
           const destination = item.submission?.spaceId;
-          return <TouchableOpacity key={item.id} activeOpacity={0.8} onLongPress={() => {
-            if (isCurrentAccount()) setOriginal(item);
-          }}>
-            <Card variant="outline" className="bg-white rounded-2xl p-4 mb-3 border-slate-100">
-              <View className="flex-row items-center justify-between">
-                <View className="flex-1 mr-3">
-                  <Text className="text-slate-800 text-sm font-extrabold" numberOfLines={1}>{item.payee}</Text>
-                  <Text className="text-slate-400 text-[11px] font-semibold mt-0.5">
-                    {item.source} · {relativeTime(item.whenMs)}
-                  </Text>
-                  {destination && <Text className="text-amber-700 text-xs mt-1">
-                    {canUseSpace(destination) ? `Saved submission · ${index?.spaces.get(destination)?.name}`
-                      : 'The original space is currently unavailable or archived.'}
-                  </Text>}
-                  {item.maybeAdded && <Text className="text-amber-700 text-xs mt-1">
-                    An earlier version may have saved this payment. Check your activity before adding it.
-                  </Text>}
-                </View>
-                <Text className="text-slate-900 text-base font-black">₹{item.amount.toLocaleString('en-IN')}</Text>
+          const amount = formatInr(item.amount);
+          return <View key={item.id} className="rounded-card bg-surface border border-line p-4 mb-3">
+            <PressableScale accessibilityRole="button" accessibilityLabel={`${item.payee}, ${amount}, ${item.source}, ${relativeTime(item.whenMs)}. Show the original message`}
+              scaleTo={0.985} onPress={() => { if (isCurrentAccount()) setOriginal(item); }} className="flex-row items-center">
+              <Tile><Icon icon={ReceiptText} size={20} /></Tile>
+              <View className="flex-1 mx-3">
+                <Text variant="bodyStrong" numberOfLines={1}>{item.payee}</Text>
+                <Text variant="caption" tone="muted" numberOfLines={1} className="mt-0.5">{item.source} · {relativeTime(item.whenMs)}</Text>
               </View>
-              <View className="flex-row mt-3">
-                {destination ? <Button title="Retry saved submission" size="sm" disabled={!canWriteFinancial || !canUseSpace(destination)}
-                  onPress={() => void save(item, destination).catch(() => {})} /> : <>
-                  <Button title="Review and choose space" size="sm" disabled={writing}
-                    onPress={() => setPickerFor(item)} className="flex-1 mr-2" />
-                  <Button title="Ignore" size="sm" variant="ghost" disabled={writing} onPress={() => ignore(item)} />
-                </>}
-              </View>
-            </Card>
-          </TouchableOpacity>;
+              <Text variant="heading" weight="extrabold" numeric>{amount}</Text>
+            </PressableScale>
+            {destination && <Text variant="caption" tone="gold" className="bg-gold-soft rounded-control p-2.5 mt-3">
+              {canUseSpace(destination) ? `Not confirmed yet · saving to ${index?.spaces.get(destination)?.name}`
+                : 'The original space is currently unavailable or archived.'}</Text>}
+            {item.maybeAdded && <Text variant="caption" tone="gold" className="bg-gold-soft rounded-control p-2.5 mt-3">
+              An earlier version may have saved this payment. Check your activity before adding it.</Text>}
+            <View className="flex-row gap-2 mt-3">
+              {destination ? <Button title="Retry saved submission" className="flex-1" disabled={!canWriteFinancial || !canUseSpace(destination)}
+                onPress={() => void save(item, destination).catch(() => {})} /> : <>
+                <Button title="Ignore" accessibilityLabel={`Ignore ${item.payee}`} variant="outline" className="flex-1" disabled={writing} onPress={() => ignore(item)} />
+                <Button title={`Add ${amount}`} accessibilityLabel={`Add ${item.payee}, ${amount}`} className="flex-[2]" disabled={writing} onPress={() => startReview(item)} />
+              </>}
+            </View>
+          </View>;
         })}
-      {items.length > 0 && <Text className="text-slate-400 text-[10px] text-center mt-2 mb-8">
-        Long-press an item to see the original notification text.
-      </Text>}
+      {dismissible.length > 1 && <Button title="Ignore all" variant="ghost" size="sm" className="self-center" disabled={writing} onPress={() => Alert.alert(
+        'Ignore unsubmitted payments?', `${dismissible.length} payments will be dismissed.`, [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Ignore', style: 'destructive', onPress: () => ignore() },
+        ])} />}
     </ScrollView>
 
-    <Modal visible={disclosure} onClose={() => setDisclosure(false)} title="Notification access">
-      <Text className="text-slate-700 text-sm mb-4">
+    <Modal visible={disclosure} onClose={() => setDisclosure(false)} title="Capture payments">
+      <Text tone="muted" className="mb-4">
         MoneyMate reads payment alert previews from supported wallet, bank, SMS and Gmail apps,
         even when the app is closed. Previews stay on this device. Only expenses you confirm are synced.
         Members of a shared space can see the expenses saved there.
       </Text>
-      <Text className="text-slate-700 text-sm mb-4">
+      <Text tone="muted" className="mb-4">
         You can stop capture for this account here or turn off MoneyMate in Android Notification access.
       </Text>
-      {notice !== '' && <Text accessibilityRole="alert" className="text-slate-700 text-sm mb-2">{notice}</Text>}
+      {notice !== '' && <Text accessibilityRole="alert" variant="label" className="mb-2">{notice}</Text>}
       {androidAccess ? <Button title="Allow for this account" loading={changingConsent}
         onPress={() => void changeConsent(true)} /> :
         <Button title="Open Android settings" disabled={changingConsent} onPress={() => void openAndroidSettings()} />}
@@ -273,28 +268,25 @@ export function InboxScreen({ submissions, onBack }: { submissions: InboxSubmiss
     </Modal>
 
     <Modal visible={original !== null} onClose={() => setOriginal(null)} title="Original notification">
-      <Text className="text-slate-700">{original?.rawText || original?.rawTitle || '(no text)'}</Text>
+      <Text className="mb-3">{original?.rawText || original?.rawTitle || '(no text)'}</Text>
     </Modal>
-    <Modal visible={pickerFor !== null} onClose={() => setPickerFor(null)} title="Add to which space?">
-      {pickerFor && <Text className="text-slate-500 text-xs mb-3">₹{pickerFor.amount.toLocaleString('en-IN')} · {pickerFor.payee}</Text>}
-      {canWriteFinancial && spaces.length ? spaces.map((space) =>
-        <TouchableOpacity key={space.id} onPress={() => {
-          if (!pickerFor || !isCurrentAccount()) return;
-          setReview({ item: pickerFor, spaceId: space.id });
-          setPickerFor(null);
-        }} className="flex-row justify-between bg-slate-50 rounded-2xl px-4 py-3.5 mb-2">
-          <Text className="text-slate-800 text-sm font-bold">{space.type === 'personal' ? '👤' : '👥'} {space.name}</Text>
-          <Text className="text-primary-500 text-xs font-bold">Select →</Text>
-        </TouchableOpacity>) : <>
-        <Text className="text-slate-600 mb-2">Could not verify an active space. Refresh and try again.</Text>
-        <Button title="Refresh spaces" size="sm" onPress={() => void refreshSpaces({ force: true })} />
-      </>}
-    </Modal>
+    {pickerFor && (canWriteFinancial && spaces.length
+      ? <SpacePicker title={`Add ${formatInr(pickerFor.amount)} to`} spaces={spaces} onClose={() => setPickerFor(null)} onPick={(space) => {
+        if (!isCurrentAccount()) return;
+        setReview({ item: pickerFor, spaceId: space.id });
+        setPickerFor(null);
+      }} />
+      : <Modal visible title="Add to which space?" onClose={() => setPickerFor(null)}
+        footer={<Button title="Refresh spaces" onPress={() => void refreshSpaces({ force: true })} />}>
+        <Text tone="muted" className="mb-3">Could not verify an active space. Refresh and try again.</Text>
+      </Modal>)}
     {review && reviewSpace && !reviewSpace.is_archived && <ExpenseForm
       key={JSON.stringify([review.item.id, reviewSpace.id])}
       detected={{ title: review.item.payee, amount: review.item.amount, date: new Date(review.item.whenMs), spaceName: reviewSpace.name }}
       personalOwner={reviewSpace.type === 'personal' ? accountId : undefined} categories={reviewCategories} people={people}
+      newCategory={{ spaceName: reviewSpace.name, create: (name, icon) => writeFinancial('category', reviewSpace.id,
+        (transport) => transport.createCategory({ accountId, spaceId: reviewSpace.id }, name, icon), { fromInbox: true }) }}
       disabled={!canWriteFinancial} writing={writing} onClose={() => { if (!writing) setReview(null); }}
       onSave={(fields) => save(review.item, reviewSpace.id, fields)} />}
-  </SafeAreaView>;
+  </View>;
 }

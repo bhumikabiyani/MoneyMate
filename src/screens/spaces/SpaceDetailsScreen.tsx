@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, FlatList, RefreshControl, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Archive, ArchiveRestore, Check, ChevronLeft, Ellipsis, Pencil, Plus, ReceiptText, Trash2 } from 'lucide-react-native';
+import { Archive, ArchiveRestore, ChevronLeft, Ellipsis, Pencil, Plus, ReceiptText, Trash2 } from 'lucide-react-native';
 import { Avatar } from '../../components/Avatar';
 import { Button } from '../../components/Button';
 import { Modal } from '../../components/Modal';
@@ -17,13 +17,14 @@ import { useTheme } from '../../theme/ThemeProvider';
 import { emptyHistoryFilters, spaceHistory, spaceLedger, type SpaceTransaction } from '../../services/spaceCalculations';
 import { spacePermissions } from '../../services/spaces';
 import { spaceSubtitle } from './spaceDisplay';
-import { SpaceEditor, SpaceLoadContent, formatMoney, formatTransactionDate } from './SpaceControls';
+import { SpaceEditor, SpaceLoadContent, formatMoney } from './SpaceControls';
 import { useSpaces } from './SpaceWorkspace';
 import { MembersScreen } from '../members/MembersScreen';
 import { LeaveSpaceButton } from '../members/LeaveSpaceButton';
 import { useHistoryPages, useSpaceRead } from './useSpaceRead';
 import type { ScreenReads } from '../../services/screenData';
 import { ExpenseForm, SettlementForm } from './FinancialForms';
+import { ActivityRow, DayHeader, Fact, TransactionSheet } from './activity';
 import { createExpenseEditorIntent } from './expenseEditorIntent';
 import type { EditableExpense } from '../../services/financialInputs';
 import type { FinancialMutations } from '../../services/financialMutations';
@@ -245,11 +246,9 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
           </View>}
         </>}
         renderItem={({ item, index: position }) => {
-          const day = formatDay(item.row.date);
-          const previous = history[position - 1];
           return <View>
-            {(!previous || formatDay(previous.row.date) !== day) && <Text variant="overline" tone="muted" className="mt-3 mb-0.5">{day}</Text>}
-            <ActivityRow item={item} accountId={accountId} memberName={memberName} shared={shared} share={myShares.get(item.row.id)}
+            <DayHeader date={item.row.date} previous={history[position - 1]?.row.date} />
+            <ActivityRow item={item} accountId={accountId} memberName={memberName} shared={shared} share={shared ? myShares.get(item.row.id) ?? 0 : null}
               category={item.kind === 'expense' ? categoryOf(item.row.category_id) : undefined} onPress={() => setOpened(item)} />
           </View>;
         }}
@@ -288,24 +287,14 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
         onError={(message) => { setError(message); if (message) setOptions(false); }} />
     </Modal>}
 
-    {opened && <Modal visible title={openExpense ? openExpense.title : 'Settlement'} onClose={() => setOpened(null)}
+    {opened && <TransactionSheet item={opened} memberName={memberName} onClose={() => setOpened(null)}
+      category={openExpense ? categoryOf(openExpense.category_id) : undefined} share={shared && openExpense ? myShares.get(openExpense.id) ?? 0 : null}
       footer={hasWriteAccess && canManageEntry(opened.row.created_by) ? <View className="flex-row gap-3">
         <Button title="Delete" variant="outline" className="flex-1" disabled={!enabled}
           onPress={() => confirmDelete(openExpense ? 'expenses' : 'settlements', opened.row.id, openExpense ? 'this expense' : 'this settlement')} />
         {openExpense && <Button title="Edit" accessibilityLabel={`Edit expense ${openExpense.title}`} className="flex-1"
           disabled={!enabled || !pending || pending.includes('edit')} onPress={() => openEdit(openExpense.id)} />}
-      </View> : undefined}>
-      <MoneyText amount={opened.row.amount} variant="amount" animate={false} className="mb-3" />
-      <View className="rounded-card bg-surface border border-line px-4 py-1 mb-3">
-        <Fact label={openExpense ? 'Paid by' : 'From'} value={memberName(opened.row.paid_by)} />
-        {opened.kind === 'settlement' && <Fact label="To" value={memberName(opened.row.paid_to)} />}
-        {openExpense && <Fact label="Category" value={categoryLabel(categoryOf(openExpense.category_id))} />}
-        {openExpense && shared && <Fact label="Your share" value={formatMoney(myShares.get(openExpense.id) ?? 0)} />}
-        <Fact label="Date" value={formatTransactionDate(opened.row.date)} />
-        {(opened.kind === 'expense' ? opened.row.notes : opened.row.note) && <Fact label="Note"
-          value={(opened.kind === 'expense' ? opened.row.notes : opened.row.note) ?? ''} />}
-      </View>
-    </Modal>}
+      </View> : undefined} />}
 
     {hasWriteAccess && details && (form === 'expense' || (form !== null && typeof form === 'object')) &&
       <ExpenseForm key={typeof form === 'object' ? form.id : 'new'} disabled={!enabled} writing={writing} onClose={closeForm}
@@ -319,19 +308,6 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
   </View>;
 }
 
-const dayFormat = new Intl.DateTimeFormat('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
-const dayFormatWithYear = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
-
-function formatDay(value: string): string {
-  const date = new Date(value);
-  const now = new Date();
-  if (date.toDateString() === now.toDateString()) return 'Today';
-  if (date.toDateString() === new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).toDateString()) return 'Yesterday';
-  return (date.getFullYear() === now.getFullYear() ? dayFormat : dayFormatWithYear).format(date);
-}
-
-const categoryLabel = (category?: { name: string; icon: string }) => category ? `${category.icon} ${category.name}` : 'Uncategorised';
-
 function RoundButton({ label, onPress, children }: { label: string; onPress(): void; children: React.ReactNode }) {
   return <PressableScale accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={4}
     className="w-11 h-11 rounded-full bg-surface border border-line items-center justify-center self-start">{children}</PressableScale>;
@@ -340,13 +316,6 @@ function RoundButton({ label, onPress, children }: { label: string; onPress(): v
 function MemberDot({ name, emoji }: { name: string; emoji?: string | null }) {
   return <View className="w-8 h-8 rounded-full bg-primary-soft border-2 border-surface items-center justify-center">
     <Text variant="caption" tone="primary" weight="extrabold">{emoji || name.charAt(0).toUpperCase()}</Text>
-  </View>;
-}
-
-function Fact({ label, value }: { label: string; value: string }) {
-  return <View className="flex-row justify-between py-2.5">
-    <Text variant="label" tone="muted" className="mr-4">{label}</Text>
-    <Text variant="label" weight="bold" className="flex-1 text-right">{value}</Text>
   </View>;
 }
 
@@ -397,34 +366,4 @@ function Balances({ ledger, accountId, memberName, isFormer }: {
       </View>
     </>}
   </View>;
-}
-
-/** One entry: what it was, who paid, and what it means for you. */
-function ActivityRow({ item, accountId, memberName, shared, share = 0, category, onPress }: {
-  item: SpaceTransaction; accountId: string; memberName(id: string): string; shared: boolean; share?: number;
-  category?: { name: string; icon: string }; onPress(): void;
-}) {
-  const paidByMe = item.row.paid_by === accountId;
-  const title = item.kind === 'expense' ? item.row.title : 'Settlement';
-  const detail = item.kind === 'expense'
-    ? shared ? `${memberName(item.row.paid_by)} paid ${formatMoney(item.row.amount)} · ${category?.name ?? 'Uncategorised'}` : category?.name ?? 'Uncategorised'
-    : `${memberName(item.row.paid_by)} paid ${item.row.paid_to === accountId ? 'you' : memberName(item.row.paid_to)}`;
-  const lent = Math.round((item.row.amount - share) * 100) / 100;
-  const mine = item.kind !== 'expense' || !shared ? null
-    : paidByMe ? (lent > 0 ? { sign: '+', amount: lent, label: 'you lent', tone: 'owed' as const } : null)
-      : share > 0 ? { sign: '−', amount: share, label: 'your share', tone: 'owe' as const } : { sign: '', amount: 0, label: 'not shared with you', tone: 'muted' as const };
-  const value = mine ? (mine.amount ? `${mine.sign}${formatMoney(mine.amount)}` : '') : formatMoney(item.row.amount);
-  return <PressableScale accessibilityRole="button" onPress={onPress} scaleTo={0.985}
-    accessibilityLabel={[title, detail, mine ? `${mine.label}${mine.amount ? ` ${formatMoney(mine.amount)}` : ''}` : value].join(', ')}
-    className="flex-row items-center py-2.5 min-h-[64px]">
-    <Tile tone={item.kind === 'settlement' ? 'primary' : 'raised'}>{item.kind === 'settlement' ? <Icon icon={Check} size={20} color="primary" strokeWidth={2} /> : category?.icon ?? '🏷️'}</Tile>
-    <View className="flex-1 mx-3">
-      <Text variant="bodyStrong" numberOfLines={1}>{title}</Text>
-      <Text variant="caption" tone="muted" numberOfLines={1} className="mt-0.5">{detail}</Text>
-    </View>
-    <View className="items-end max-w-[40%]">
-      {value !== '' && <Text variant="bodyStrong" weight="extrabold" numeric tone={mine?.tone ?? 'ink'}>{value}</Text>}
-      {mine && <Text variant="caption" tone="muted">{mine.label}</Text>}
-    </View>
-  </PressableScale>;
 }
