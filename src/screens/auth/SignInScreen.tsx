@@ -1,9 +1,10 @@
 import React from 'react';
-import { View, Text, ActivityIndicator } from 'react-native';
+import { ActivityIndicator, Image, View } from 'react-native';
+import { Text } from '../../components/ui/Text';
 import { GoogleSignInButton } from '../../components/GoogleSignInButton';
 import { useAuth } from '../../hooks/useAuth';
-import { authTheme } from '../../theme/authTheme';
-import { AuthCard, AuthLayout, Banner, styles } from './AuthLayout';
+import { useTheme } from '../../theme/ThemeProvider';
+import { AuthLayout, Banner } from './AuthLayout';
 import { createSignInController, signInErrorMessage, signedOutNotice, type SignInController } from './signInController';
 import { useFormController } from './useFormState';
 import { accountDeletion } from '../../services/accountDeletionInstance';
@@ -15,6 +16,7 @@ import { deletionNoticeMessage } from '../accountDeletionController';
  * (components/GoogleSignInButton.tsx).
  */
 export const SignInScreen: React.FC = () => {
+  const { colors } = useTheme();
   const { state: auth, configured, signInWithGoogle } = useAuth();
   const [controller, state] = useFormController<SignInController>((onChange) =>
     createSignInController({ signIn: signInWithGoogle, onChange })
@@ -29,14 +31,15 @@ export const SignInScreen: React.FC = () => {
 
   return (
     <AuthLayout>
-      <View style={{ alignItems: 'center', marginBottom: 40 }}>
-        <Text style={styles.brand}>MoneyMate</Text>
-        <Text style={styles.tagline}>Track your spending and split expenses with the people you share life with.</Text>
+      <View className="items-center mb-9">
+        <Image source={require('../../../assets/icon.png')} style={{ width: 96, height: 96, borderRadius: 26 }} accessibilityIgnoresInvertColors accessible={false} />
+        <Text variant="amount" accessibilityRole="header" className="mt-5">MoneyMate</Text>
+        <Text tone="muted" className="text-center mt-1">Track your spending and split expenses with the people you share life with.</Text>
       </View>
 
-      <AuthCard>
-        <Text style={styles.title}>Sign in to continue</Text>
-        <Text style={[styles.body, { marginBottom: 20 }]}>
+      <View className="rounded-card bg-surface border border-line p-6 mb-5">
+        <Text variant="heading">Sign in to continue</Text>
+        <Text tone="muted" className="mt-1 mb-5">
           Use your Google account. MoneyMate receives only your name, email address and profile picture.
         </Text>
 
@@ -44,7 +47,7 @@ export const SignInScreen: React.FC = () => {
         {notice && !state.error && <Banner tone="info" message={notice} />}
         {state.error && <Banner tone={state.offline ? 'offline' : 'error'} message={state.error} />}
 
-        <View style={{ alignItems: 'center' }}>
+        <View className="items-center">
           <GoogleSignInButton
             onPress={() => {
               void controller.press();
@@ -52,12 +55,12 @@ export const SignInScreen: React.FC = () => {
             disabled={!configured || state.busy}
           />
           <View style={{ height: 28, marginTop: 12, justifyContent: 'center' }}>
-            {state.busy && <ActivityIndicator color={authTheme.colors.accent} />}
+            {state.busy && <ActivityIndicator color={colors.primary} />}
           </View>
         </View>
-      </AuthCard>
+      </View>
 
-      <Text style={styles.footnote}>Your data is private to you and the people you choose to share with.</Text>
+      <Text variant="caption" tone="muted" className="text-center">Your data is private to you and the people you choose to share with.</Text>
     </AuthLayout>
   );
 };

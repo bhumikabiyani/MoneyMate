@@ -92,5 +92,5 @@ export function EnablePushButton({ accountId }: { accountId: string }) {
         registered ? undefined : 'Check Android or iOS notification settings and try again.');
     });
   }
-  return <Button title="Enable push notifications" variant="outline" size="sm" loading={busy} onPress={enable} />;
+  return <Button title="Enable push notifications" variant="outline" loading={busy} onPress={enable} />;
 }

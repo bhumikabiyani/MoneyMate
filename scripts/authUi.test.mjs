@@ -14,7 +14,6 @@ import { widgetUpdates } from './test-support/stubs/androidWidget.mjs';
 
 const { routeForAuth, navigationKeyFor } = await import('../src/navigation/authRoutes.ts');
 const { createSignInController, signInErrorMessage, signedOutNotice } = await import('../src/screens/auth/signInController.ts');
-const { authTheme } = await import('../src/theme/authTheme.ts');
 const { useUser } = await import('../src/hooks/useUser.tsx');
 const widget = await import('../src/widgets/GroupBalanceWidget.tsx');
 
@@ -192,7 +191,7 @@ describe('v1 screens and data layer are unreachable', () => {
   ];
 
   test('the walk covers the new auth modules', () => {
-    for (const f of ['App.tsx', 'src/navigation/AppNavigator.tsx', 'src/hooks/useAuth.tsx', 'src/services/auth.ts', 'src/services/googleAuth.ts', 'src/screens/auth/SignInScreen.tsx', 'src/components/GoogleSignInButton.tsx', 'src/screens/AccountScreen.tsx', 'src/theme/authTheme.ts', 'src/widgets/GroupBalanceWidget.tsx']) {
+    for (const f of ['App.tsx', 'src/navigation/AppNavigator.tsx', 'src/hooks/useAuth.tsx', 'src/services/auth.ts', 'src/services/googleAuth.ts', 'src/screens/auth/SignInScreen.tsx', 'src/components/GoogleSignInButton.tsx', 'src/screens/AccountScreen.tsx', 'src/theme/tokens.ts', 'src/widgets/GroupBalanceWidget.tsx']) {
       assert.ok(graph.includes(f), `${f} reachable`);
     }
     assert.ok(graph.includes('src/screens/onboarding/OnboardingScreen.tsx'), 'signed-in onboarding gate is reachable');
@@ -273,7 +272,7 @@ describe('widget neutral fallback and migration', () => {
 });
 
 // ==================================================================
-describe('Google sign-in only, temporary theme', () => {
+describe('Google sign-in only, themed screens', () => {
   const read = (f) => readFileSync(resolve(ROOT, f), 'utf8');
 
   test('no email-code sign-in remains in the app', () => {
@@ -292,7 +291,7 @@ describe('Google sign-in only, temporary theme', () => {
     }
     assert.match(read('src/screens/auth/SignInScreen.tsx'), /<GoogleSignInButton/);
     for (const f of ['src/screens/auth/SignInScreen.tsx', 'src/screens/auth/AuthLayout.tsx', 'src/screens/AccountScreen.tsx']) {
-      assert.ok(!/#[0-9A-Fa-f]{3,8}\b/.test(read(f)), `${f}: colours come from src/theme/authTheme.ts`);
+      assert.ok(!/#[0-9A-Fa-f]{3,8}\b/.test(read(f)), `${f}: colours come from src/theme/tokens.ts`);
     }
   });
 
@@ -309,10 +308,7 @@ describe('Google sign-in only, temporary theme', () => {
     assert.match(gradle, /googleid:googleid:1\.2\.0"/);
   });
 
-  test('temporary palette', () => {
-    assert.equal(authTheme.colors.background, '#101827');
-    assert.equal(authTheme.colors.surface, '#23334D');
-    assert.equal(authTheme.colors.text, '#EDF1FA');
-    assert.equal(authTheme.colors.accent, '#8EA8FF');
+  test('the temporary sign-in palette is gone', () => {
+    for (const f of ['src/theme/authTheme.ts', 'src/theme/onboardingTheme.ts']) assert.equal(existsSync(resolve(ROOT, f)), false, `${f} removed`);
   });
 });

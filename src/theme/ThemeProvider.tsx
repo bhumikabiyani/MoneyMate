@@ -13,12 +13,6 @@ type ThemeValue = {
   setPreference(preference: ThemePreference): void;
 };
 
-/**
- * Dark mode switches on once every screen is on theme tokens; until then a dark
- * phone would mix themed components with screens that still paint fixed light colours.
- */
-export const DARK_MODE_ENABLED = false;
-
 /** Device-local display preference (not account data, not sensitive). */
 const STORAGE_KEY = 'moneymate.themePreference';
 const schemeVars = { light: vars(paletteVars(palettes.light)), dark: vars(paletteVars(palettes.dark)) };
@@ -44,8 +38,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     void AsyncStorage.setItem(STORAGE_KEY, next).catch(() => undefined);
   }, []);
 
-  const wanted: ColorScheme = preference === 'system' ? (system === 'dark' ? 'dark' : 'light') : preference;
-  const scheme: ColorScheme = DARK_MODE_ENABLED ? wanted : 'light';
+  const scheme: ColorScheme = preference === 'system' ? (system === 'dark' ? 'dark' : 'light') : preference;
   const value = useMemo(() => ({ scheme, colors: palettes[scheme], preference, setPreference }), [scheme, preference, setPreference]);
 
   return <ThemeContext.Provider value={value}>

@@ -1,7 +1,7 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { View } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
-import { DarkTheme, NavigationContainer, type Theme } from '@react-navigation/native';
+import { DarkTheme, DefaultTheme, NavigationContainer, type Theme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { AuthProvider, useAuth } from '../hooks/useAuth';
 import { navigationKeyFor, routeForAuth } from './authRoutes';
@@ -10,7 +10,7 @@ import { SignInScreen } from '../screens/auth/SignInScreen';
 import { InviteIntentProvider } from './InviteIntentProvider';
 import { OnboardingScreen } from '../screens/onboarding/OnboardingScreen';
 import { AppLinkListener } from './AppLinks';
-import { authTheme } from '../theme/authTheme';
+import { useTheme } from '../theme/ThemeProvider';
 
 /*
  * Navigation is gated on the Supabase Auth session (issue #8):
@@ -23,24 +23,17 @@ import { authTheme } from '../theme/authTheme';
  * The signed-in route checks the profile before mounting the application.
  */
 
-// Temporary midnight-blue navigation theme (no white flashes between screens).
-const navigationTheme: Theme = {
-  ...DarkTheme,
-  colors: {
-    ...DarkTheme.colors,
-    background: authTheme.colors.background,
-    card: authTheme.colors.surface,
-    text: authTheme.colors.text,
-    primary: authTheme.colors.accent,
-    border: authTheme.colors.surfaceBorder,
-  },
-};
-
 const AuthStack = createNativeStackNavigator<AuthStackParamList>();
 const AccountStack = createNativeStackNavigator<AccountStackParamList>();
 
 const Root = () => {
   const { state } = useAuth();
+  const { scheme, colors } = useTheme();
+  // Screens paint themselves; this keeps the gaps between them in the same colours.
+  const navigationTheme = useMemo<Theme>(() => {
+    const base = scheme === 'dark' ? DarkTheme : DefaultTheme;
+    return { ...base, colors: { ...base.colors, background: colors.canvas, card: colors.surface, text: colors.ink, primary: colors.primary, border: colors.line } };
+  }, [scheme, colors]);
   const route = routeForAuth(state);
   // The Expense Inbox and native notification capture are bound to the account
   // by the auth service (bindAccount), not here: a render can never re-enable
@@ -50,7 +43,7 @@ const Root = () => {
     if (route !== 'restoring') SplashScreen.hideAsync().catch(() => undefined);
   }, [route]);
 
-  if (route === 'restoring') return <View style={{ flex: 1, backgroundColor: authTheme.colors.background }} />;
+  if (route === 'restoring') return <View style={{ flex: 1, backgroundColor: colors.canvas }} />;
 
   return (
     <NavigationContainer key={navigationKeyFor(state)} theme={navigationTheme}>

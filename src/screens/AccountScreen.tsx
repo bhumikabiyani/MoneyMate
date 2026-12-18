@@ -1,21 +1,35 @@
 import React, { useState } from 'react';
-import { View, Text, Alert, Pressable, ActivityIndicator, StyleSheet } from 'react-native';
+import { Alert, ScrollView, View } from 'react-native';
+import { LogOut, Trash2, X } from 'lucide-react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Avatar } from '../components/Avatar';
+import { Button } from '../components/Button';
+import { Modal } from '../components/Modal';
+import { Icon } from '../components/ui/Icon';
+import { ListRow, Tile } from '../components/ui/ListRow';
+import { PressableScale } from '../components/ui/PressableScale';
+import { Segmented } from '../components/ui/Segmented';
+import { Text } from '../components/ui/Text';
 import { useAuth } from '../hooks/useAuth';
-import { authTheme } from '../theme/authTheme';
-import { AuthCard, AuthLayout, Banner, styles as shared } from './auth/AuthLayout';
-import { OnboardingAction } from '../components/onboarding/OnboardingControls';
 import { EnablePushButton } from '../navigation/AppLinks';
+import { accountDeletion } from '../services/accountDeletionInstance';
+import { useTheme, type ThemePreference } from '../theme/ThemeProvider';
+import { Banner } from './auth/AuthLayout';
 import { signInErrorMessage } from './auth/signInController';
 import { useFormController } from './auth/useFormState';
-import { accountDeletion } from '../services/accountDeletionInstance';
 import {
   createDeleteAccountController, DELETE_ACCOUNT_POINTS, type DeleteAccountController,
 } from './accountDeletionController';
+import { useSpaces } from './spaces/SpaceWorkspace';
 
-const { colors, radius, type } = authTheme;
+const appearances: { value: ThemePreference; label: string }[] = [
+  { value: 'system', label: 'Automatic' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' },
+];
 
 export function AccountScreen({ onClose }: { onClose(): void }) {
   const { state, signOut } = useAuth();
+  const { index } = useSpaces();
+  const { preference, setPreference } = useTheme();
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deletion, deletionState] = useFormController<DeleteAccountController>((onChange) =>
@@ -29,7 +43,8 @@ export function AccountScreen({ onClose }: { onClose(): void }) {
   const deleting = deletionState.step === 'deleting';
 
   if (state.status !== 'signedIn') return null;
-  const initial = (state.email ?? '?').charAt(0).toUpperCase();
+  const profile = index?.profiles.get(state.userId);
+  const busy = signingOut || deleting;
 
   const doSignOut = async () => {
     if (signingOut || deleting) return;
@@ -49,113 +64,45 @@ export function AccountScreen({ onClose }: { onClose(): void }) {
       { text: 'Sign out', style: 'destructive', onPress: doSignOut },
     ]);
 
-  return (
-    <AuthLayout centered={false}>
-      <Text style={[shared.brand, styles.header]}>MoneyMate</Text>
-
-      {state.offline && (
-        <Banner tone="offline" message="You're offline. You'll stay signed in, and we'll reconnect when you're back online." />
-      )}
+  return <SafeAreaView style={{ flex: 1 }}>
+    <View className="flex-row items-center justify-between px-5 pt-3 pb-3">
+      <Text variant="title" accessibilityRole="header">Account</Text>
+      <PressableScale accessibilityRole="button" accessibilityLabel="Close" disabled={busy} onPress={onClose} hitSlop={4}
+        className="w-11 h-11 rounded-full bg-surface border border-line items-center justify-center"><Icon icon={X} size={20} strokeWidth={2} /></PressableScale>
+    </View>
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 32 }}>
+      {state.offline && <Banner tone="offline" message="You're offline. You'll stay signed in, and we'll reconnect when you're back online." />}
       {error && <Banner tone="error" message={error} />}
 
-      <AuthCard>
-        <View style={{ alignItems: 'center' }}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{initial}</Text>
-          </View>
-          <Text style={shared.title}>You're signed in</Text>
-          <Text style={shared.body} numberOfLines={1}>
-            {state.email}
-          </Text>
+      <View className="rounded-card bg-surface border border-line p-5 mb-6 flex-row items-center">
+        <Avatar name={profile?.display_name ?? state.email ?? undefined} emoji={profile?.avatar ?? undefined} />
+        <View className="flex-1 ml-4">
+          <Text variant="heading" numberOfLines={1}>{profile?.display_name ?? 'You’re signed in'}</Text>
+          <Text variant="label" tone="muted" numberOfLines={1} className="mt-0.5">{state.email}</Text>
         </View>
-      </AuthCard>
+      </View>
 
-      <EnablePushButton accountId={state.userId} />
-      <OnboardingAction label="Back to dashboard" secondary disabled={signingOut || deleting} onPress={onClose} />
+      <Text variant="overline" tone="muted" className="mb-2">Appearance</Text>
+      <Segmented options={appearances} value={preference} onChange={setPreference} className="mb-6" />
 
-      {deletionState.step === 'closed' ? (
-        <Pressable
-          onPress={() => deletion.open()}
-          disabled={signingOut}
-          accessibilityRole="button"
-          style={styles.deleteLink}
-        >
-          <Text style={styles.deleteLinkText}>Delete account</Text>
-        </Pressable>
-      ) : (
-        <AuthCard>
-          <Text style={shared.title}>Delete your account?</Text>
-          {DELETE_ACCOUNT_POINTS.map((point) => (
-            <Text key={point} style={[shared.body, styles.point]}>{'\u2022 '}{point}</Text>
-          ))}
-          {deletionState.error && (
-            <View style={{ marginTop: 12 }}>
-              <Banner tone="error" message={deletionState.error} />
-            </View>
-          )}
-          <Pressable
-            onPress={() => { void deletion.confirm(); }}
-            disabled={deleting}
-            accessibilityRole="button"
-            accessibilityState={{ disabled: deleting, busy: deleting }}
-            // Static style: function styles on Pressable are dropped on device (M31-D2).
-            style={[styles.deleteButton, deleting && styles.busy]}
-          >
-            {deleting
-              ? <ActivityIndicator color={colors.background} />
-              : <Text style={styles.deleteButtonText}>{deletionState.retryable ? 'Try again' : 'Delete my account'}</Text>}
-          </Pressable>
-          <OnboardingAction label="Cancel" secondary disabled={deleting} onPress={() => deletion.cancel()} />
-        </AuthCard>
-      )}
+      <View className="mb-6"><EnablePushButton accountId={state.userId} /></View>
 
-      <View style={{ flex: 1 }} />
-      <Pressable
-        onPress={confirmSignOut}
-        disabled={signingOut || deleting}
-        accessibilityRole="button"
-        style={[styles.signOut, (signingOut || deleting) && styles.busy]}
-      >
-        {signingOut ? <ActivityIndicator color={colors.accent} /> : <Text style={styles.signOutText}>Sign out</Text>}
-      </Pressable>
-    </AuthLayout>
-  );
+      <View className="rounded-card bg-surface border border-line overflow-hidden">
+        <ListRow leading={<Tile><Icon icon={LogOut} size={20} /></Tile>} title={signingOut ? 'Signing out…' : 'Sign out'}
+          onPress={busy ? undefined : confirmSignOut} />
+        <ListRow divider leading={<Tile><Icon icon={Trash2} size={20} color="owe" /></Tile>} title="Delete account"
+          subtitle="You’ll see what happens first" onPress={busy ? undefined : () => deletion.open()} />
+      </View>
+    </ScrollView>
+
+    <Modal visible={deletionState.step !== 'closed'} title="Delete your account?" onClose={() => { if (!deleting) deletion.cancel(); }}
+      footer={<View className="gap-2">
+        <Button title={deletionState.retryable ? 'Try again' : 'Delete my account'} variant="danger" size="lg" loading={deleting}
+          onPress={() => { void deletion.confirm(); }} />
+        <Button title="Cancel" variant="ghost" disabled={deleting} onPress={() => deletion.cancel()} />
+      </View>}>
+      {DELETE_ACCOUNT_POINTS.map((point) => <Text key={point} tone="muted" className="mb-2.5">{'\u2022 '}{point}</Text>)}
+      {deletionState.error && <Banner tone="error" message={deletionState.error} />}
+    </Modal>
+  </SafeAreaView>;
 }
-
-const styles = StyleSheet.create({
-  header: { fontSize: 22, textAlign: 'left', marginBottom: 24, marginTop: 8 },
-  avatar: {
-    width: 64,
-    height: 64,
-    borderRadius: radius.pill,
-    backgroundColor: colors.accentSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 12,
-  },
-  avatarText: { ...type.title, color: colors.accent, fontSize: 26 },
-  signOut: {
-    height: 52,
-    borderRadius: radius.button,
-    borderWidth: 1,
-    borderColor: colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 8,
-  },
-  signOutText: { ...type.body, color: colors.accent, fontWeight: '700' },
-  deleteLink: { alignSelf: 'center', paddingVertical: 12, paddingHorizontal: 16, marginTop: 4 },
-  deleteLinkText: { ...type.body, color: colors.danger, fontWeight: '600' },
-  point: { marginTop: 8 },
-  deleteButton: {
-    height: 52,
-    borderRadius: radius.button,
-    backgroundColor: colors.danger,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 16,
-    marginBottom: 8,
-  },
-  busy: { opacity: 0.8 },
-  deleteButtonText: { ...type.body, color: colors.background, fontWeight: '700' },
-});

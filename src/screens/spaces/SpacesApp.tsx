@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { uuid } from 'expo-modules-core';
 import { View } from 'react-native';
-import { StatusBar } from 'expo-status-bar';
 import { useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -30,7 +29,7 @@ import { DashboardScreen } from '../DashboardScreen';
 import { HistoryScreen } from '../HistoryScreen';
 import { InsightsScreen } from '../InsightsScreen';
 import { useTheme } from '../../theme/ThemeProvider';
-import { fontFamily } from '../../theme/tokens';
+import { fontFamily, palettes } from '../../theme/tokens';
 import type { Space } from '../../services/spaces';
 import { SpacePicker } from './SpacePicker';
 import { SpaceScreen } from './SpaceScreen';
@@ -63,7 +62,6 @@ export function SpacesApp({ accountId, target }: { accountId: string; target: Pu
 
   return <SpaceWorkspaceProvider key={accountId} accountId={accountId} adapter={adapter} reads={reads} writer={writer}
     memberAdapter={memberAdapter} isCurrentAccount={isCurrentAccount}>
-    <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
     <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.canvas },
       animation: reduced ? 'fade' : 'slide_from_right' }}>
       <Stack.Screen name="Tabs">
@@ -75,10 +73,7 @@ export function SpacesApp({ accountId, target }: { accountId: string; target: Pu
           onBack={() => navigation.navigate('Tabs', undefined, { pop: true })} />}
       </Stack.Screen>
       <Stack.Screen name="Account" options={{ animation: reduced ? 'fade' : 'slide_from_bottom' }}>
-        {({ navigation }) => <>
-          <StatusBar style="light" />
-          <AccountScreen onClose={() => navigation.navigate('Tabs', undefined, { pop: true })} />
-        </>}
+        {({ navigation }) => <AccountScreen onClose={() => navigation.navigate('Tabs', undefined, { pop: true })} />}
       </Stack.Screen>
     </Stack.Navigator>
   </SpaceWorkspaceProvider>;
@@ -163,7 +158,7 @@ function SpacesTabs({ target, navigation }: {
           onAddSaving={() => tabs.setParams({ add: undefined })} /></TabScene>}
       </Tabs.Screen>
       <Tabs.Screen name="Inbox" options={{ tabBarIcon: icons.Inbox, tabBarBadge: inboxCount > 0 ? (inboxCount > 99 ? '99+' : inboxCount) : undefined,
-        tabBarBadgeStyle: { backgroundColor: colors.gold, color: colors.onGoldSoft, fontFamily: fontFamily.extrabold, fontSize: 11 },
+        tabBarBadgeStyle: { backgroundColor: colors.gold, color: palettes.light.ink, fontFamily: fontFamily.extrabold, fontSize: 11 },
         tabBarAccessibilityLabel: inboxCount > 0 ? `Inbox, ${inboxCount} to review` : 'Inbox' }}>
         {() => <TabScene><InboxScreen submissions={inbox!} onCount={setInboxCount} /></TabScene>}
       </Tabs.Screen>
