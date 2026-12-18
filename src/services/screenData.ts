@@ -105,7 +105,7 @@ export function createScreenReads(database: ReadDatabase) {
         ]);
         const profiles = await db.profiles(memberships.map((member) => member.user_id));
         const { balances, debts } = computeGroupBalances(balanceMembers(memberships, profiles), expenses, settlements, splits);
-        return { space, memberships, categories, profiles, balances, debts, history };
+        return { space, memberships, categories, profiles, balances, debts, splits, history };
       });
     },
 

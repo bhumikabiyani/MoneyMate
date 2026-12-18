@@ -48,7 +48,7 @@ function find(root, type, props = {}) {
       }
     } else if (React.isValidElement(node)) {
       if (node.type === type && Object.entries(props).every(([key, value]) => node.props[key] === value)) return node;
-      return scan(node.props.children);
+      return scan(node.props.children) ?? scan(node.props.footer);
     }
   }
   const node = scan(root);
@@ -62,6 +62,7 @@ function fixture(kind) {
   const state = [];
   const writes = [];
   let hook = 0;
+  let runEffects = false;
   const react = {
     ...React,
     useState(initial) {
@@ -69,7 +70,7 @@ function fixture(kind) {
       if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
       return [state[index], (next) => { state[index] = typeof next === 'function' ? next(state[index]) : next; }];
     },
-    useEffect() {},
+    useEffect(effect) { if (runEffects) effect(); },
     useCallback: (callback) => callback,
     useMemo: (fn) => fn(),
   };
@@ -82,11 +83,14 @@ function fixture(kind) {
     '../theme/ThemeProvider': { useTheme: () => ({ scheme: 'light', colors: tokens.palettes.light }) } };
   const { AmountInput } = loadScreen('../src/components/AmountInput.tsx', shared);
   for (const [name, module] of Object.entries({ AmountInput, Card: 'Card', Button: 'Button', Input: 'Input',
-    DatePicker: 'DatePicker', CategorySelector: 'CategorySelector', Modal: 'Modal' })) {
+    DatePicker: 'DatePicker', CategorySelector: 'CategorySelector', Modal: 'Modal', Avatar: 'Avatar', NewCategory: 'NewCategory' })) {
     for (const prefix of ['../../components/', '../components/']) {
       shared[prefix + name] = { [name]: module };
     }
   }
+  for (const name of ['Chip', 'Icon', 'Segmented', 'Text']) shared[`../../components/ui/${name}`] = { [name]: name };
+  shared['../../components/ui/MoneyText'] = { formatInr: String };
+  shared['lucide-react-native'] = { ArrowLeftRight: 'ArrowLeftRight', ArrowRight: 'ArrowRight' };
   shared['../../services/financialInputs'] = financialInputs;
   shared['../services/financialInputs'] = financialInputs;
   const render = (component, props) => {
@@ -122,6 +126,7 @@ function fixture(kind) {
   }
 
   const { ExpenseForm, SettlementForm } = loadScreen('../src/screens/spaces/FinancialForms.tsx', shared);
+  if (kind === 'forms') return { ExpenseForm, SettlementForm, render, setAmount, runEffects: () => { runEffects = true; } };
   const personalOwner = kind === 'personal' || kind === 'edit' ? 'me' : undefined;
   const props = { accountId: 'me', personalOwner, people: personalOwner ? people.slice(0, 1) : people,
     categories: [category], onSave: async (fields) => { writes.push(fields.p_amount); },
@@ -132,9 +137,27 @@ function fixture(kind) {
   if (kind === 'personal' || kind === 'shared' || kind === 'split') {
     find(view(), 'Input', { label: 'Title' }).onChangeText('Synthetic expense');
   }
-  if (kind === 'split') find(view(), 'Button', { title: 'Custom' }).onPress();
+  if (kind === 'split') find(view(), 'Segmented').onChange('custom');
   return { view, writes, AmountInput, setAmount, label: 'Amount',
     button: kind === 'settlement' ? 'Record Settlement' : kind === 'inbox' ? 'Confirm Expense' : 'Save Expense' };
+}
+
+function settlementView(debts) {
+  const { SettlementForm, render } = fixture('forms');
+  const writes = [];
+  const props = { accountId: 'me', people, debts, onSave: async (fields) => { writes.push(fields); } };
+  return { writes, view: () => render(SettlementForm, props) };
+}
+
+function expenseWithCategories() {
+  const { ExpenseForm, render, setAmount, runEffects } = fixture('forms');
+  runEffects();
+  const writes = [];
+  const created = [];
+  const categories = [category, { id: 'fuel', name: 'Fuel', icon: '⛽' }];
+  const props = { personalOwner: 'me', people: people.slice(0, 1), categories, onSave: async (fields) => { writes.push(fields); },
+    newCategory: { spaceName: 'Home', create: async (name, icon) => { created.push([name, icon]); } } };
+  return { writes, created, categories, setAmount, view: () => render(ExpenseForm, props) };
 }
 
 for (const kind of ['personal', 'shared', 'edit', 'inbox', 'settlement', 'budget', 'saving']) {
@@ -163,6 +186,56 @@ for (const kind of ['personal', 'shared', 'edit', 'inbox', 'settlement', 'budget
     }
   });
 }
+
+describe('settle up', () => {
+  const debts = [{ from: 'peer', to: 'me', amount: 24.5 }];
+
+  test('starts from what is owed and records it exactly', async () => {
+    const { view, writes } = settlementView(debts);
+    const save = find(view(), 'Button', { title: 'Record Settlement' });
+    assert.equal(save.disabled, false);
+    await save.onPress();
+    assert.deepEqual(writes.map(({ p_amount, p_paid_by, p_paid_to }) => [p_amount, p_paid_by, p_paid_to]), [[24.5, 'peer', 'me']]);
+  });
+
+  test('swapping direction drops the suggested amount, so nothing is recorded backwards by accident', async () => {
+    const { view, writes } = settlementView(debts);
+    find(view(), 'Chip', { label: 'Swap direction' }).onPress();
+    const save = find(view(), 'Button', { title: 'Record Settlement' });
+    assert.equal(save.disabled, true);
+    await save.onPress();
+    assert.deepEqual(writes, []);
+  });
+});
+
+describe('a new category from the expense form', () => {
+  test('an existing name is selected instead of created again', async () => {
+    const { view, writes, created } = expenseWithCategories();
+    find(view(), 'Input', { label: 'Title' }).onChangeText('Lunch');
+    find(view(), 'CategorySelector').onAddCustomPress();
+    await find(view(), 'NewCategory').onCreate(' fuel ', '⛽');
+    assert.deepEqual(created, []);
+    assert.equal(find(view(), 'CategorySelector').selectedId, 'fuel');
+    assert.deepEqual(writes, []);
+  });
+
+  test('saving waits for the new category to arrive, then uses it and keeps the draft', async () => {
+    const { view, writes, created, categories, setAmount } = expenseWithCategories();
+    find(view(), 'Input', { label: 'Title' }).onChangeText('Lunch');
+    setAmount(view(), 'Amount', '120');
+    find(view(), 'CategorySelector').onAddCustomPress();
+    assert.throws(() => find(view(), 'Button', { title: 'Save Expense' }), /Expected Button/);
+    await find(view(), 'NewCategory').onCreate('Office Food', '🍱');
+    assert.deepEqual(created, [['Office Food', '🍱']]);
+    assert.equal(find(view(), 'Button', { title: 'Save Expense' }).disabled, true);
+    categories.push({ id: 'office', name: 'Office Food', icon: '🍱' });
+    view(); // the effect selects the category
+    const save = find(view(), 'Button', { title: 'Save Expense' });
+    assert.equal(save.disabled, false);
+    await save.onPress();
+    assert.deepEqual(writes.map(({ p_title, p_amount, p_category_id }) => [p_title, p_amount, p_category_id]), [['Lunch', 120, 'office']]);
+  });
+});
 
 describe('custom split amounts', () => {
   for (const raw of invalidAmounts.filter((value) => value !== '0' && value !== '0.00')) {

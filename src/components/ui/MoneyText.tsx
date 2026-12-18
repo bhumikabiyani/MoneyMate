@@ -16,9 +16,9 @@ export type MoneyDirection = 'owed' | 'owe' | 'none';
  * after a change. Screen readers always get the final value; Reduce Motion
  * shows it at once. Direction adds a sign as well as colour, never colour alone.
  */
-export function MoneyText({ amount, direction = 'none', variant = 'amountSm', tone, whole, animate = true, className, accessibilityLabel }: {
+export function MoneyText({ amount, direction = 'none', variant = 'amountSm', tone, whole, animate = true, className, accessibilityLabel, numberOfLines }: {
   amount: number; direction?: MoneyDirection; variant?: TextVariant; tone?: TextTone; whole?: boolean; animate?: boolean;
-  className?: string; accessibilityLabel?: string;
+  className?: string; accessibilityLabel?: string; numberOfLines?: number;
 }) {
   const reduced = useReducedMotion();
   const [shown, setShown] = useState(animate && !reduced ? 0 : amount);
@@ -48,6 +48,6 @@ export function MoneyText({ amount, direction = 'none', variant = 'amountSm', to
   const sign = direction === 'owed' ? '+ ' : direction === 'owe' ? '− ' : '';
   const text = `${sign}${formatInr(Math.abs(shown), whole)}`;
   const final = `${direction === 'owed' ? 'plus ' : direction === 'owe' ? 'minus ' : ''}${formatInr(Math.abs(amount), whole)}`;
-  return <Text variant={variant} numeric tone={tone ?? (direction === 'none' ? 'ink' : direction)} className={className}
+  return <Text variant={variant} numeric tone={tone ?? (direction === 'none' ? 'ink' : direction)} className={className} numberOfLines={numberOfLines}
     accessibilityLabel={accessibilityLabel ?? final}>{text}</Text>;
 }

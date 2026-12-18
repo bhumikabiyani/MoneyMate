@@ -18,7 +18,7 @@ export const Input: React.FC<InputProps> = ({
   const [focused, setFocused] = useState(false);
   const border = error ? 'border-owe' : focused ? 'border-primary' : 'border-line';
   return (
-    <View className={`w-full mb-4 ${containerClassName}`}>
+    <View className={`w-full ${/(^|\s)mb-/.test(containerClassName) ? '' : 'mb-4'} ${containerClassName}`}>
       {label && <Text variant="overline" tone="muted" className="mb-1.5">{label}</Text>}
       <View className="relative flex-row items-center">
         {icon && <View className="absolute left-4 z-10">{icon}</View>}

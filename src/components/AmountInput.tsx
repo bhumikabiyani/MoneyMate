@@ -30,7 +30,7 @@ export const AmountInput: React.FC<AmountInputProps> = ({
           placeholderTextColor={colors.faint}
           accessibilityLabel={props.accessibilityLabel ?? label ?? 'Amount'}
           maxFontSizeMultiplier={1.2}
-          className={`text-ink min-w-[96px] text-center p-0 ${className}`}
+          className={`text-ink min-w-[40px] text-center p-0 ${className}`}
           style={[{ fontFamily: fontFamily.extrabold, fontSize: 44, lineHeight: 52, includeFontPadding: false, fontVariant: ['tabular-nums'] }, style]}
           {...props}
         />
