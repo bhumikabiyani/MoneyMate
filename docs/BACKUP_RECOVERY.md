@@ -84,12 +84,15 @@ and [PostgreSQL logical dumps](https://www.postgresql.org/docs/17/app-pgdump.htm
    Export and recovery both run [the stream validator](../supabase/scripts/validate-backup.py)
    with Python 3. It requires exactly 14, 15 or 17 ordered COPY sections for
    seven, eight or nine migrations respectively, including empty tables.
-   Migrations ten and eleven keep the same 17 tables. Migration eleven
+   Migrations ten through twelve keep the same 17 tables. Migration eleven
    (`20261214100000_complete_onboarding.sql`) adds
    `profiles.onboarding_shared_space_id`. Refresh the backup views during
    rollout even when upgrading from migration ten. The validator requires
-   all nine profile columns in schema order for migration eleven. An
-   unknown version, missing section or duplicate section blocks upload or
+   all nine profile columns in schema order for migrations eleven and twelve.
+   Migration twelve (`20261215120000_get_my_space_ids.sql`) adds only an RPC.
+   Merge the updated validator before applying it. The views from migration eleven
+   need no changes. An unknown version, missing section or duplicate section
+   blocks upload or
    rolls back recovery. Review the version list with each migration.
    If the table list or columns change, upgrade the views in place as
    described in [Upgrading the backup views](#upgrading-the-backup-views)
@@ -168,7 +171,7 @@ without touching the role's password, its expiry or the GitHub secrets:
    rechecks permissions and the manifest before exporting a row.
 
 `python3 -B supabase/tests/backup_regression_test.py` covers the upgrade from
-the seven-migration shape (14 views) to all eleven migrations (17 views), the
+the seven-migration shape (14 views) to all twelve migrations (17 views), the
 unchanged password hash and expiry, a no-op rerun, and rollback when a
 dependent object, an extra object, an unreviewed table or a wider grant exists.
 

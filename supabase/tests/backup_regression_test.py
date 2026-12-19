@@ -266,6 +266,14 @@ class UpgradeTest(unittest.TestCase):
         checked = subprocess.run(["python3", VALIDATOR], input=archive, capture_output=True)
         self.assertEqual(checked.returncode, 0)
 
+        # Migration twelve only adds an RPC. Existing views must still export
+        # a valid archive without reprovisioning, and v11 must remain restorable.
+        self.admin("insert into supabase_migrations.schema_migrations values ('20261215120000');")
+        archive = self.query("moneymate_backup", STREAM).stdout
+        self.assertIn(b"20261215120000", archive)
+        checked = subprocess.run(["python3", VALIDATOR], input=archive, capture_output=True)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+
         # Empty profiles ensure rejection depends on the header alone.
         for case, invalid in {
             "missing": fields.replace(b"avatar, ", b""),
