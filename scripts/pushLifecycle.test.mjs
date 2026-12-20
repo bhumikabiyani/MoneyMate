@@ -271,3 +271,64 @@ test('a failed replacement cannot leave a removed token cached as registered', a
   assert.deepEqual(calls.filter(({ method }) => method === 'register_push_token').map(({ args }) => args.p_token),
     [tokenA, tokenB, tokenA]);
 });
+
+// ------------------------------------------------------------------ details in notifications
+const { createPushDetails } = await import('../src/services/pushDetails.ts');
+const { createPushDetailsController } = await import('../src/screens/pushDetailsController.ts');
+
+function detailsClient({ session = 'alex', profile = { id: 'alex', push_details: true }, error = null } = {}) {
+  const calls = [];
+  return {
+    calls,
+    auth: { getSession: async () => ({ data: { session: { access_token: `${session}-jwt`, user: { id: session } } }, error: null }) },
+    rpc: (name, args) => ({ setHeader: async (_, value) => { calls.push([name, args, value]); return { data: profile, error }; } }),
+  };
+}
+
+test('the details choice is read and saved under the checked account only', async () => {
+  const client = detailsClient();
+  const details = createPushDetails(client);
+  assert.equal(await details.load('alex'), true);
+  await details.save('alex', false);
+  assert.deepEqual(client.calls, [
+    ['get_my_profile', undefined, 'Bearer alex-jwt'], ['set_push_details', { p_enabled: false }, 'Bearer alex-jwt']]);
+  const switched = detailsClient({ session: 'blair' });
+  await assert.rejects(createPushDetails(switched).save('alex', false));
+  assert.deepEqual(switched.calls, [], 'nothing is sent for another account');
+  assert.equal(await createPushDetails(detailsClient({ profile: { id: 'alex' } })).load('alex'), null, 'older server: no choice to show');
+  await assert.rejects(createPushDetails(detailsClient({ error: { code: 'x' } })).save('alex', true));
+});
+
+test('the details switch changes at once, ignores taps while saving and goes back when saving fails', async () => {
+  const seen = [];
+  let finish;
+  const controller = createPushDetailsController({
+    load: async () => true, save: () => new Promise((resolve, reject) => { finish = { resolve, reject }; }), onChange: (s) => seen.push(s),
+  });
+  await controller.toggle();
+  assert.deepEqual(seen, [], 'nothing to switch before it has loaded');
+  await controller.load();
+  const saving = controller.toggle();
+  assert.deepEqual(controller.state, { enabled: false, saving: true, error: null });
+  await controller.toggle();
+  assert.equal(controller.state.enabled, false);
+  finish.resolve();
+  await saving;
+  assert.deepEqual(controller.state, { enabled: false, saving: false, error: null });
+  const failing = controller.toggle();
+  finish.reject(new Error('Offline'));
+  await failing;
+  assert.deepEqual(controller.state, { enabled: false, saving: false, error: 'save' });
+});
+
+test('a failed load of the details choice can be tried again', async () => {
+  let fail = true;
+  const controller = createPushDetailsController({
+    load: async () => { if (fail) throw new Error('Offline'); return false; }, save: async () => {}, onChange() {},
+  });
+  await controller.load();
+  assert.deepEqual(controller.state, { enabled: undefined, saving: false, error: 'load' });
+  fail = false;
+  await controller.load();
+  assert.deepEqual(controller.state, { enabled: false, saving: false, error: null });
+});

@@ -20,6 +20,7 @@ import { useFormController } from './auth/useFormState';
 import {
   createDeleteAccountController, DELETE_ACCOUNT_POINTS, type DeleteAccountController,
 } from './accountDeletionController';
+import { NotificationSettings } from './NotificationSettings';
 import { useSpaces } from './spaces/SpaceWorkspace';
 
 const appearances: { value: ThemePreference; label: string }[] = [
@@ -85,6 +86,7 @@ export function AccountScreen({ onClose }: { onClose(): void }) {
       <Text variant="overline" tone="muted" className="mb-2">Appearance</Text>
       <Segmented options={appearances} value={preference} onChange={setPreference} className="mb-6" />
 
+      <NotificationSettings key={state.userId} accountId={state.userId} />
       <View className="mb-6"><EnablePushButton accountId={state.userId} /></View>
 
       <View className="rounded-card bg-surface border border-line overflow-hidden">
