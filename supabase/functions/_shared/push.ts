@@ -6,6 +6,7 @@ import {
   type Services,
   uuid,
 } from "./api.ts";
+import { pushText } from "./pushText.ts";
 
 function unregistered(result: Data) {
   return result.status === "error" && object(result.details) &&
@@ -30,10 +31,6 @@ export async function notify(actor: string, body: Data, services: Services) {
     return response({ sent: 0, already_notified: true });
   }
   if (!Array.isArray(claim.devices)) throw Error();
-  // Generic lock-screen text avoids exposing amounts, notes and member names.
-  const text = event === "expense_created"
-    ? "A new expense was added."
-    : "A new settlement was recorded.";
   let sent = 0;
   let failed = false;
   for (let start = 0; start < claim.devices.length; start += 100) {
@@ -42,6 +39,8 @@ export async function notify(actor: string, body: Data, services: Services) {
         p_actor: actor,
         p_space: space_id,
         p_devices: claim.devices.slice(start, start + 100),
+        p_event: event,
+        p_entity: entity_id,
       });
       if (!Array.isArray(current)) throw Error();
       const batch = current.filter((d) =>
@@ -53,8 +52,7 @@ export async function notify(actor: string, body: Data, services: Services) {
         "send",
         batch.map((d) => ({
           to: d.token,
-          title: "MoneyMate",
-          body: text,
+          ...pushText(event, d.details),
           data: { spaceId: space_id },
         })),
       );

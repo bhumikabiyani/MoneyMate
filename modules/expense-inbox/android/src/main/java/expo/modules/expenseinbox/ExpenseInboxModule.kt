@@ -41,6 +41,12 @@ class ExpenseInboxModule : Module() {
       InboxEventStore.store(ctx).captureOwner()
     }
 
+    /** { owner, state: on | off | paused } for the home-screen widget; null when signed out. */
+    AsyncFunction("getCaptureStatus") {
+      val ctx = appContext.reactContext ?: return@AsyncFunction null
+      InboxEventStore.store(ctx).status()?.let { mapOf("owner" to it.owner, "state" to it.state) }
+    }
+
     AsyncFunction("setAccountCaptureConsent") { owner: String, allowed: Boolean ->
       val ctx = appContext.reactContext ?: return@AsyncFunction false
       InboxEventStore.store(ctx).setConsent(owner, allowed)

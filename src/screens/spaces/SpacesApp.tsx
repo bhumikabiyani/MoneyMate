@@ -146,6 +146,8 @@ function SpacesTabs({ target, navigation }: {
               appIntent.dismiss(target);
               if (target.shortcut === 'saved') {
                 navigation.navigate('Tabs', { screen: 'Insights', params: { view: 'saved', add: target.id } }, { pop: true });
+              } else if (target.shortcut === 'inbox') {
+                navigation.navigate('Tabs', { screen: 'Inbox', params: { open: { ...target.inbox, id: target.id } } }, { pop: true });
               }
             },
           } : undefined} /></TabScene>}
@@ -166,10 +168,11 @@ function SpacesTabs({ target, navigation }: {
           onChange={(view) => tabs.setParams({ view, add: undefined })} addSaving={route.params?.add}
           onAddSaving={() => tabs.setParams({ add: undefined })} /></TabScene>}
       </Tabs.Screen>
-      <Tabs.Screen name="Inbox" options={{ tabBarIcon: icons.Inbox, tabBarBadge: inboxCount > 0 ? (inboxCount > 99 ? '99+' : inboxCount) : undefined,
+      <Tabs.Screen name="Inbox" listeners={({ navigation: tabs }) => ({ blur: () => tabs.setParams({ open: undefined }) })} options={{ tabBarIcon: icons.Inbox, tabBarBadge: inboxCount > 0 ? (inboxCount > 99 ? '99+' : inboxCount) : undefined,
         tabBarBadgeStyle: { backgroundColor: colors.gold, color: palettes.light.ink, fontFamily: fontFamily.extrabold, fontSize: 11 },
         tabBarAccessibilityLabel: inboxCount > 0 ? `Inbox, ${inboxCount} to review` : 'Inbox' }}>
-        {() => <TabScene><InboxScreen submissions={inbox!} onCount={setInboxCount} /></TabScene>}
+        {({ navigation: tabs, route }) => <TabScene><InboxScreen submissions={inbox!} onCount={setInboxCount}
+          open={route.params?.open} onOpened={() => tabs.setParams({ open: undefined })} /></TabScene>}
       </Tabs.Screen>
     </Tabs.Navigator>
     {picking && <SpacePicker title={picking.shortcut === 'expense' ? 'Add expense to' : 'Settle up in'} spaces={picking.spaces}

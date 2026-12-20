@@ -8,6 +8,7 @@ import { inboxConsent } from './inboxConsent';
 import { onboardingDraftStore } from './onboardingDraft';
 import { createChunkedSecureStorage, createSecureStoreBackend } from './secureSessionStorage';
 import { supabase } from './supabase';
+import { forgetInboxWidgets } from '../widgets/ExpenseInboxWidget';
 import { forgetAccountWidgets } from '../widgets/GroupBalanceWidget';
 
 // Same key layout as the stores that wrote the records (financial requests, Inbox submissions).
@@ -18,7 +19,10 @@ export const purgeAccountData = createAccountPurge({
   inboxItemIds: (accountId) => InboxService.accountItemIds(accountId),
   forgetInbox: (accountId) => InboxService.forgetAccount(accountId),
   clearOnboardingDraft: (accountId) => onboardingDraftStore.clear(accountId),
-  forgetWidgets: forgetAccountWidgets,
+  forgetWidgets: async (accountId) => {
+    await forgetInboxWidgets(accountId);
+    await forgetAccountWidgets(accountId);
+  },
 });
 
 export const accountDeletion: AccountDeletion | null = supabase && authService

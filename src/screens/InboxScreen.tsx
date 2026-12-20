@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, RefreshControl, ScrollView, View } from 'react-native';
 import { BellRing, Inbox as InboxIcon, ReceiptText } from 'lucide-react-native';
 import { useFocusEffect } from '@react-navigation/native';
@@ -6,6 +6,7 @@ import { InboxService, type PendingInboxItem } from '../services/inbox';
 import { inboxConsent } from '../services/inboxConsent';
 import { FinancialMutationError } from '../services/financialMutations';
 import type { ExpenseFields } from '../services/financialInputs';
+import type { InboxLink } from '../navigation/pushIntent';
 import type { InboxSubmissions } from '../services/inboxSubmissions';
 import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
@@ -30,7 +31,11 @@ function relativeTime(ms: number): string {
   return days === 1 ? 'yesterday' : `${days}d ago`;
 }
 
-export function InboxScreen({ submissions, onCount }: { submissions: InboxSubmissions; onCount(count: number): void }) {
+export function InboxScreen({ submissions, onCount, open, onOpened }: {
+  submissions: InboxSubmissions; onCount(count: number): void;
+  /** A tap on the home-screen widget: a payment to add, or the capture settings. */
+  open?: InboxLink & { id: number }; onOpened(): void;
+}) {
   const { accountId, index, canWriteFinancial, writeFinancial, writing, isCurrentAccount, refresh: refreshSpaces } = useSpaces();
   const { colors } = useTheme();
   const [loading, setLoading] = useState(true);
@@ -163,9 +168,44 @@ export function InboxScreen({ submissions, onCount }: { submissions: InboxSubmis
     }
   }
 
+  const spaces = index?.data.spaces.filter((space) => !space.is_archived) ?? [];
+  // With a single space there is nothing to choose.
+  const startReview = (item: PendingInboxItem) => {
+    if (!isCurrentAccount()) return;
+    if (canWriteFinancial && spaces.length === 1) setReview({ item, spaceId: spaces[0].id });
+    else setPickerFor(item);
+  };
+
+  // Adding from the widget waits for the spaces; the payment itself is read again here,
+  // because it may have been added or ignored since the widget was drawn.
+  const ready = !!index && canWriteFinancial && !writing;
+  useEffect(() => {
+    if (!open || !isCurrentAccount() || busy.current) return;
+    if (!open.item) {
+      if (open.capture) setDisclosure(true);
+      onOpened();
+      return;
+    }
+    if (!ready) return;
+    let live = true;
+    void InboxService.syncNow(accountId).then(() => InboxService.getPending(accountId)).then((pending) => {
+      if (!live || !isCurrentAccount() || busy.current) return;
+      const item = pending.find((row) => row.id === open.item);
+      setDisclosure(false);
+      setOriginal(null);
+      setReview(null);
+      setPickerFor(null);
+      setNotice(item ? '' : 'This payment was already handled.');
+      // An unconfirmed save has its own Retry button in the list.
+      if (item && !item.submission && !item.maybeAdded) startReview(item);
+      onOpened();
+    }).catch(() => { if (live) onOpened(); });
+    return () => { live = false; };
+    // Only a new tap, or becoming ready for it, opens the payment.
+  }, [open?.id, ready]);
+
   if (!isCurrentAccount()) return null;
   const canUseSpace = (id: string) => index?.spaces.get(id)?.is_archived === false;
-  const spaces = index?.data.spaces.filter((space) => !space.is_archived) ?? [];
   const reviewSpace = review && index?.spaces.get(review.spaceId);
   const reviewCategories = index?.data.categories.filter((category) =>
     category.space_id === null || category.space_id === reviewSpace?.id) ?? [];
@@ -175,13 +215,6 @@ export function InboxScreen({ submissions, onCount }: { submissions: InboxSubmis
       ? [{ id: member.user_id, name: member.user_id === accountId ? 'You' : profile.display_name ?? 'Member' }] : [];
   }).sort((a, b) => Number(b.id === accountId) - Number(a.id === accountId));
   const dismissible = items.filter((item) => !item.submission);
-
-  // With a single space there is nothing to choose.
-  const startReview = (item: PendingInboxItem) => {
-    if (!isCurrentAccount()) return;
-    if (canWriteFinancial && spaces.length === 1) setReview({ item, spaceId: spaces[0].id });
-    else setPickerFor(item);
-  };
 
   return <View className="flex-1 bg-canvas">
     <View className="px-5 pt-3 pb-3 flex-row items-center justify-between">

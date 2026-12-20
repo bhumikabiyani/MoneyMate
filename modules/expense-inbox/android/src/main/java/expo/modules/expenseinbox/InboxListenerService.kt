@@ -23,7 +23,9 @@ class InboxListenerService : NotificationListenerService() {
       val pkg = sbn.packageName ?: return
       if (!isCapturable(pkg)) return
 
-      InboxEventStore.store(applicationContext).capture { readPayment(sbn, pkg) }
+      if (InboxEventStore.store(applicationContext).capture { readPayment(sbn, pkg) }) {
+        InboxWidget.requestUpdate(applicationContext)
+      }
     } catch (t: Throwable) {
       // A listener must never crash; failures are swallowed.
     }

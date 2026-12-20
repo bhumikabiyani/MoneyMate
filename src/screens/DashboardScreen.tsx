@@ -26,7 +26,7 @@ import { useSpaceRead } from './spaces/useSpaceRead';
 
 /** Home: this month's spending, what you get back or owe, and your spaces. */
 export function DashboardScreen({ target, openSpace, openAccount, joinSpace, settleUp, logSaving }: {
-  target?: { spaceId: string | null; shortcut?: 'add-expense' | 'saved'; isCurrent(): boolean; dismiss(): void; opened(): void };
+  target?: { spaceId: string | null; shortcut?: 'add-expense' | 'saved' | 'inbox'; isCurrent(): boolean; dismiss(): void; opened(): void };
   openSpace(id: string, shortcut?: SpaceShortcut): void; openAccount(): void; joinSpace(): void; settleUp?: () => void; logSaving(): void;
 }) {
   const { accountId, adapter, index, canWrite, refresh, refreshing, mutate, reads, financialRevision, pending, isCurrentSnapshot, view } = useSpaces();
@@ -59,6 +59,11 @@ export function DashboardScreen({ target, openSpace, openAccount, joinSpace, set
   const name = index?.profiles.get(accountId)?.display_name?.trim().split(/\s+/)[0];
 
   useEffect(() => {
+    // The Inbox is kept on this phone, so it opens without waiting for the spaces.
+    if (target?.shortcut === 'inbox' && target.isCurrent()) {
+      target.opened();
+      return;
+    }
     if (!target || !target.isCurrent() || !index || pending || !isCurrentSnapshot()) return;
     if (target.shortcut === 'saved') {
       target.opened();

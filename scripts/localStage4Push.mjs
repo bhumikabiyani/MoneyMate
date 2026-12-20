@@ -167,7 +167,9 @@ assert.equal(deliveryCalls.length, 2);
 assert.deepEqual(deliveryCalls[0], deliveryCalls[1]);
 assert.deepEqual(deliveryCalls[0], { space_id: shared, entity_id: created.id, event: 'expense_created' });
 assert.equal(expoAttempts, 1);
-assert.equal(messages[0].body, 'A new expense was added.');
+assert.equal(messages[0].title, 'Synthetic push space');
+assert.equal(messages[0].body, 'Someone added Private synthetic title · ₹12.01\nYour share ₹6');
+check(await bob.client.rpc('set_push_details', { p_enabled: false }));
 assert.deepEqual(messages[0].data, { spaceId: shared });
 const baseline = await writer.expense(destination, created.id);
 await writer.editExpense(destination, baseline, { ...expense, p_title: 'Edited privately' });
@@ -195,7 +197,9 @@ await Promise.all(pending);
 const inboxExpense = check(await alice.client.from('expenses').select('id').eq('source', 'inbox').eq('space_id', shared).single());
 assert.deepEqual(deliveryCalls.at(-1), { space_id: shared, entity_id: inboxExpense.id, event: 'expense_created' });
 assert.equal(messages.length, 3);
-console.log('PASS: confirmed expense, settlement and Inbox delivery, lost-response replay and generic message contents');
+assert.deepEqual(messages.slice(1).map(({ title, body }) => [title, body]),
+  [['MoneyMate', 'A new settlement was recorded.'], ['MoneyMate', 'A new expense was added.']]);
+console.log('PASS: confirmed expense, settlement and Inbox delivery, lost-response replay, message details and the opt-out');
 
 sql('update private.push_receipts set due = now() - interval \'1 minute\';');
 const receipt = await edge(new Request(`${API_URL}/functions/v1/notify-space`, {

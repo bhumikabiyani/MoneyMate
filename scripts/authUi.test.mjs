@@ -16,6 +16,7 @@ const { routeForAuth, navigationKeyFor } = await import('../src/navigation/authR
 const { createSignInController, signInErrorMessage, signedOutNotice } = await import('../src/screens/auth/signInController.ts');
 const { useUser } = await import('../src/hooks/useUser.tsx');
 const widget = await import('../src/widgets/GroupBalanceWidget.tsx');
+const { WidgetPausedLayout } = await import('../src/widgets/widgetLayouts.tsx');
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const deferred = () => { let resolve; const promise = new Promise((r) => (resolve = r)); return { promise, resolve }; };
@@ -224,7 +225,7 @@ describe('widget neutral fallback and migration', () => {
     widgetUpdates.length = 0;
   });
 
-  const isPaused = (el) => el && el.type === widget.WidgetPausedLayout;
+  const isPaused = (el) => el?.light.type === WidgetPausedLayout && el.dark.type === WidgetPausedLayout;
 
   test('purgeWidgetCache removes every cached v1 selection and nothing else', async () => {
     asyncStore.set('widget_group_7', 'g-1');

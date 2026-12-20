@@ -32,11 +32,23 @@
     "plugins": [
       "expo-secure-store",
       "@react-native-community/datetimepicker",
-      "expo-notifications",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#0E5E63"
+        }
+      ],
       "expo-sharing",
       [
         "react-native-android-widget",
         {
+          "fonts": [
+            "./node_modules/@expo-google-fonts/plus-jakarta-sans/500Medium/PlusJakartaSans_500Medium.ttf",
+            "./node_modules/@expo-google-fonts/plus-jakarta-sans/600SemiBold/PlusJakartaSans_600SemiBold.ttf",
+            "./node_modules/@expo-google-fonts/plus-jakarta-sans/700Bold/PlusJakartaSans_700Bold.ttf",
+            "./node_modules/@expo-google-fonts/plus-jakarta-sans/800ExtraBold/PlusJakartaSans_800ExtraBold.ttf"
+          ],
           "widgets": [
             {
               "name": "GroupBalanceWidget",
@@ -49,6 +61,18 @@
               "resizeMode": "horizontal",
               "widgetFeatures": "reconfigurable",
               "updatePeriodMillis": 1800000
+            },
+            {
+              "name": "ExpenseInboxWidget",
+              "label": "Expense Inbox",
+              "description": "See payments waiting for review and add them",
+              "minWidth": "160dp",
+              "minHeight": "40dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 2,
+              "resizeMode": "horizontal|vertical",
+              "widgetFeatures": "reconfigurable",
+              "updatePeriodMillis": 21600000
             }
           ]
         }

@@ -469,6 +469,25 @@ fun main() {
     check("only the in-lease event kept", listenerOnly.pendingCount(ALICE) == 1)
   }
 
+  test("status reports the bound account and whether capture is on, off or paused") {
+    var access = true
+    val store = inboxStore(tempDir(), MemOwner()) { access }
+    check("signed out has no status", store.status() == null)
+    store.setCaptureOwner(ALICE)
+    check("no consent is off", store.status()?.let { it.owner == ALICE && it.state == "off" } == true)
+    store.setConsent(ALICE, true)
+    check("no lease is paused", store.status()?.state == "paused")
+    store.renewLease(ALICE, now + 1_000)
+    check("consent and lease is on", store.status()?.state == "on")
+    access = false
+    check("no Android access is off", store.status()?.state == "off")
+    access = true
+    now += 1_000
+    check("expired lease is paused", store.status()?.state == "paused")
+    store.setCaptureOwner(null)
+    check("sign-out clears the status", store.status() == null)
+  }
+
   test("forgetOwner deletes a deleted account's queue and consent, never the bound account's or another's") {
     val dir = tempDir()
     val owners = MemOwner()

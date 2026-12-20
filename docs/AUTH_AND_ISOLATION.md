@@ -236,7 +236,7 @@ Then capture must be confirmed stopped. On Android, the account's capture consen
 - pending financial requests
 - the onboarding draft
 - the push-device record
-- widget selections.
+- widget selections and Inbox widget choices.
 
 Order matters so that a failed or interrupted cleanup can always retry:
 - Inbox submission records are removed before the queue that lists their ids. The queue is kept until every record is gone.

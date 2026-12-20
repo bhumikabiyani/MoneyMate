@@ -385,3 +385,43 @@ Deno.test("cleanup must commit before Auth deletion, retry targets only the veri
   check(result.status === 200 && (await result.json()).deleted === true);
   check(order.join() === "rpc,rpc,auth,rpc,auth");
 });
+
+Deno.test("each person gets their own text, or none of the details", async () => {
+  const details = {
+    space: "Flat 4B",
+    title: "Dinner",
+    amount: 1200,
+    by: "Asha",
+    by_you: false,
+    share: 300,
+  };
+  let sent: Data[] = [];
+  const result = await request("notify", event, {
+    rpc: (name, args) => {
+      if (name === "edge_claim_push") {
+        return Promise.resolve({ devices: [device, device] });
+      }
+      if (name === "edge_push_batch") {
+        check(args.p_event === event.event && args.p_entity === entity);
+        return Promise.resolve([{ ...device, details }, {
+          ...device,
+          details: null,
+        }]);
+      }
+      return Promise.resolve(null);
+    },
+    expo: (_, payload) => {
+      sent = payload as Data[];
+      return Promise.resolve(sent.map(() => ({ status: "ok", id: "t" })));
+    },
+  });
+  check(result.ok && sent.length === 2);
+  check(
+    sent[0].title === "Flat 4B" &&
+      sent[0].body === "Asha added Dinner · ₹1,200\nYour share ₹300",
+  );
+  check(
+    sent[1].title === "MoneyMate" &&
+      sent[1].body === "A new expense was added.",
+  );
+});

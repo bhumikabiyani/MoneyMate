@@ -16,6 +16,7 @@ const eas = JSON.parse(read('eas.json'));
 const pkg = JSON.parse(read('package.json'));
 const pluginNames = appJson.plugins.map((p) => (Array.isArray(p) ? p[0] : p));
 const { APP_SCHEME } = await import('../src/navigation/deepLinks.ts');
+const { brand, fontFamily } = await import('../src/theme/tokens.ts');
 
 describe('Expo app config', () => {
   test('OTA: fingerprint runtime, expo-updates installed, update URL (if set) belongs to this project', () => {
@@ -48,6 +49,20 @@ describe('Expo app config', () => {
 
   test('deep links: registered scheme equals the scheme used by the code', () => {
     assert.equal(appJson.scheme, APP_SCHEME);
+  });
+
+  test('notifications use the MoneyMate icon and accent; the widget bundles the fonts it names', () => {
+    const options = (name) => appJson.plugins.find((p) => Array.isArray(p) && p[0] === name)[1];
+    const push = options('expo-notifications');
+    assert.equal(push.color, brand.notification);
+    const png = fs.readFileSync(path.join(ROOT, push.icon));
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20), png[25]], [96, 96, 6], '96 px with transparency');
+    const { fonts } = options('react-native-android-widget');
+    for (const font of fonts) assert.ok(fs.existsSync(path.join(ROOT, font)), font);
+    const bundled = fonts.map((font) => path.basename(font, '.ttf'));
+    const layouts = read('src/widgets/widgetLayouts.tsx') + read('src/widgets/inboxWidgetLayouts.tsx');
+    const used = [...layouts.matchAll(/fontFamily\.(\w+)/g)].map((m) => fontFamily[m[1]]);
+    for (const name of new Set(used)) assert.ok(bundled.includes(name), name);
   });
 
   test('Android privacy: unused permissions blocked, backups off', () => {
