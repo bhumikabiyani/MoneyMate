@@ -110,27 +110,33 @@ function SpacesTabs({ target, navigation }: {
     if (navigation.getState().routes.at(-1)?.name === 'Account') navigation.navigate('Tabs', undefined, { pop: true });
   }, [target, navigation]);
 
+  // Anything the person does here drops a tap still waiting for its access check, so a
+  // late answer can't pull them into a space afterwards. The tap's own opening happens
+  // after the check, so it isn't affected.
+  const moved = () => appIntent.userNavigated();
   const openSpace = (spaceId: string, shortcut?: SpaceShortcut) => {
+    moved();
     select(spaceId);
     navigation.navigate('Space', { spaceId, shortcut }, { pop: true });
   };
   // Settling needs someone to settle with.
   const canSettle = (id: string) => (index?.members.get(id)?.filter((member) => member.status === 'active').length ?? 0) > 1;
   const start = (shortcut: SpaceShortcut) => {
+    moved();
     const spaces = index?.data.spaces.filter((space) => !space.is_archived && (shortcut === 'expense' || canSettle(space.id))) ?? [];
     if (spaces.length === 1) openSpace(spaces[0].id, shortcut);
     else if (spaces.length > 1) setPicking({ shortcut, spaces });
   };
 
   return <>
-    <Tabs.Navigator screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: colors.canvas },
+    <Tabs.Navigator screenListeners={{ tabPress: moved }} screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: colors.canvas },
       tabBarActiveTintColor: colors.primary, tabBarInactiveTintColor: colors.muted,
       tabBarLabelStyle: { fontFamily: fontFamily.bold, fontSize: 11 }, tabBarAllowFontScaling: false,
       tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.line, height: 64 + insets.bottom, paddingTop: 6 } }}>
       <Tabs.Screen name="Home" options={{ tabBarIcon: icons.Home }}>
-        {({ navigation: tabs }) => <TabScene><DashboardScreen openSpace={openSpace} openAccount={() => navigation.navigate('Account')}
-          joinSpace={() => setJoining(true)} settleUp={index?.data.spaces.some((space) => !space.is_archived && canSettle(space.id)) ? () => start('settlement') : undefined}
-          logSaving={() => tabs.navigate('Insights', { view: 'saved', add: Date.now() })}
+        {({ navigation: tabs }) => <TabScene><DashboardScreen openSpace={openSpace} openAccount={() => { moved(); navigation.navigate('Account'); }}
+          joinSpace={() => { moved(); setJoining(true); }} settleUp={index?.data.spaces.some((space) => !space.is_archived && canSettle(space.id)) ? () => start('settlement') : undefined}
+          logSaving={() => { moved(); tabs.navigate('Insights', { view: 'saved', add: Date.now() }); }}
           target={target ? {
             spaceId: target.spaceId,
             shortcut: target.shortcut,

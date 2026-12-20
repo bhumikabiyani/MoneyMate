@@ -22,6 +22,8 @@ export function createPushIntent(readAuth: () => PushAuth) {
   let waiting: Pick<PushTarget, 'spaceId' | 'shortcut'> | null = null;
   let pending: PushTarget | null = null;
   let revision = 0;
+  /** The tap whose access check is running; navigating by hand while it runs drops it. */
+  let authorizing: number | null = null;
   const seen = new Set<string>();
   const listeners = new Set<() => void>();
   const publish = (target: PushTarget | null) => {
@@ -90,6 +92,14 @@ export function createPushIntent(readAuth: () => PushAuth) {
       if (pending?.id === target.id) publish(null);
     },
     /**
+     * The person navigated. A tap still waiting for its access check (retries can take
+     * 15 s) must not pull them into a space afterwards, so it is dropped. A tap already
+     * authorized is being opened by the app itself and is kept.
+     */
+    userNavigated() {
+      if (pending !== null && pending.id === authorizing) publish(null);
+    },
+    /**
      * Checks the account can still open the target's space. A tap that cold-starts the app
      * arrives while the session is refreshing and the network may not be up yet, so a
      * failure that `retryable` accepts is tried again with backoff while the tap is still
@@ -103,13 +113,18 @@ export function createPushIntent(readAuth: () => PushAuth) {
       if (spaceId === null) return true;
       const delays = retry?.delaysMs ?? AUTHORIZE_RETRY_DELAYS_MS;
       const wait = retry?.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
-      for (let attempt = 0; ; attempt++) {
-        try { return await check(target.accountId, spaceId) && isCurrent(target); }
-        catch (error) {
-          if (!retry?.retryable(error) || attempt >= delays.length) return false;
+      authorizing = target.id;
+      try {
+        for (let attempt = 0; ; attempt++) {
+          try { return await check(target.accountId, spaceId) && isCurrent(target); }
+          catch (error) {
+            if (!retry?.retryable(error) || attempt >= delays.length) return false;
+          }
+          await wait(delays[attempt]);
+          if (!isCurrent(target)) return false;
         }
-        await wait(delays[attempt]);
-        if (!isCurrent(target)) return false;
+      } finally {
+        if (authorizing === target.id) authorizing = null;
       }
     },
   };

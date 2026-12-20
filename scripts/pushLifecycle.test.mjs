@@ -236,6 +236,31 @@ test('a cold-start tap survives transient authorization failures and opens the s
   assert.equal(intent.snapshot().spaceId, otherSpace);
 });
 
+test('moving on while a tap is still being checked drops it, but not once it is opening (#48 review)', async () => {
+  const auth = { status: 'signedIn', accountId: alex, epoch: 1 };
+  const intent = createPushIntent(() => auth);
+  const retry = { retryable: () => true, wait: () => pause.promise };
+  let pause = deferred();
+
+  // Offline at first: the check is waiting to retry when the person opens another tab.
+  intent.receive('slow', { spaceId: space });
+  const slow = intent.snapshot();
+  const checking = intent.authorize(slow, async () => { throw new Error('offline'); }, retry);
+  await Promise.resolve();
+  intent.userNavigated();
+  assert.equal(intent.snapshot(), null);
+  pause.resolve();
+  assert.equal(await checking, false, 'a late answer never opens the space');
+
+  // Once authorized, the app opens the space itself; that navigation keeps the tap.
+  intent.receive('fast', { spaceId: space });
+  const fast = intent.snapshot();
+  assert.equal(await intent.authorize(fast, async () => true, retry), true);
+  intent.userNavigated();
+  assert.equal(intent.snapshot(), fast);
+  assert.equal(intent.isCurrent(fast), true);
+});
+
 test('a failed replacement cannot leave a removed token cached as registered', async () => {
   const { calls, env, device } = deviceFixture();
   assert.equal(await device.register(alex, tokenA, 'android'), true);
