@@ -226,3 +226,40 @@ test('app.json, the app and the native capture code agree on the widget name', (
   assert.ok(widgets.some((w) => w.name === widget.INBOX_WIDGET));
   assert.ok(read('modules/expense-inbox/android/src/main/java/expo/modules/expenseinbox/InboxWidget.kt').includes(`"widget.${widget.INBOX_WIDGET}"`));
 });
+
+describe('sheets after widget setup', () => {
+  test('a sheet the setup screen took down is drawn again once the app is in front', async () => {
+    const { AppState } = await import('./test-support/stubs/reactNative.mjs');
+    const { modalHost } = await import('../src/components/modalHost.ts');
+    let redraws = 0;
+    const stop = modalHost.subscribe(() => { redraws++; });
+    const first = modalHost.snapshot();
+
+    // Leaving and reopening the app keeps its sheets, so nothing is redrawn.
+    AppState.to('background');
+    AppState.to('active');
+    assert.equal(modalHost.snapshot(), first);
+
+    // Setup closes to the launcher: wait for the app, then redraw once.
+    AppState.to('background');
+    modalHost.setupClosed();
+    assert.equal(modalHost.snapshot(), first);
+    AppState.to('active');
+    assert.notEqual(modalHost.snapshot(), first);
+    AppState.to('background');
+    AppState.to('active');
+    assert.equal(redraws, 1);
+
+    // The app was already back in front when setup finished closing.
+    modalHost.setupClosed();
+    assert.equal(redraws, 2);
+    stop();
+  });
+
+  test('both setup screens report closing, and every sheet is keyed by it', () => {
+    const read = (file) => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+    assert.match(read('widgets/WidgetSetup.tsx'), /useEffect\(\(\) => modalHost\.setupClosed, \[\]\)/);
+    for (const screen of ['GroupWidgetConfigScreen', 'InboxWidgetConfigScreen']) assert.match(read(`widgets/${screen}.tsx`), /<WidgetSetup>/);
+    assert.match(read('components/Modal.tsx'), /<RNModal key=\{host\}/);
+  });
+});

@@ -1,8 +1,9 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useSyncExternalStore } from 'react';
 import { KeyboardAvoidingView, Modal as RNModal, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import Animated, { FadeIn, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { X } from 'lucide-react-native';
+import { modalHost } from './modalHost';
 import { PressableScale } from './ui/PressableScale';
 import { Text } from './ui/Text';
 import { ThemeScope, useTheme } from '../theme/ThemeProvider';
@@ -29,6 +30,7 @@ export const Modal: React.FC<ModalProps> = ({ visible, onClose, title, children,
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
+  const host = useSyncExternalStore(modalHost.subscribe, modalHost.snapshot);
   // Driven here instead of with SlideInDown, which aims at the first layout: that
   // one is measured before the edge-to-edge window is full height on Android.
   const hidden = useSharedValue(1);
@@ -41,7 +43,7 @@ export const Modal: React.FC<ModalProps> = ({ visible, onClose, title, children,
     : { transform: [{ translateY: hidden.value * height }] }, [reduced, height]);
 
   return (
-    <RNModal visible={visible} transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
+    <RNModal key={host} visible={visible} transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
       <ThemeScope style={{ flex: 1 }}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1, justifyContent: 'flex-end' }}>
           <Animated.View entering={FadeIn.duration(motion.fade)} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.scrim }}>
