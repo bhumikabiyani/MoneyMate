@@ -11,6 +11,12 @@ import java.io.IOException
  */
 data class CaptureGrant(val owner: String, val untilMs: Long)
 
+/**
+ * What the home-screen widget may say: the bound account, and whether capture is
+ * "on", "off" (no consent or Android access) or "paused" (lease expired).
+ */
+data class CaptureStatus(val owner: String, val state: String)
+
 /** Where the grant is persisted (SharedPreferences on Android, memory in tests). */
 interface OwnerStore {
   fun get(): CaptureGrant?
@@ -56,6 +62,16 @@ class OwnedInboxStore(
 
   /** The bound account, whether or not its lease is still valid. */
   fun boundOwner(): String? = synchronized(lock) { grantLocked()?.owner }
+
+  /** The bound account's capture status, or null when signed out. */
+  fun status(): CaptureStatus? = synchronized(lock) {
+    val bound = grantLocked() ?: return@synchronized null
+    CaptureStatus(bound.owner, when {
+      !allowedLocked(bound.owner) -> "off"
+      bound.untilMs <= clock() -> "paused"
+      else -> "on"
+    })
+  }
 
   /**
    * Binds (or clears, with null) the account captures belong to. A different
@@ -153,9 +169,11 @@ class OwnedInboxStore(
   }
 
   private fun activeLocked(): CaptureGrant? = grantLocked()?.takeIf {
-    it.untilMs > clock() && it.owner !in blockedConsent &&
-      !revocationFile(it.owner).exists() && owners.hasConsent(it.owner) && hasAndroidAccess()
+    it.untilMs > clock() && allowedLocked(it.owner)
   }
+
+  private fun allowedLocked(owner: String) = owner !in blockedConsent &&
+    !revocationFile(owner).exists() && owners.hasConsent(owner) && hasAndroidAccess()
 
   private fun revocationFile(owner: String) = File(filesDir, "inbox_consent_revoked.$owner")
 

@@ -19,6 +19,7 @@
  * | Onboarding draft                       | SecureStore `moneymate.onboarding.v1.<id>`     |
  * | This device's push token record        | SecureStore `push.device.v1.<id>`              |
  * | Home-screen widget selections          | SecureStore `widget.space.v2.<widget>`         |
+ * | Inbox widget choice                    | AsyncStorage `widget.inbox.v1.<widget>`        |
  */
 import { parsePendingIndex, pendingIndexKey, pendingKinds, pendingMutationKey } from './financialMutations';
 import { inboxSubmissionKey } from './inboxSubmissions';

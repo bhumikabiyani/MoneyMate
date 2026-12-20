@@ -1,9 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, View } from 'react-native';
 import { ChevronRight } from 'lucide-react-native';
-import { StatusBar } from 'expo-status-bar';
 import type { WidgetConfigurationScreenProps } from 'react-native-android-widget';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '../components/Button';
 import { BrandMark } from '../components/ui/BrandMark';
 import { Icon } from '../components/ui/Icon';
@@ -12,21 +10,17 @@ import { Text } from '../components/ui/Text';
 import { Banner } from '../screens/auth/AuthLayout';
 import { SpaceTile } from '../screens/spaces/spaceDisplay';
 import { widgetAccess } from '../services/widgetAccess';
-import { useAppFonts } from '../theme/fonts';
-import { ThemeProvider, useTheme } from '../theme/ThemeProvider';
+import { useTheme } from '../theme/ThemeProvider';
 import { chooseWidgetSpace, loadWidgetSpaces } from './GroupBalanceWidget';
 import { pausedWidget } from './widgetLayouts';
+import { WidgetSetup } from './WidgetSetup';
 
-/** Android opens this screen on its own, outside App, so it brings its own theme, fonts and insets. */
 export function GroupWidgetConfigScreen(props: WidgetConfigurationScreenProps) {
-  const fontsReady = useAppFonts();
-  return <SafeAreaProvider>
-    <ThemeProvider>{fontsReady && <SelectSpace {...props} />}</ThemeProvider>
-  </SafeAreaProvider>;
+  return <WidgetSetup><SelectSpace {...props} /></WidgetSetup>;
 }
 
 function SelectSpace({ widgetInfo, renderWidget, setResult }: WidgetConfigurationScreenProps) {
-  const { colors, scheme } = useTheme();
+  const { colors } = useTheme();
   const [state, setState] = useState<Awaited<ReturnType<typeof loadWidgetSpaces>>>();
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -54,8 +48,7 @@ function SelectSpace({ widgetInfo, renderWidget, setResult }: WidgetConfiguratio
     setSaving(false);
   }
 
-  return <SafeAreaView style={{ flex: 1 }}>
-    <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
+  return <>
     <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 20, paddingTop: 32 }}>
       <View className="mb-5"><BrandMark size={56} /></View>
       <Text variant="title" accessibilityRole="header">Select a space</Text>
@@ -79,5 +72,5 @@ function SelectSpace({ widgetInfo, renderWidget, setResult }: WidgetConfiguratio
     <View className="px-5 pt-3 pb-4">
       <Button title="Cancel" variant="outline" size="lg" disabled={saving} onPress={() => setResult('cancel')} />
     </View>
-  </SafeAreaView>;
+  </>;
 }

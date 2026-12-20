@@ -2,10 +2,14 @@ export type PushAuth =
   | { status: 'loading' | 'signedOut' }
   | { status: 'signedIn'; accountId: string; epoch: number };
 
+/** Opening the Inbox tab: at one payment ready to add, or at the capture settings. */
+export type InboxLink = { item?: string; capture?: boolean };
+
 export type PushTarget = {
   id: number; accountId: string; epoch: number; spaceId: string | null;
-  shortcut?: 'add-expense' | 'saved';
+  shortcut?: 'add-expense' | 'saved' | 'inbox'; inbox?: InboxLink;
 };
+type Destination = Pick<PushTarget, 'spaceId' | 'shortcut' | 'inbox'>;
 
 export function pushSpaceId(data: unknown): string | null {
   if (!data || typeof data !== 'object' || Object.keys(data).length !== 1 || !('spaceId' in data)) return null;
@@ -19,7 +23,7 @@ export const AUTHORIZE_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000] as const;
 
 export function createPushIntent(readAuth: () => PushAuth) {
   let previous: PushAuth = { status: 'loading' };
-  let waiting: Pick<PushTarget, 'spaceId' | 'shortcut'> | null = null;
+  let waiting: Destination | null = null;
   let pending: PushTarget | null = null;
   let revision = 0;
   /** The tap whose access check is running; navigating by hand while it runs drops it. */
@@ -31,7 +35,7 @@ export function createPushIntent(readAuth: () => PushAuth) {
     pending = target;
     for (const listener of listeners) listener();
   };
-  const bind = (auth: Extract<PushAuth, { status: 'signedIn' }>, target: Pick<PushTarget, 'spaceId' | 'shortcut'>) => ({
+  const bind = (auth: Extract<PushAuth, { status: 'signedIn' }>, target: Destination) => ({
     id: ++revision, accountId: auth.accountId, epoch: auth.epoch, ...target,
   });
 
@@ -56,6 +60,11 @@ export function createPushIntent(readAuth: () => PushAuth) {
       auth.accountId === target.accountId && auth.epoch === target.epoch;
   }
 
+  function request(auth: PushAuth, target: Destination) {
+    if (auth.status === 'loading') { ++revision; waiting = target; }
+    else if (auth.status === 'signedIn') publish(bind(auth, target));
+  }
+
   return {
     syncAuth,
     receive(responseId: string, data: unknown) {
@@ -64,12 +73,16 @@ export function createPushIntent(readAuth: () => PushAuth) {
       if (!spaceId || !responseId || seen.has(responseId)) return;
       seen.add(responseId);
       if (seen.size > 100) seen.delete(seen.values().next().value!);
-      if (auth.status === 'loading') { ++revision; waiting = { spaceId }; }
-      else if (auth.status === 'signedIn') publish(bind(auth, { spaceId }));
+      request(auth, { spaceId });
     },
     receiveShortcut(link: string | null, expectedRevision?: number) {
       const auth = syncAuth();
       if (!link || (expectedRevision !== undefined && expectedRevision !== revision)) return;
+      const inbox = /^moneymateapp:\/\/\/?inbox(?:\/(capture)|\?item=([\w-]{1,64}))?$/i.exec(link);
+      if (inbox) {
+        request(auth, { spaceId: null, shortcut: 'inbox', inbox: inbox[1] ? { capture: true } : inbox[2] ? { item: inbox[2] } : {} });
+        return;
+      }
       const match = /^moneymateapp:\/\/\/?(saved|add-expense|(?:space|group)\/([a-f0-9-]+))(?:\?space=([a-f0-9-]+))?$/i.exec(link);
       if (!match) return;
       const submitted = match[2] ?? match[3];
@@ -78,8 +91,7 @@ export function createPushIntent(readAuth: () => PushAuth) {
       const route = match[1].toLowerCase();
       const shortcut = route === 'saved' || route === 'add-expense' ? route : undefined;
       if ((!shortcut && !spaceId) || (shortcut === 'saved' && submitted)) return;
-      if (auth.status === 'loading') { ++revision; waiting = { spaceId, shortcut }; }
-      else if (auth.status === 'signedIn') publish(bind(auth, { spaceId, shortcut }));
+      request(auth, { spaceId, shortcut });
     },
     initialRevision: () => revision,
     snapshot: () => pending,

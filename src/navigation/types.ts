@@ -1,4 +1,5 @@
 import type { NavigatorScreenParams } from '@react-navigation/native';
+import type { InboxLink } from './pushIntent';
 
 /** v1 (device-id) screens. Not mounted since issue #8; kept for porting to schema v2. */
 export type RootStackParamList = {
@@ -45,7 +46,7 @@ export type SpacesTabParamList = {
   Activity: undefined;
   Add: undefined;
   Insights: { view?: InsightsView; add?: number } | undefined;
-  Inbox: undefined;
+  Inbox: { open?: InboxLink & { id: number } } | undefined;
 };
 
 /** Screens pushed over the tabs. */

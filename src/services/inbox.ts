@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
-import { ackDrain, beginDrain, forgetOwner, isListenerEnabled, openAccessSettings, renewCaptureLease, setCaptureOwner } from 'expense-inbox';
+import { ackDrain, beginDrain, forgetOwner, getCaptureStatus, isListenerEnabled, openAccessSettings, renewCaptureLease, setCaptureOwner } from 'expense-inbox';
 import type { RawInboxEvent } from 'expense-inbox';
 import { inboxConsent } from './inboxConsent';
 import { parseEventToExpense, InboxItem } from './inboxParse';
@@ -48,6 +48,9 @@ export type PendingInboxItem = InboxItem & {
   /** An earlier attempt to add it may have succeeded (app closed mid-way): check before adding. */
   maybeAdded?: boolean;
 };
+
+/** What the home-screen widget draws for the account bound on this phone. */
+export type InboxSnapshot = { accountId: string; capture: 'on' | 'off' | 'paused'; items: PendingInboxItem[] };
 
 export class InboxClaimError extends Error {
   constructor(readonly reason: 'in-progress' | 'already-handled' | 'missing' | 'unavailable') {
@@ -223,14 +226,18 @@ async function applyNativeOwner(next: string | null): Promise<boolean> {
   return true;
 }
 
-type Session = { userId: string; epoch: number };
+/**
+ * `background`: a widget task in a process where the app itself has not started, so no
+ * account is bound in JS yet. Native storage still checks the owner on every drain and ack.
+ */
+type Session = { userId: string; epoch: number; background?: boolean };
 
 function currentSession(): Session | null {
   return activeUserId ? { userId: activeUserId, epoch: sessionEpoch } : null;
 }
 
 function assertSession(s: Session): void {
-  if (s.epoch !== sessionEpoch || s.userId !== activeUserId) throw new StaleSessionError();
+  if (s.epoch !== sessionEpoch || (s.background ? null : s.userId) !== activeUserId) throw new StaleSessionError();
 }
 
 /** Serializes every queue read-modify-write. A failed task never blocks later ones. */
@@ -269,6 +276,43 @@ async function readLegacyItems(): Promise<InboxItem[] | null> {
 async function writeStore(s: Session, store: InboxStore): Promise<void> {
   assertSession(s);
   await AsyncStorage.setItem(storageKeyFor(s.userId), JSON.stringify(compactStore(store)));
+  if (!s.background) notifyChange();
+}
+
+const changeListeners = new Set<() => void>();
+function notifyChange(): void {
+  for (const listener of changeListeners) listener();
+}
+
+/** Moves the native queue into the account's store. Call under the queue lock. */
+async function drain(s: Session): Promise<{ added: number; failed: boolean }> {
+  let added = 0;
+  for (let round = 0; round < INBOX_LIMITS.maxDrainRounds; round++) {
+    assertSession(s);
+    const batch = await beginDrain(s.userId);
+    if (batch.failed) return { added, failed: true };
+    if (batch.events.length === 0) break;
+
+    assertSession(s); // user switched while draining: leave the batch for the next session
+    const merged = mergeEvents(await readStore(s), batch.events);
+    await writeStore(s, merged.store); // throws -> batch not acknowledged -> retried later
+    added += merged.added;
+
+    if (!batch.batchId) break;
+    assertSession(s);
+    if (!(await ackDrain(s.userId, batch.batchId))) break; // will be re-delivered and de-duplicated
+  }
+  return { added, failed: false };
+}
+
+/** Items to review, newest first (includes interrupted 'adding' items, flagged maybeAdded). */
+function pendingItems(store: InboxStore): PendingInboxItem[] {
+  const now = Date.now();
+  return store.items
+    .filter((i) => i.status === 'pending' || (i.status === 'adding' &&
+      (i.submission || now - (i.claimedAt ?? 0) > INBOX_LIMITS.claimStaleMs)))
+    .map((i) => (i.status === 'adding' && !i.submission ? { ...i, maybeAdded: true } : i))
+    .sort((a, b) => b.whenMs - a.whenMs);
 }
 
 /** Runs a queue mutation for the active user under the lock. */
@@ -335,6 +379,7 @@ export const InboxService = {
       if (!(await applyNativeOwner(userId)) || epoch !== sessionEpoch) return;
       if (await renewCaptureLease(userId, now + CAPTURE_LEASE_MS)) {
         leaseRenewedFor = { userId, at: now };
+        notifyChange();
       } else {
         nativeOwnerApplied = undefined;
       }
@@ -357,26 +402,7 @@ export const InboxService = {
     if (inFlightSync && inFlightSync.epoch === s.epoch) return inFlightSync.promise;
 
     const promise = withQueueLock(async () => {
-      let added = 0;
-      let failed = false;
-      for (let round = 0; round < INBOX_LIMITS.maxDrainRounds; round++) {
-        assertSession(s);
-        const batch = await beginDrain(s.userId);
-        if (batch.failed) {
-          failed = true;
-          break;
-        }
-        if (batch.events.length === 0) break;
-
-        assertSession(s); // user switched while draining: leave the batch for the next session
-        const merged = mergeEvents(await readStore(s), batch.events);
-        await writeStore(s, merged.store); // throws -> batch not acknowledged -> retried later
-        added += merged.added;
-
-        if (!batch.batchId) break;
-        assertSession(s);
-        if (!(await ackDrain(s.userId, batch.batchId))) break; // will be re-delivered and de-duplicated
-      }
+      const { added, failed } = await drain(s);
       assertSession(s);
       lastSyncFailed = failed;
       return added;
@@ -395,14 +421,38 @@ export const InboxService = {
 
   /** Pending items, newest first (includes interrupted 'adding' items, flagged maybeAdded). */
   getPending(accountId?: string): Promise<PendingInboxItem[]> {
-    return mutate<PendingInboxItem[]>([], (_s, store) => {
-      const now = Date.now();
-      return store.items
-        .filter((i) => i.status === 'pending' || (i.status === 'adding' &&
-          (i.submission || now - (i.claimedAt ?? 0) > INBOX_LIMITS.claimStaleMs)))
-        .map((i) => (i.status === 'adding' && !i.submission ? { ...i, maybeAdded: true } : i))
-        .sort((a, b) => b.whenMs - a.whenMs);
-    }, accountId);
+    return mutate<PendingInboxItem[]>([], (_s, store) => pendingItems(store), accountId);
+  },
+
+  /**
+   * The Inbox of the account bound on this phone, for the home-screen widget; null when
+   * signed out. Newly captured payments are included even when Android started only the
+   * widget task: the account then comes from native storage, which sign-out clears.
+   * Rejects if the queue cannot be read.
+   */
+  async snapshot(): Promise<InboxSnapshot | null> {
+    const bound = currentSession();
+    if (bound) {
+      await withNativeOwnerLock(async () => undefined); // an account change still being applied natively
+      await this.syncNow(bound.userId);
+    }
+    const background = { epoch: sessionEpoch, background: true };
+    return withQueueLock(async () => {
+      const status = await getCaptureStatus();
+      if (!status || (bound && bound.userId !== status.owner)) return null;
+      const s: Session = bound ?? { userId: status.owner, ...background };
+      assertSession(s);
+      if (!bound) await drain(s);
+      const store = await readStore(s);
+      assertSession(s);
+      return { accountId: s.userId, capture: status.state, items: pendingItems(store) };
+    });
+  },
+
+  /** Runs after the signed-in account's queue or capture consent changes. */
+  onChange(listener: () => void): () => void {
+    changeListeners.add(listener);
+    return () => { changeListeners.delete(listener); };
   },
 
   /**
@@ -448,6 +498,7 @@ export const InboxService = {
       if (!(await applyNativeOwner(accountId))) return false;
       assertSession(s);
       const applied = await inboxConsent.setConsent(accountId, allowed);
+      if (applied) notifyChange();
       assertSession(s);
       return applied;
     }).catch(() => false);

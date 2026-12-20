@@ -21,11 +21,15 @@ type ExpenseInboxNative = {
   setCaptureOwner?(owner: string | null): Promise<boolean>;
   renewCaptureLease?(owner: string, untilMs: number): Promise<boolean>;
   getCaptureOwner?(): Promise<string | null>;
+  getCaptureStatus?(): Promise<CaptureStatus | null>;
   setAccountCaptureConsent?(owner: string, allowed: boolean): Promise<boolean>;
   beginOwnedDrain?(owner: string): Promise<{ batchId: string | null; events: RawInboxEvent[] }>;
   ackOwnedDrain?(owner: string, batchId: string): Promise<boolean>;
   forgetOwner?(owner: string): Promise<boolean>;
 };
+
+/** The bound account; 'off' = no consent or Android access, 'paused' = the capture lease ran out. */
+export type CaptureStatus = { owner: string; state: 'on' | 'off' | 'paused' };
 
 export type DrainBatch = {
   /** Pass to ackDrain() once the events are persisted; null = nothing to acknowledge. */
@@ -87,6 +91,15 @@ export async function forgetOwner(owner: string): Promise<boolean> {
     return (await native.forgetOwner(owner)) === true;
   } catch {
     return false;
+  }
+}
+
+/** Capture status of the account bound natively; null when signed out or unknown. Never throws. */
+export async function getCaptureStatus(): Promise<CaptureStatus | null> {
+  try {
+    return (await native?.getCaptureStatus?.()) ?? null;
+  } catch {
+    return null;
   }
 }
 

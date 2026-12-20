@@ -60,7 +60,8 @@ describe('Expo app config', () => {
     const { fonts } = options('react-native-android-widget');
     for (const font of fonts) assert.ok(fs.existsSync(path.join(ROOT, font)), font);
     const bundled = fonts.map((font) => path.basename(font, '.ttf'));
-    const used = [...read('src/widgets/widgetLayouts.tsx').matchAll(/fontFamily\.(\w+)/g)].map((m) => fontFamily[m[1]]);
+    const layouts = read('src/widgets/widgetLayouts.tsx') + read('src/widgets/inboxWidgetLayouts.tsx');
+    const used = [...layouts.matchAll(/fontFamily\.(\w+)/g)].map((m) => fontFamily[m[1]]);
     for (const name of new Set(used)) assert.ok(bundled.includes(name), name);
   });
 

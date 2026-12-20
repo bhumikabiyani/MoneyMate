@@ -96,6 +96,12 @@ export async function forgetOwner(owner) {
   consent.delete(owner);
   return true;
 }
+/** Mirrors OwnedInboxStore.status(). */
+export async function getCaptureStatus() {
+  if (native.unsupported || !native.owner) return null;
+  const allowed = native.enabled && consent.get(native.owner) === true;
+  return { owner: native.owner, state: !allowed ? 'off' : native.leaseUntil > Date.now() ? 'on' : 'paused' };
+}
 export async function isListenerEnabled() { return native.enabled; }
 export async function openAccessSettings() { return true; }
 

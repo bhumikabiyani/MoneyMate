@@ -57,6 +57,14 @@ The home-screen widget (`src/widgets/`) is registered in `app.json` through the
 list. It shows one space's name and balance to anyone who can see the home screen;
 signed out, it shows neither.
 
+A second widget, **Expense Inbox** (`src/widgets/ExpenseInboxWidget.tsx`), shows how
+many detected payments wait for review. It shows shops and amounts only if the person
+picks "Show payments" in its setup, and only while that account is signed in; signed
+out, it shows no Inbox data. It reads the Inbox kept on the phone and makes no network
+calls. After storing a capture, the notification listener sends the widget a plain
+update broadcast inside the app, with no payment content (`InboxWidget.kt`). The "+"
+opens the payment in the app; nothing is saved from the home screen.
+
 ## Before publishing
 
 These need attention before a Google Play release:

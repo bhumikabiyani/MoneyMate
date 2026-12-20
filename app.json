@@ -61,6 +61,18 @@
               "resizeMode": "horizontal",
               "widgetFeatures": "reconfigurable",
               "updatePeriodMillis": 1800000
+            },
+            {
+              "name": "ExpenseInboxWidget",
+              "label": "Expense Inbox",
+              "description": "See payments waiting for review and add them",
+              "minWidth": "160dp",
+              "minHeight": "40dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 2,
+              "resizeMode": "horizontal|vertical",
+              "widgetFeatures": "reconfigurable",
+              "updatePeriodMillis": 21600000
             }
           ]
         }

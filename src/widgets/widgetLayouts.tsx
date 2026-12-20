@@ -6,31 +6,35 @@ import { brand, fontFamily, palettes, type Palette } from '../theme/tokens';
 
 type Hex = `#${string}`;
 /** The widget size in dp, as reported by the launcher. */
-type Size = Partial<Pick<WidgetInfo, 'width' | 'height'>>;
-type Layout = { colors: Palette; size?: Size };
+export type Size = Partial<Pick<WidgetInfo, 'width' | 'height'>>;
+export type Layout = { colors: Palette; size?: Size };
 
 /** Below this width the button is a "+" only. */
-const WIDE = 280;
-const hex = (color: string) => color as Hex;
-const widthOf = (size?: Size) => size?.width || 350;
+export const WIDE = 280;
+export const hex = (color: string) => color as Hex;
+export const widthOf = (size?: Size) => size?.width || 350;
 const isShort = (size?: Size) => !!size?.height && size.height < 120;
 
 /** Draws both schemes: the launcher shows the one matching the phone's setting. */
-const both = (draw: (colors: Palette) => React.JSX.Element) => ({ light: draw(palettes.light), dark: draw(palettes.dark) });
+export const both = (draw: (colors: Palette) => React.JSX.Element) => ({ light: draw(palettes.light), dark: draw(palettes.dark) });
 export const pausedWidget = (size?: Size) => both((colors) => <WidgetPausedLayout colors={colors} size={size} />);
 export const balanceWidget = (data: WidgetBalance, size?: Size) =>
   both((colors) => <WidgetBalanceLayout data={data} colors={colors} size={size} />);
 
-const MARK = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108"><rect width="108" height="108" rx="33" fill="${brand.teal}"/>`
+export const MARK = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108"><rect width="108" height="108" rx="33" fill="${brand.teal}"/>`
   + `<g transform="translate(19.5 16) scale(0.69)" fill="none" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">`
   + `<path d="M22 88V48L50 74" stroke="${brand.ivory}"/><path d="M50 74L78 48V88" stroke="${brand.aqua}"/></g>`
   + `<g transform="translate(19.5 16) scale(0.69)"><circle cx="22" cy="26" r="10" fill="${brand.ivory}"/>`
   + `<circle cx="78" cy="26" r="10" fill="${brand.aqua}"/><circle cx="50" cy="74" r="7" fill="${brand.gold}"/></g></svg>`;
-const line = (path: string, color: string) =>
+export const line = (path: string, color: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="${path}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-const PLUS = 'M12 5V19M5 12H19';
+export const PLUS = 'M12 5V19M5 12H19';
 const IN = 'M17 7L7 17M7 9V17H15';
 const OUT = 'M7 17L17 7M9 7H17V15';
+
+/** Paise are shown only when there are some. */
+export const inr = (value: number) =>
+  `₹${value.toLocaleString('en-IN', { minimumFractionDigits: Number.isInteger(value) ? 0 : 2, maximumFractionDigits: 2 })}`;
 
 /** Largest size up to `max` at which the whole amount fits: money is never cut off. */
 const fit = (text: string, max: number, width: number) => Math.max(10, Math.min(max, Math.floor(width / (text.length * 0.62))));
@@ -71,8 +75,7 @@ export function WidgetBalanceLayout({ data: { space, balance }, colors, size }: 
   const wide = widthOf(size) >= WIDE;
   const personal = space.type === 'personal';
   const tone = hex(balance > 0 ? colors.owed : colors.owe);
-  const owed = Math.abs(balance);
-  const amount = `₹${owed.toLocaleString('en-IN', { minimumFractionDigits: Number.isInteger(owed) ? 0 : 2, maximumFractionDigits: 2 })}`;
+  const amount = inr(Math.abs(balance));
   const buttonHeight = isShort(size) ? 44 : 48;
   const room = widthOf(size) - 32 - (wide ? 148 : 48) - 8;
   const message = personal ? (wide ? 'Spent something?' : '') : 'All settled';
