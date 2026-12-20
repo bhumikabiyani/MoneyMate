@@ -33,7 +33,7 @@ type Pending = Destination & (
   { kind: 'edit'; expenseId: string; updatedAt: string; fields: ExpenseFields }
 );
 
-const terminalCodes = new Set(['MM010', 'MM011', 'MM012', 'MM013', 'MM014', 'MM016', 'MM017', 'MM040', 'edit_conflict', 'edit_removed']);
+const terminalCodes = new Set(['MM010', 'MM011', 'MM012', 'MM013', 'MM014', 'MM016', 'MM017', 'MM018', 'MM040', 'edit_conflict', 'edit_removed']);
 const messages: Record<string, string> = {
   MM001: 'Sign in again to continue.', MM002: 'You no longer have access to this space.',
   MM003: 'Your role does not allow this change.', MM004: 'This space is unavailable.',
@@ -44,6 +44,7 @@ const messages: Record<string, string> = {
   MM017: 'The balance changed while you were settling, so nothing was recorded. Check the updated balance and try again.',
   MM040: 'Check the form values and try again.', '23505': 'An entry with this name already exists.',
   '23503': 'This category is in use or is unavailable.', '42501': 'You no longer have permission to make this change.',
+  MM018: 'This expense has changed. Review the latest version before editing again.',
   edit_conflict: 'This expense has changed. Review the latest version before editing again.',
   edit_removed: 'This expense was removed. There is no edit left to apply.',
   not_confirmed: 'The deletion could not be confirmed. Check the refreshed list.',
@@ -234,8 +235,9 @@ export function createFinancialMutations(
           if (!matchesExpense(saved, pending.fields)) {
             if (saved.updated_at !== pending.updatedAt) throw new FinancialMutationError('edit_conflict');
             reconciledEdit = true;
+            // The server refuses (MM018) if someone saved after this check (#42).
             const row = await request((signal) => client.rpc('update_expense', {
-              ...pending.fields, p_expense_id: pending.expenseId,
+              ...pending.fields, p_expense_id: pending.expenseId, p_expected_updated_at: pending.updatedAt,
             }).setHeader('Authorization', authorization).abortSignal(signal));
             if (row?.id !== pending.expenseId || row.space_id !== pending.spaceId) throw new FinancialMutationError('uncertain');
           }

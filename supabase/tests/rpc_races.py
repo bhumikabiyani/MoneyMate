@@ -131,6 +131,34 @@ def concurrent_settlements():
     """)
 
 
+def stale_edit():
+    """#42: two people edit the same version of an expense at once."""
+    expense = query(f"""
+        begin;
+        set local role authenticated;
+        set local request.jwt.claim.sub = '{owner}';
+        select (public.create_expense('{space}', 'Rent', 30, '{owner}', 'other', now(),
+            jsonb_build_array(jsonb_build_object('user_id', '{owner}', 'amount_owed', 30)),
+            '{uuid.uuid4()}', 'March')).id;
+        commit;
+    """).splitlines()[-1]
+    seen = query(f"select updated_at from public.expenses where id = '{expense}'")
+
+    def edit(title, notes):
+        return f"""
+            select (public.update_expense('{expense}', '{title}', 30, '{owner}', 'other',
+                (select date from public.expenses where id = '{expense}'),
+                jsonb_build_array(jsonb_build_object('user_id', '{owner}', 'amount_owed', 30)),
+                '{notes}', '{seen}')).title;
+        """
+    # One person renames it while the other, holding the same version, changes only the note.
+    race(edit("Flat rent", "March"), edit("Rent", "March and April"), error="MM018")
+    row = query(f"select title, notes from public.expenses where id = '{expense}'")
+    if row != "Flat rent|March":
+        raise RuntimeError(f"Stale edit overwrote the newer one: {row}")
+    query(f"delete from public.expenses where id = '{expense}'")
+
+
 def pending_save(user):
     return f"""
         select (public.create_expense('{space}', 'Taxi', 10, '{user}', 'travel', now(),
@@ -376,6 +404,8 @@ if __name__ == "__main__":
         print("Concurrent expense and settlement retries returned the original IDs")
         concurrent_settlements()
         print("Two settlements of one debt: one recorded, the other refused with MM017")
+        stale_edit()
+        print("Two edits of one version: the first kept, the stale one refused with MM018")
         delete_and_archive(expense)
         print("Pending edit and create rejected after deletion and archive")
         ownership_transfer()
