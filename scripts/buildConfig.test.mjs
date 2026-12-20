@@ -95,6 +95,35 @@ describe('Expo app config', () => {
   });
 });
 
+describe('https invitation links (#44)', () => {
+  const appConfig = require(path.join(ROOT, 'app.config.js'));
+  const base = { android: { package: 'x' } };
+  const withHost = (value, run) => {
+    process.env.EXPO_PUBLIC_INVITE_LINK_HOST = value;
+    try { return run(); } finally { delete process.env.EXPO_PUBLIC_INVITE_LINK_HOST; }
+  };
+
+  test('no host: no App Link filter, so builds stay as they were', () => {
+    assert.equal(appConfig({ config: base }).android.intentFilters, undefined);
+  });
+
+  test('a host adds one verified App Link for /invite on that host', () => {
+    const filters = withHost('Invite.Example.com', () => appConfig({ config: base }).android.intentFilters);
+    assert.deepEqual(filters, [{ action: 'VIEW', autoVerify: true,
+      data: [{ scheme: 'https', host: 'invite.example.com', path: '/invite' }], category: ['BROWSABLE', 'DEFAULT'] }]);
+  });
+
+  test('a mistyped host fails the build, and the config and app agree on what is valid', async () => {
+    const { normalizeInviteHost } = await import('../src/navigation/inviteLinks.ts');
+    for (const value of ['invite.example.com', 'a.b.co', 'https://invite.example.com', 'invite.example.com/x', 'localhost', 'x.example.com:1']) {
+      let app; let config;
+      try { app = normalizeInviteHost(value); } catch { app = 'invalid'; }
+      try { config = withHost(value, () => appConfig({ config: base }).android.intentFilters[0].data[0].host); } catch { config = 'invalid'; }
+      assert.equal(config, app, value);
+    }
+  });
+});
+
 describe('EAS build profiles', () => {
   const b = eas.build;
   test('each profile has its own channel and EAS environment', () => {

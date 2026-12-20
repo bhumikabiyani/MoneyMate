@@ -1,4 +1,5 @@
 import { validInviteToken } from '../services/invitations';
+import { INVITE_LINK_HOST, tokenFromHttpsInvite } from './inviteLinks';
 
 /**
  * Pure parsing for MoneyMate deep links and notification payloads, so the
@@ -29,10 +30,14 @@ export type DeepLinkTarget =
  * <scheme>://group/<id>    -> that group (subject to the membership check in GroupScreen)
  * <scheme>://invite/<token> -> invitation preview after sign-in and onboarding
  * <scheme>://saved         -> Saved Instead tab with the add modal
+ * https://<invite host>/invite#<token> -> the same invitation preview (#44), only
+ *   on the host this build was configured with
  * Anything else (other schemes included) -> null (ignored)
  */
-export function parseDeepLink(url: string | null | undefined): DeepLinkTarget | null {
+export function parseDeepLink(url: string | null | undefined, inviteHost: string | null = INVITE_LINK_HOST): DeepLinkTarget | null {
   if (!url || typeof url !== 'string') return null;
+  const httpsToken = tokenFromHttpsInvite(url, inviteHost);
+  if (httpsToken) return { type: 'invite', token: httpsToken };
   const prefix = `${APP_SCHEME}://`;
   if (!url.toLowerCase().startsWith(prefix)) return null;
   const route = url.slice(prefix.length);

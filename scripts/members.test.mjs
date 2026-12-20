@@ -8,6 +8,7 @@ import { memberName, memberPermissions } from '../src/services/memberPermissions
 import { createSpaceFixture } from '../src/services/spaceFixtures.ts';
 import { createRemoteMembers } from '../src/services/remoteMembers.ts';
 import { invitationShareStatus, sharePendingInvitation } from '../src/services/invitationSharing.ts';
+import { normalizeInviteHost, tokenFromHttpsInvite } from '../src/navigation/inviteLinks.ts';
 
 const account = 'fixture-account';
 const other = 'other-account';
@@ -461,5 +462,48 @@ describe('hosted adapter wire contract', () => {
     current = false;
     request.resolve({ data: preview, error: null });
     await assert.rejects(pending, codeIs('not_authenticated'));
+  });
+});
+
+describe('https invitation links (#44)', () => {
+  const host = 'invite.example.com';
+  const httpsLink = `https://${host}/invite#${token}`;
+
+  test('an https link on the configured host opens the same invitation as the app link', () => {
+    assert.deepEqual(parseDeepLink(httpsLink, host), { type: 'invite', token });
+    assert.deepEqual(parseDeepLink(`https://INVITE.example.com/invite/#${token}`, host), { type: 'invite', token });
+    assert.deepEqual(parseDeepLink(link, host), parseDeepLink(httpsLink, host));
+  });
+
+  test('other hosts, plain http, tokens in the path or query and malformed tokens are ignored', () => {
+    for (const url of [
+      `https://evil.example.com/invite#${token}`, `http://${host}/invite#${token}`, `https://${host}/invite/${token}`,
+      `https://${host}/invite?t=${token}`, `https://${host}/invite#${token}x`, `https://${host}/invite#short`,
+      `https://user@${host}/invite#${token}`, `https://${host}:8443/invite#${token}`, `https://${host}/invites#${token}`,
+    ]) assert.equal(parseDeepLink(url, host), null, url);
+    assert.equal(parseDeepLink(httpsLink, null), null, 'a build without an invite host ignores https links');
+    assert.equal(tokenFromHttpsInvite(httpsLink, null), null);
+  });
+
+  test('a shared invitation uses the https link when the build has a host, and the app link otherwise', async () => {
+    const created = { invitation: { invitation_id: 'id', link, code: 'JUNN-2345', expires_at: '2999-01-01T00:00:00Z' },
+      role: 'member', verifyFrom: 1 };
+    const read = { sequence: 1, rows: [{ id: 'id', invited_role: 'member' }] };
+    const share = async (inviteHost) => {
+      const messages = [];
+      await sharePendingInvitation(created, { isAuthorized: () => true, verifyPending: async () => read,
+        share: async (message) => { messages.push(message); } }, inviteHost);
+      return messages[0];
+    };
+    assert.equal(await share(host), `Join my MoneyMate space:\n${httpsLink}\nInvitation code: JUNN-2345`);
+    assert.equal(await share(null), `Join my MoneyMate space:\n${link}\nInvitation code: JUNN-2345`);
+  });
+
+  test('the host setting must be a bare hostname', () => {
+    assert.equal(normalizeInviteHost(undefined), null);
+    assert.equal(normalizeInviteHost('  '), null);
+    assert.equal(normalizeInviteHost(' Invite.Example.COM '), host);
+    for (const bad of ['https://invite.example.com', 'invite.example.com/invite', 'invite.example.com:443', 'localhost', 'exa mple.com', '-a.example.com'])
+      assert.throws(() => normalizeInviteHost(bad), /must be a hostname/, bad);
   });
 });
