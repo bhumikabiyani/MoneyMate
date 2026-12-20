@@ -4,6 +4,7 @@ import type { DevicePushToken } from 'expo-notifications';
 import { authService, pushDevice } from '../services/auth';
 import { listenForPushTaps, pushPlatform, readDevicePushToken, supportsPush, watchPushToken } from '../services/notification';
 import { authenticatedScreenReads } from '../services/screenData';
+import { SpaceAccessError } from '../services/spaces';
 import { Button } from '../components/Button';
 import { createPushIntent, type PushAuth, type PushTarget } from './pushIntent';
 
@@ -68,7 +69,9 @@ export function ReadyNavigation({ accountId, open }: { accountId: string; open(t
     const reads = authenticatedScreenReads;
     if (!target || target.accountId !== accountId || !reads) return;
     let active = true;
-    void appIntent.authorize(target, reads.canOpenSpace).then((allowed) => {
+    // Only a definite access answer drops the tap: on a cold start the first read often
+    // fails while the session refreshes, which used to leave the user on Home.
+    void appIntent.authorize(target, reads.canOpenSpace, { retryable: (error) => !(error instanceof SpaceAccessError) }).then((allowed) => {
       if (!active || !appIntent.isCurrent(target)) return;
       if (allowed) open(target);
       else appIntent.dismiss(target);

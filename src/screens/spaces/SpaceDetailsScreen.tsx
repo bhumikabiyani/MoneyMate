@@ -24,7 +24,7 @@ import { MembersScreen } from '../members/MembersScreen';
 import { LeaveSpaceButton } from '../members/LeaveSpaceButton';
 import { useHistoryPages, useSpaceRead } from './useSpaceRead';
 import type { ScreenReads } from '../../services/screenData';
-import { ExpenseForm, SettlementForm } from './FinancialForms';
+import { ExpenseForm, SettlementForm, type ExpenseDraft } from './FinancialForms';
 import { ActivityRow, DayHeader, Fact, TransactionSheet } from './activity';
 import { createExpenseEditorIntent } from './expenseEditorIntent';
 import type { EditableExpense } from '../../services/financialInputs';
@@ -47,8 +47,13 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
   type Form = 'expense' | 'settlement' | EditableExpense | null;
   const [form, setFormState] = useState<Form>(null);
   const editor = useMemo(createExpenseEditorIntent, []);
+  // The expense being written. It outlives the form, which unmounts while the space
+  // can't be read and mounts again after Retry. Opening or closing a form drops it.
+  const expenseDraft = useRef<ExpenseDraft | undefined>(undefined);
+  const keepExpenseDraft = useCallback((draft: ExpenseDraft) => { expenseDraft.current = draft; }, []);
   const setForm = useCallback((next: Form) => {
     editor.cancel();
+    expenseDraft.current = undefined;
     setFormState(next);
   }, [editor]);
   useEffect(() => () => editor.cancel(), [accountId, spaceId, editor]);
@@ -306,6 +311,7 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
       <ExpenseForm key={typeof form === 'object' ? form.id : 'new'} disabled={!enabled} writing={writing} onClose={closeForm}
         baseline={typeof form === 'object' ? form : undefined} personalOwner={space.type === 'personal' ? accountId : undefined}
         categories={categories} people={people} newCategory={{ spaceName: space.name, create: createCategory }}
+        draft={expenseDraft.current} onDraftChange={keepExpenseDraft}
         onSave={(fields) => apply('expense', (transport) =>
           typeof form === 'object' ? transport.editExpense(destination, form, fields) : transport.createExpense(destination, fields))
           .then(() => confirmSaved(typeof form === 'object' ? 'Changes saved' : `${formatMoney(fields.p_amount)} added to ${space.name}`))} />}

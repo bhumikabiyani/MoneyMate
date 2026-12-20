@@ -46,24 +46,40 @@ function equalSplitHint(amount: string, count: number, payerName?: string): stri
   return count === 1 ? `${each} for one person` : `${each} each${extra ? ` · ${payerName ?? 'the payer'} covers ${extra} extra paise` : ''}`;
 }
 
-export function ExpenseForm({ disabled, writing, onClose, onSave, baseline, detected, personalOwner, categories, people, newCategory }: FormProps & {
+/** What has been typed into an expense form, kept by the screen so a remount doesn't lose it. */
+export type ExpenseDraft = {
+  title: string; amount: string; amountTouched: boolean; categoryId: string; payer: string; date: Date; notes: string;
+  equal: boolean; shares: { id: string; amount: string }[];
+};
+
+export function ExpenseForm({ disabled, writing, onClose, onSave, baseline, detected, personalOwner, categories, people, newCategory,
+  draft, onDraftChange }: FormProps & {
   onSave(fields: ExpenseFields): Promise<void>; baseline?: EditableExpense; personalOwner?: string;
   detected?: { title: string; amount: number; date: Date; spaceName: string };
   categories: SpaceCategory[]; people: Person[];
   /** Lets the picker create a category in the expense's space without leaving the form. */
   newCategory?: { spaceName: string; create(name: string, icon: string): Promise<void> };
+  /**
+   * The screen hides the form while the space can't be read (offline after a write, for
+   * example) and shows it again after Retry. The draft lets the new form start where the
+   * old one stopped instead of blank.
+   */
+  draft?: ExpenseDraft; onDraftChange?(draft: ExpenseDraft): void;
 }) {
-  const [title, setTitle] = useState(baseline?.title ?? detected?.title ?? '');
-  const [amount, setAmount] = useState(baseline?.amount.toFixed(2) ?? detected?.amount.toString() ?? '');
-  const [amountTouched, setAmountTouched] = useState(false);
-  const [categoryId, setCategory] = useState(baseline?.category_id ?? categories[0]?.id ?? '');
-  const [payer, setPayer] = useState(baseline?.paid_by ?? people[0]?.id ?? '');
-  const [date, setDate] = useState(baseline ? new Date(baseline.date) : detected?.date ?? new Date());
-  const [notes, setNotes] = useState(baseline?.notes ?? '');
-  const [equal, setEqual] = useState(!baseline);
-  const [shares, setShares] = useState(() => baseline
+  const [title, setTitle] = useState(draft?.title ?? baseline?.title ?? detected?.title ?? '');
+  const [amount, setAmount] = useState(draft?.amount ?? baseline?.amount.toFixed(2) ?? detected?.amount.toString() ?? '');
+  const [amountTouched, setAmountTouched] = useState(draft?.amountTouched ?? false);
+  const [categoryId, setCategory] = useState(draft?.categoryId ?? baseline?.category_id ?? categories[0]?.id ?? '');
+  const [payer, setPayer] = useState(draft?.payer ?? baseline?.paid_by ?? people[0]?.id ?? '');
+  const [date, setDate] = useState(draft?.date ?? (baseline ? new Date(baseline.date) : detected?.date ?? new Date()));
+  const [notes, setNotes] = useState(draft?.notes ?? baseline?.notes ?? '');
+  const [equal, setEqual] = useState(draft?.equal ?? !baseline);
+  const [shares, setShares] = useState(() => draft?.shares ?? (baseline
     ? baseline.expense_splits.map((row) => ({ id: row.user_id, amount: row.amount_owed.toFixed(2) }))
-    : people.map(({ id }) => ({ id, amount: '' })));
+    : people.map(({ id }) => ({ id, amount: '' }))));
+  useEffect(() => {
+    onDraftChange?.({ title, amount, amountTouched, categoryId, payer, date, notes, equal, shares });
+  }, [onDraftChange, title, amount, amountTouched, categoryId, payer, date, notes, equal, shares]);
   const [error, setError] = useState('');
   const [addingCategory, setAddingCategory] = useState(false);
   const [created, setCreated] = useState<string | null>(null);

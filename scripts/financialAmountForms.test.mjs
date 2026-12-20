@@ -134,7 +134,7 @@ function fixture(kind) {
   }
 
   const { ExpenseForm, SettlementForm } = loadScreen('../src/screens/spaces/FinancialForms.tsx', shared);
-  if (kind === 'forms') return { ExpenseForm, SettlementForm, render, setAmount, runEffects: () => { runEffects = true; } };
+  if (kind === 'forms') return { ExpenseForm, SettlementForm, AmountInput, render, setAmount, runEffects: () => { runEffects = true; } };
   const personalOwner = kind === 'personal' || kind === 'edit' ? 'me' : undefined;
   const props = { accountId: 'me', personalOwner, people: personalOwner ? people.slice(0, 1) : people,
     categories: [category], onSave: async (fields) => { writes.push(fields.p_amount); },
@@ -242,6 +242,36 @@ describe('a new category from the expense form', () => {
     assert.equal(save.disabled, false);
     await save.onPress();
     assert.deepEqual(writes.map(({ p_title, p_amount, p_category_id }) => [p_title, p_amount, p_category_id]), [['Lunch', 120, 'office']]);
+  });
+});
+
+describe('an expense draft outlives the form (#46)', () => {
+  test('a failed category save that hides the form, then Retry, brings the draft back', async () => {
+    let draft;
+    const failing = { spaceName: 'Home', create: async () => { throw new Error('Network request failed'); } };
+    const mount = () => {
+      const { ExpenseForm, AmountInput, render, setAmount, runEffects } = fixture('forms');
+      runEffects();
+      const props = { personalOwner: 'me', people: people.slice(0, 1), categories: [category], onSave: async () => {},
+        newCategory: failing, draft, onDraftChange: (next) => { draft = next; } };
+      return { setAmount, AmountInput, view: () => render(ExpenseForm, props) };
+    };
+
+    const first = mount();
+    find(first.view(), 'Input', { label: 'Title' }).onChangeText('Lunch');
+    first.setAmount(first.view(), 'Amount', '120');
+    find(first.view(), 'Input', { label: 'Notes' }).onChangeText('Team');
+    find(first.view(), 'CategorySelector').onAddCustomPress();
+    await assert.rejects(find(first.view(), 'NewCategory').onCreate('Office Food', '🍱'), /Network request failed/);
+    first.view();
+
+    // The screen unmounted the form while the space couldn't be read; Retry mounts a new one.
+    const second = mount();
+    const view = second.view();
+    assert.equal(find(view, 'Input', { label: 'Title' }).value, 'Lunch');
+    assert.equal(find(view, second.AmountInput, { label: 'Amount' }).value, '120');
+    assert.equal(find(view, 'Input', { label: 'Notes' }).value, 'Team');
+    assert.equal(find(view, 'CategorySelector').selectedId, category.id);
   });
 });
 
