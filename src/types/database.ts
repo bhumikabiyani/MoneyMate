@@ -898,6 +898,7 @@ export type Database = {
                     "p_amount": number;
                     "p_category_id": string;
                     "p_date": string;
+                    "p_expected_updated_at"?: string;
                     "p_expense_id": string;
                     "p_notes"?: string;
                     "p_paid_by": string;

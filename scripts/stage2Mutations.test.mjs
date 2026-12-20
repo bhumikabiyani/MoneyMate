@@ -219,6 +219,23 @@ test('changed expense revisions stop a retry instead of overwriting a newer edit
   assert.equal(fake.calls.filter((call) => call.method === 'update_expense').length, 1);
 });
 
+test('an edit sends the version it was made from, and a newer save on the server stops it (#42)', async () => {
+  const fake = harness();
+  // The pre-check still sees the old version: the other save lands between it and the update.
+  fake.stub.respond = (method) => method === 'expenses'
+    ? { status: 200, error: null, data: baseline }
+    : { status: 400, error: { code: 'MM018' }, data: null };
+  await assert.rejects(fake.create().editExpense(destination, baseline, fields), (error) => {
+    assert.equal(error.code, 'MM018');
+    assert.match(error.message, /has changed/);
+    return true;
+  });
+  const update = fake.calls.find((call) => call.method === 'update_expense');
+  assert.equal(update.args.p_expected_updated_at, baseline.updated_at);
+  // Nothing is kept to retry, so the stale fields are never sent again.
+  assert.deepEqual(await fake.create().pending(destination), []);
+});
+
 test('delete succeeds only when the requested ID is returned', async () => {
   const fake = harness();
   for (const data of [[], [{ id: 'other' }]]) {

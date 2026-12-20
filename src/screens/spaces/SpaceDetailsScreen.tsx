@@ -140,9 +140,9 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
     } catch (err) {
       if (isCurrentAccount()) {
         setError(err instanceof Error ? err.message : 'Could not apply the change.');
-        // Someone settled first (#41): show the message over the refreshed balance
-        // instead of leaving a form that would record the old amount.
-        if (err instanceof FinancialMutationError && err.code === 'MM017') setForm(null);
+        // Someone settled first (#41), or the expense changed under the edit (#42): show
+        // the message over the refreshed space instead of a form that can only fail again.
+        if (err instanceof FinancialMutationError && (err.code === 'MM017' || staleEdit.has(err.code))) setForm(null);
         // A staged request is recovered through its immutable Retry action.
         const staged = await writer?.pending(destination).catch(() => null);
         if (staged) {
@@ -324,6 +324,9 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
     {saved && <SavedToast key={saved.id} message={saved.message} bottom={insets.bottom + 88} onDone={() => setSaved(null)} />}
   </View>;
 }
+
+/** Answers after which the open edit can't be saved: the expense changed or is gone. */
+const staleEdit = new Set(['MM018', 'edit_conflict', 'edit_removed']);
 
 function RoundButton({ label, onPress, children }: { label: string; onPress(): void; children: React.ReactNode }) {
   return <PressableScale accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={4}

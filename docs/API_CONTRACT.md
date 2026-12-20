@@ -418,6 +418,7 @@ supabase.rpc('create_expense', {
 
 supabase.rpc('update_expense', {
   p_expense_id, p_title, p_amount, p_paid_by, p_category_id, p_date, p_splits, p_notes,
+  p_expected_updated_at, // optional: updated_at of the version being edited
 }) // -> expenses row; replaces all splits; never sends a notification
 
 supabase.rpc('create_settlement', {
@@ -433,7 +434,10 @@ expense creation or edit, including any previous splits removed during the edit.
    outside the caller’s active spaces both return `MM015`.
 2. Lock the space (`MM004` if missing), check active membership (`MM002`),
    and reject archived spaces (`MM005`). Only the creator, owner or an admin
-   can edit an expense (`MM003`).
+   can edit an expense (`MM003`). An edit with `p_expected_updated_at` is
+   refused with `MM018` when the locked row's `updated_at` differs, so an edit
+   of an older version never overwrites a newer one. Without it the check is
+   skipped (older clients); the app always sends it.
 3. For creates, return an existing row with the same request key before
    validating the remaining payload. If the row was deleted, return `MM016`.
 4. Require a positive total up to 9,999,999,999.99 with cent precision
@@ -657,6 +661,7 @@ RPCs raise these as the SQLSTATE (`error.code` in supabase-js), with the name as
 | `MM015` | `expense_not_found` | Expense is missing or outside the caller's active spaces |
 | `MM016` | `request_deleted` | This create request already succeeded and its row was deleted |
 | `MM017` | `balance_changed` | The payer's balance changed since the client read it; nothing was recorded |
+| `MM018` | `expense_changed` | The expense was saved by someone else after the caller loaded it; nothing was changed |
 | `MM020` | `invitation_invalid` | Token or code doesn't match an invitation |
 | `MM021` | `invitation_expired` | Invitation has expired |
 | `MM022` | `invitation_used` | Invitation was already accepted |
