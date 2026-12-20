@@ -222,6 +222,49 @@ const cases = [
     text: 'Avl Bal. Rs 803.00. Rs 54.19 debited to SWIGGY.',
     expect: { amount: 54.19 },
   },
+  // Second review of #47: a due amount that was paid beats any later amount
+  {
+    name: 'Bill due that was paid, then a cashback amount',
+    text: 'You have paid your bill due of Rs 1200 to AIRTEL. You earned Rs 50 cashback.',
+    expect: { amount: 1200 },
+  },
+  {
+    name: 'EMI due that was debited, then a late fee warning',
+    text: 'EMI due of Rs 5000 has been debited from A/c XX1234. Late fee of Rs 500 will apply if unpaid.',
+    expect: { amount: 5000 },
+  },
+  // Second review of #47: charges that mention a balance are payments
+  {
+    name: 'Minimum balance charge',
+    text: 'Minimum balance charge of Rs 250 debited from A/c XX1234 on 20-12-26.',
+    expect: { amount: 250 },
+  },
+  {
+    name: 'Penalty for low balance',
+    text: 'Penalty for low balance Rs 250 has been debited from A/c XX1234.',
+    expect: { amount: 250 },
+  },
+  {
+    name: 'Min bal charges, then the balance',
+    text: 'Non maintenance of min bal charges Rs 295 debited from your A/c XX12. Avl Bal Rs 803',
+    expect: { amount: 295 },
+  },
+  // Second review of #47: nothing has moved yet
+  {
+    name: 'Upcoming autopay debit',
+    text: 'Rs 499 will be debited from A/c XX12 on 22-12-26 for NETFLIX autopay.',
+    expect: null,
+  },
+  {
+    name: 'Payment reminder with a total due',
+    text: 'Payment reminder: total due Rs 5000 by 25-12-26.',
+    expect: null,
+  },
+  {
+    name: 'A reminder that also confirms an earlier debit still parses',
+    text: 'Rs 499 debited from A/c XX12 for NETFLIX. Your next payment of Rs 499 will be debited on 22-01-27.',
+    expect: { amount: 499, payee: undefined },
+  },
 ];
 
 for (const c of cases) {
