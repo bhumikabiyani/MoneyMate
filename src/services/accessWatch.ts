@@ -11,16 +11,38 @@ export function accessSignature(spaces: readonly SpaceAccess[]): string {
 }
 
 /**
- * Asks the server which spaces the account can open now. `changed` means the screens
- * show access the account no longer has (or lack access it has gained); `unknown`
- * means the check itself failed, for example offline, and proves nothing.
+ * What changed in the spaces an account can open. `lost` are listed spaces it can no
+ * longer open; `denied` means the server refused the check itself (signed out, or no
+ * personal space), so every listed space is in doubt. Anything else, such as a space
+ * added, archived or restored, has `lost` empty.
  */
-export async function checkSpaceAccess(listed: string, probe: () => Promise<readonly SpaceAccess[]>) {
+export type AccessChange = { lost: string[]; denied: boolean };
+
+const listedIds = (listed: string) => listed ? listed.split(',').map((entry) => entry.slice(0, entry.lastIndexOf(':'))) : [];
+
+/**
+ * Asks the server which spaces the account can open now. `same` means nothing changed;
+ * `unknown` means the check itself failed, for example offline, and proves nothing.
+ */
+export async function checkSpaceAccess(listed: string, probe: () => Promise<readonly SpaceAccess[]>):
+  Promise<'same' | 'unknown' | AccessChange> {
   try {
-    return accessSignature(await probe()) === listed ? 'same' : 'changed';
+    const current = await probe();
+    if (accessSignature(current) === listed) return 'same';
+    const open = new Set(current.map((space) => space.id));
+    return { lost: listedIds(listed).filter((id) => !open.has(id)), denied: false };
   } catch (error) {
-    return error instanceof SpaceAccessError ? 'changed' : 'unknown';
+    return error instanceof SpaceAccessError ? { lost: listedIds(listed), denied: true } : 'unknown';
   }
+}
+
+/**
+ * `drop` hides the workspace until it reloads (refreshAccess): the open space, or all
+ * access, is gone. `reload` refreshes in place, so the open screen and its form stay.
+ * `openSpace` is the space whose screen is open, or null on the tabs.
+ */
+export function accessReaction({ lost, denied }: AccessChange, openSpace: string | null): 'drop' | 'reload' {
+  return denied || (openSpace !== null && lost.includes(openSpace)) ? 'drop' : 'reload';
 }
 
 /**
@@ -29,7 +51,7 @@ export async function checkSpaceAccess(listed: string, probe: () => Promise<read
  * Returns a stop function.
  */
 export function watchSpaceAccess({ listed, probe, onChange, isActive, intervalMs = ACCESS_CHECK_MS, timers }: {
-  listed: string; probe(): Promise<readonly SpaceAccess[]>; onChange(): void; isActive(): boolean; intervalMs?: number;
+  listed: string; probe(): Promise<readonly SpaceAccess[]>; onChange(change: AccessChange): void; isActive(): boolean; intervalMs?: number;
   timers?: { set(run: () => void, ms: number): unknown; clear(handle: unknown): void };
 }): () => void {
   const set = timers?.set ?? ((run: () => void, ms: number) => setTimeout(run, ms));
@@ -42,8 +64,8 @@ export function watchSpaceAccess({ listed, probe, onChange, isActive, intervalMs
     if (isActive()) {
       const result = await checkSpaceAccess(listed, probe);
       if (stopped) return;
-      if (result === 'changed') {
-        onChange();
+      if (typeof result === 'object') {
+        onChange(result);
         return;
       }
     }
