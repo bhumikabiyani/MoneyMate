@@ -150,10 +150,10 @@ function fixture(kind) {
     button: kind === 'settlement' ? 'Record Settlement' : kind === 'inbox' ? 'Confirm Expense' : 'Save Expense' };
 }
 
-function settlementView(debts) {
+function settlementView(debts, balances) {
   const { SettlementForm, render } = fixture('forms');
   const writes = [];
-  const props = { accountId: 'me', people, debts, onSave: async (fields) => { writes.push(fields); } };
+  const props = { accountId: 'me', people, debts, balances, onSave: async (fields) => { writes.push(fields); } };
   return { writes, view: () => render(SettlementForm, props) };
 }
 
@@ -204,6 +204,13 @@ describe('settle up', () => {
     assert.equal(save.disabled, false);
     await save.onPress();
     assert.deepEqual(writes.map(({ p_amount, p_paid_by, p_paid_to }) => [p_amount, p_paid_by, p_paid_to]), [[24.5, 'peer', 'me']]);
+  });
+
+  test('sends the payer balance on screen so a settled debt is not settled twice (#41)', async () => {
+    const { view, writes } = settlementView(debts, [{ user_id: 'me', net_balance: 24.5 }, { user_id: 'peer', net_balance: -24.5 }]);
+    await find(view(), 'Button', { title: 'Record Settlement' }).onPress();
+    assert.equal(writes[0].p_paid_by, 'peer');
+    assert.equal(writes[0].p_expected_balance, -24.5);
   });
 
   test('swapping direction drops the suggested amount, so nothing is recorded backwards by accident', async () => {

@@ -422,6 +422,7 @@ supabase.rpc('update_expense', {
 
 supabase.rpc('create_settlement', {
   p_space_id, p_paid_by, p_paid_to, p_amount, p_date, p_client_request_id, p_note,
+  p_expected_balance, // optional: the payer's net balance the client showed
 }) // -> settlements row
 ```
 
@@ -444,7 +445,14 @@ expense creation or edit, including any previous splits removed during the edit.
    Every `user_id` must identify a distinct active member (`MM012`). A personal
    space requires a single full share for its owner. For equal splits, the
    client assigns any remaining paise to the payer.
-6. Require a finite date and a nonblank expense title of up to 80 characters
+6. A settlement with `p_expected_balance` (cent precision, else `MM040`) is
+   refused with `MM017` when the payer's net balance in the space, recomputed
+   under the space lock, differs from it. Two settlements of one debt with
+   different request IDs therefore can't both be recorded: the second sees the
+   first. Without the parameter the check is skipped (older clients). The app
+   always sends it, and on `MM017` shows the refreshed balance instead of
+   resubmitting. A retry of a stored request returns it before this check.
+7. Require a finite date and a nonblank expense title of up to 80 characters
    after trimming spaces. Expense notes allow 500 characters and settlement
    notes allow 200. Creates require a request ID and expense source defaults
    to `manual` when omitted. Invalid values return `MM040`.
@@ -648,6 +656,7 @@ RPCs raise these as the SQLSTATE (`error.code` in supabase-js), with the name as
 | `MM014` | `invalid_category` | Category doesn't exist or belongs to another space |
 | `MM015` | `expense_not_found` | Expense is missing or outside the caller's active spaces |
 | `MM016` | `request_deleted` | This create request already succeeded and its row was deleted |
+| `MM017` | `balance_changed` | The payer's balance changed since the client read it; nothing was recorded |
 | `MM020` | `invitation_invalid` | Token or code doesn't match an invitation |
 | `MM021` | `invitation_expired` | Invitation has expired |
 | `MM022` | `invitation_used` | Invitation was already accepted |

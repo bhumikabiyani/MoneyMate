@@ -144,8 +144,10 @@ const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().t
 
 export type Debt = { from: string; to: string; amount: number };
 
-export function SettlementForm({ disabled, writing, onClose, onSave, accountId, people, debts = [] }: FormProps & {
+export function SettlementForm({ disabled, writing, onClose, onSave, accountId, people, debts = [], balances }: FormProps & {
   onSave(fields: SettlementFields): Promise<void>; accountId: string; people: Person[]; debts?: Debt[];
+  /** Net balances on screen; the payer's is sent so the server can refuse a settlement of a debt that changed. */
+  balances?: { user_id: string; net_balance: number }[];
 }) {
   const owed = (payer: string, payee: string) => debts.find((debt) => debt.from === payer && debt.to === payee)?.amount;
   const [start] = useState(() => {
@@ -175,7 +177,10 @@ export function SettlementForm({ disabled, writing, onClose, onSave, accountId, 
 
   async function save() {
     setError('');
-    try { await onSave(settlementFields({ amount, from, to, date, note }, people.map(({ id }) => id))); }
+    try {
+      const payerBalance = balances?.find((row) => row.user_id === from)?.net_balance;
+      await onSave(settlementFields({ amount, from, to, date, note }, people.map(({ id }) => id), payerBalance));
+    }
     catch (err) { setError(err instanceof Error ? err.message : 'Could not record the settlement.'); }
   }
 

@@ -97,6 +97,40 @@ def duplicate_creates():
     return expense
 
 
+def concurrent_settlements():
+    """#41: two people settle the same debt at once with different request IDs."""
+    query(f"""
+        begin;
+        set local role authenticated;
+        set local request.jwt.claim.sub = '{owner}';
+        select public.create_expense('{space}', 'Groceries', 10, '{owner}', 'food', now(),
+            jsonb_build_array(jsonb_build_object('user_id', '{second}', 'amount_owed', 10)), '{uuid.uuid4()}');
+        commit;
+    """)
+    def net(user):
+        return query(f"select private.member_net_balance('{space}', '{user}')")
+    owed = net(second)
+    if owed != "-10.00":
+        raise RuntimeError(f"Unexpected starting balance: {owed}")
+
+    def settle():
+        return f"""
+            select (public.create_settlement('{space}', '{second}', '{owner}', 10, now(),
+                '{uuid.uuid4()}', null, {owed})).id;
+        """
+    # The debtor and the creditor both record the payment; the second waits for the
+    # space lock, then finds the debt already settled.
+    race(settle(), settle(), actor=second, waiter=owner, error="MM017")
+    count = query(f"select count(*) from public.settlements where space_id = '{space}' and paid_by = '{second}'")
+    if count != "1" or net(second) != "0.00":
+        raise RuntimeError(f"Settled {count} times, balance {net(second)}")
+    # Later checks expect an empty ledger.
+    query(f"""
+        delete from public.settlements where space_id = '{space}' and paid_by = '{second}';
+        delete from public.expenses where space_id = '{space}' and title = 'Groceries';
+    """)
+
+
 def pending_save(user):
     return f"""
         select (public.create_expense('{space}', 'Taxi', 10, '{user}', 'travel', now(),
@@ -340,6 +374,8 @@ if __name__ == "__main__":
     try:
         expense = duplicate_creates()
         print("Concurrent expense and settlement retries returned the original IDs")
+        concurrent_settlements()
+        print("Two settlements of one debt: one recorded, the other refused with MM017")
         delete_and_archive(expense)
         print("Pending edit and create rejected after deletion and archive")
         ownership_transfer()
