@@ -102,6 +102,220 @@ const cases = [
     text: 'Great news! Convert your transaction of INR 2000 & above into small EMIs. T&C apply.',
     expect: null,
   },
+  // #43: the balance must not be taken as the amount, whichever comes first
+  {
+    name: 'Balance before the debit amount (UI-39a)',
+    text: 'Available balance INR 803.00. Your A/c XX1234 has been debited by INR 54.19 towards SWIGGY on 20-12-26.',
+    expect: { amount: 54.19, payee: 'SWIGGY' },
+  },
+  {
+    name: 'Balance after the debit amount',
+    text: 'Your A/c XX1234 has been debited by INR 54.19 towards SWIGGY on 20-12-26. Available balance INR 803.00.',
+    expect: { amount: 54.19, payee: 'SWIGGY' },
+  },
+  {
+    name: 'Avl Bal with a date before the amount',
+    text: 'Avl Bal as on 20-12-26: Rs 803.00. Rs 54.19 debited from A/c XX1234 to ZOMATO.',
+    expect: { amount: 54.19, payee: 'ZOMATO' },
+  },
+  {
+    name: 'Amount followed by "is your available balance"',
+    text: 'INR 803.00 is your available balance after INR 54.19 was spent on card xx1234 at ZEPTO on 20-12-26.',
+    expect: { amount: 54.19, payee: 'ZEPTO' },
+  },
+  {
+    name: 'Only a balance and no payment amount is skipped',
+    text: 'Payment reminder: Avl Bal Rs 803.00 in A/c XX1234.',
+    expect: null,
+  },
+  // #43: OTP messages never create a draft, even when they mention a purchase
+  {
+    name: 'OTP naming a purchase, code last (UI-39b)',
+    text: 'OTP for purchase of INR 4,000.00 at AMAZON on your ICICI Bank Credit Card XX5678 is 739201. Do not share it with anyone.',
+    expect: null,
+  },
+  {
+    name: 'OTP naming a purchase, code first',
+    text: '482913 is the OTP for your purchase of INR 4,000.00 at FLIPKART on HDFC Bank Card xx1234. Valid for 5 mins.',
+    expect: null,
+  },
+  {
+    name: 'OTP with "use OTP <code>" phrasing',
+    text: 'Use OTP 123456 to complete your payment of Rs. 4000 to MYNTRA. Never share it.',
+    expect: null,
+  },
+  {
+    name: 'One-time password without a code in the text',
+    text: 'One-time password sent for your purchase of INR 4,000 at AMAZON. Do not share it.',
+    expect: null,
+  },
+  {
+    name: 'Real debit with a "never share your OTP" footer still parses',
+    text: 'Rs 500.00 debited from A/c XX1234 to ZOMATO on 20-12-26. Never share your OTP or PIN with anyone.',
+    expect: { amount: 500, payee: 'ZOMATO' },
+  },
+  // Review of #47: "due" and "outstanding" amounts are often the payment itself
+  {
+    name: 'EMI due that was debited, with a balance after it',
+    text: 'Your EMI due of Rs 5000 has been debited from A/c XX1234 on 20-12-26. Avl Bal Rs 803.00',
+    expect: { amount: 5000 },
+  },
+  {
+    name: 'Amount due that was debited',
+    text: 'Amount due Rs 5000 debited from A/c XX1234 towards HDFC Card.',
+    expect: { amount: 5000 },
+  },
+  {
+    name: 'Outstanding that was paid',
+    text: 'You have paid your outstanding of Rs 1200 to AIRTEL.',
+    expect: { amount: 1200, payee: 'AIRTEL' },
+  },
+  {
+    name: 'Bill due that was paid',
+    text: 'Payment of your bill due Rs 5000 was paid to BESCOM.',
+    expect: { amount: 5000, payee: 'BESCOM' },
+  },
+  // Review of #47: OTPs that say the money *will be* taken
+  {
+    name: 'OTP with "will be charged"',
+    text: 'OTP for payment of INR 4,000 at AMAZON is 739201. Your card will be charged. Do not share.',
+    expect: null,
+  },
+  {
+    name: 'OTP with "will be debited" and the code after a colon',
+    text: 'INR 4,000 will be debited from A/c XX12 at AMAZON. OTP for this transaction: 739201',
+    expect: null,
+  },
+  {
+    name: 'SECRET OTP with "will be charged on use"',
+    text: '739201 is SECRET OTP for purchase of INR 4,000 at AMAZON. Card will be charged on use.',
+    expect: null,
+  },
+  {
+    name: 'OTP with "to be paid"',
+    text: 'Your OTP for txn of Rs 4000 to be paid to AMAZON is 739201',
+    expect: null,
+  },
+  // Review of #47: balance wording separated from its amount
+  {
+    name: 'Available balance in A/c ... is INR 803.00',
+    text: 'Available balance in A/c XX1234 is INR 803.00. INR 54.19 debited to SWIGGY.',
+    expect: { amount: 54.19 },
+  },
+  {
+    name: 'Avl Bal in your account XX1234: Rs 803.00',
+    text: 'Avl Bal in your account XX1234: Rs 803.00. Rs 54.19 debited to SWIGGY.',
+    expect: { amount: 54.19 },
+  },
+  {
+    name: 'Avl Bal after txn Rs 803.00',
+    text: 'Avl Bal after txn Rs 803.00. Rs 54.19 paid to SWIGGY.',
+    expect: { amount: 54.19 },
+  },
+  {
+    name: 'Bal as on <date> <time> is INR 803.00',
+    text: 'Bal as on 20-12-26 10:33 is INR 803.00. INR 54.19 debited to SWIGGY',
+    expect: { amount: 54.19 },
+  },
+  {
+    name: '"Bal." abbreviation does not end the balance clause',
+    text: 'Avl Bal. Rs 803.00. Rs 54.19 debited to SWIGGY.',
+    expect: { amount: 54.19 },
+  },
+  // Second review of #47: a due amount that was paid beats any later amount
+  {
+    name: 'Bill due that was paid, then a cashback amount',
+    text: 'You have paid your bill due of Rs 1200 to AIRTEL. You earned Rs 50 cashback.',
+    expect: { amount: 1200 },
+  },
+  {
+    name: 'EMI due that was debited, then a late fee warning',
+    text: 'EMI due of Rs 5000 has been debited from A/c XX1234. Late fee of Rs 500 will apply if unpaid.',
+    expect: { amount: 5000 },
+  },
+  // Second review of #47: charges that mention a balance are payments
+  {
+    name: 'Minimum balance charge',
+    text: 'Minimum balance charge of Rs 250 debited from A/c XX1234 on 20-12-26.',
+    expect: { amount: 250 },
+  },
+  {
+    name: 'Penalty for low balance',
+    text: 'Penalty for low balance Rs 250 has been debited from A/c XX1234.',
+    expect: { amount: 250 },
+  },
+  {
+    name: 'Min bal charges, then the balance',
+    text: 'Non maintenance of min bal charges Rs 295 debited from your A/c XX12. Avl Bal Rs 803',
+    expect: { amount: 295 },
+  },
+  // Second review of #47: nothing has moved yet
+  {
+    name: 'Upcoming autopay debit',
+    text: 'Rs 499 will be debited from A/c XX12 on 22-12-26 for NETFLIX autopay.',
+    expect: null,
+  },
+  {
+    name: 'Payment reminder with a total due',
+    text: 'Payment reminder: total due Rs 5000 by 25-12-26.',
+    expect: null,
+  },
+  {
+    name: 'A reminder that also confirms an earlier debit still parses',
+    text: 'Rs 499 debited from A/c XX12 for NETFLIX. Your next payment of Rs 499 will be debited on 22-01-27.',
+    expect: { amount: 499, payee: undefined },
+  },
+  // Third review of #47: a reminder only rules out an amount in its own sentence
+  {
+    name: 'Payment successful, next bill due later',
+    text: 'Payment of Rs 500 to AIRTEL successful. Next bill due on 05-01-27.',
+    expect: { amount: 500 },
+  },
+  {
+    name: 'Payment is successful, next bill is due',
+    text: 'Payment of Rs 1,200 to BESCOM is successful. Your next bill is due on 20-01-27.',
+    expect: { amount: 1200 },
+  },
+  {
+    name: 'Card purchase, then a payment due date',
+    text: 'Purchase of INR 2,500 at AMAZON on your HDFC Credit Card XX12. Payment due date 05-01-27.',
+    expect: { amount: 2500 },
+  },
+  {
+    name: 'Card purchase, then bill due by',
+    text: 'Purchase of INR 2,500 at AMAZON on card XX12. Bill due by 05-01-27.',
+    expect: { amount: 2500 },
+  },
+  {
+    name: 'Bill due on a date, paid successfully in the same sentence',
+    text: 'Payment of Rs 5000 towards your credit card bill due on 20-12-26 was successful.',
+    expect: { amount: 5000 },
+  },
+  {
+    name: 'EMI due on a date, successful in the same sentence',
+    text: 'EMI payment of Rs 5000 due on 20-12-26 successful.',
+    expect: { amount: 5000 },
+  },
+  {
+    name: 'UPI payment completed, then an unrelated reminder',
+    text: 'UPI payment of Rs 300 to ZOMATO completed. Reminder: rate your order.',
+    expect: { amount: 300 },
+  },
+  {
+    name: 'SIP payment successful, next instalment will be debited',
+    text: 'Your SIP payment of Rs 1000 to GROWW is successful. Next instalment will be debited on 20-01-27.',
+    expect: { amount: 1000 },
+  },
+  {
+    name: 'Purchase approved, amount charged in the next bill',
+    text: 'Txn of Rs 450 at SWIGGY, purchase approved. Amount will be charged in your next bill.',
+    expect: { amount: 450 },
+  },
+  {
+    name: 'Avl Bal after charges is still a balance',
+    text: 'Avl Bal after charges Rs 803.00. Rs 54.19 debited to SWIGGY.',
+    expect: { amount: 54.19 },
+  },
 ];
 
 for (const c of cases) {
