@@ -325,6 +325,30 @@ generated types are in `Database['public']['Functions']`.
   Still delete the current device's token on sign-out, so the old account stops
   getting pushes on that phone right away.
 
+### Space IDs for account cleanup (#15)
+
+`get_my_space_ids(p_include_former boolean default false)` returns a single
+`uuid[]` (`string[]` in the app), sorted by UUID, or `[]` for no memberships.
+By default it includes the caller's active memberships, including personal
+and archived spaces. Only explicit `true` adds retained `left` and `removed`
+memberships. The caller comes from the JWT. There is no target user argument.
+The IDs confer no access to former space details, members or financial data.
+Keep using the normal RLS-filtered reads for navigation and authorization.
+
+Call this RPC before sending the first deletion request.
+
+```ts
+const { data: spaceIds, error } = await supabase.rpc('get_my_space_ids', {
+  p_include_former: true,
+})
+```
+
+Persist the union of these IDs and the account's local index for cleanup of
+pending requests, including requests saved before the index existed. If the
+lookup fails, retry before starting deletion. Keep the saved IDs for retries
+after a partial deletion. A de-identified profile receives `MM001` here and
+must still be able to retry `account-delete` without another successful lookup.
+
 ### Complete onboarding (#9)
 
 ```sql
@@ -612,8 +636,9 @@ Sujal, blocked by #3, blocks #13); it is not part of #6.
   ID, and `unavailable` (503) when cleanup cannot finish. Keep the session
   for retry on a 503. If the Auth account is already gone, a stale token
   cannot verify the caller and gets a 401. Clear local state and sign out.
-- In Settings send only the confirmation. Never call `edge_account_delete`
-  from the app. Show “Deleted user” when `deleted_at` is set, including
+- Snapshot [space IDs for local cleanup](#space-ids-for-account-cleanup-15) before
+  the first request. Send only the confirmation to the Edge Function.
+  Never call `edge_account_delete` from the app. Show “Deleted user” when `deleted_at` is set, including
   shared expense, settlement and membership history.
 
 Required tests:
