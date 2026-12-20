@@ -43,6 +43,12 @@ function balanceMembers(members: Membership[], profiles: SpaceProfile[]) {
 /** Reader composition for a signed-in workspace. It contains no financial write methods. */
 export function createScreenReads(database: ReadDatabase) {
   return {
+    /** Which spaces the account can open now, for noticing a removal while screens are open. */
+    spaceAccess(accountId: string) {
+      return database.withAccess(accountId, null, async (_, spaces) =>
+        spaces.map(({ id, is_archived }) => ({ id, is_archived })));
+    },
+
     widgetSpaces(accountId: string) {
       return database.withAccess(accountId, null, async (_, spaces) => spaces.filter((space) => !space.is_archived));
     },

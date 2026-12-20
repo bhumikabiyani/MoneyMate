@@ -9,6 +9,8 @@ import { createSpaceFixture } from '../src/services/spaceFixtures.ts';
 import { createRemoteMembers } from '../src/services/remoteMembers.ts';
 import { invitationShareStatus, sharePendingInvitation } from '../src/services/invitationSharing.ts';
 import { normalizeInviteHost, tokenFromHttpsInvite } from '../src/navigation/inviteLinks.ts';
+import { accessSignature, checkSpaceAccess, watchSpaceAccess, ACCESS_CHECK_MS } from '../src/services/accessWatch.ts';
+import { SpaceAccessError } from '../src/services/spaces.ts';
 
 const account = 'fixture-account';
 const other = 'other-account';
@@ -505,5 +507,70 @@ describe('https invitation links (#44)', () => {
     assert.equal(normalizeInviteHost(' Invite.Example.COM '), host);
     for (const bad of ['https://invite.example.com', 'invite.example.com/invite', 'invite.example.com:443', 'localhost', 'exa mple.com', '-a.example.com'])
       assert.throws(() => normalizeInviteHost(bad), /must be a hostname/, bad);
+  });
+});
+
+describe('a removed member whose space is open (#45)', () => {
+  const personal = { id: 'personal', is_archived: false };
+  const household = { id: 'household', is_archived: false };
+
+  function clock() {
+    const queue = [];
+    return {
+      timers: { set: (run, ms) => { queue.push({ run, ms }); return queue.length; }, clear: (handle) => { queue[handle - 1] = null; } },
+      pending: () => queue.filter(Boolean).length,
+      async tick() {
+        const index = queue.findIndex(Boolean);
+        const next = queue[index];
+        queue[index] = null;
+        next.run();
+        for (let i = 0; i < 5; i++) await Promise.resolve();
+        return next.ms;
+      },
+    };
+  }
+
+  test('access is compared by space and archive state, not order', async () => {
+    const listed = accessSignature([personal, household]);
+    assert.equal(accessSignature([household, personal]), listed);
+    assert.equal(await checkSpaceAccess(listed, async () => [household, personal]), 'same');
+    assert.equal(await checkSpaceAccess(listed, async () => [personal]), 'changed');
+    assert.equal(await checkSpaceAccess(listed, async () => [personal, { ...household, is_archived: true }]), 'changed');
+    assert.equal(await checkSpaceAccess(listed, async () => { throw new SpaceAccessError('Space access changed.'); }), 'changed');
+    assert.equal(await checkSpaceAccess(listed, async () => { throw new Error('Network request failed'); }), 'unknown');
+  });
+
+  test('losing a shared space while it is open reloads the workspace without a manual refresh', async () => {
+    const time = clock();
+    let server = [personal, household];
+    let reloads = 0;
+    const stop = watchSpaceAccess({ listed: accessSignature([personal, household]), probe: async () => server,
+      isActive: () => true, onChange: () => { reloads++; }, timers: time.timers });
+    assert.equal(await time.tick(), ACCESS_CHECK_MS);
+    assert.equal(reloads, 0);
+    server = [personal]; // the owner removed this account
+    await time.tick();
+    assert.equal(reloads, 1);
+    assert.equal(time.pending(), 0, 'one reload, then the next workspace starts its own watch');
+    stop();
+  });
+
+  test('an offline check proves nothing, a background app checks nothing, and stopping ends the watch', async () => {
+    const time = clock();
+    let active = true;
+    let probes = 0;
+    let reloads = 0;
+    const stop = watchSpaceAccess({ listed: accessSignature([personal, household]),
+      probe: async () => { probes++; throw new Error('Network request failed'); },
+      isActive: () => active, onChange: () => { reloads++; }, timers: time.timers });
+    await time.tick();
+    assert.equal(probes, 1);
+    active = false;
+    await time.tick();
+    assert.equal(probes, 1);
+    assert.equal(reloads, 0);
+    assert.equal(time.pending(), 1);
+    stop();
+    assert.equal(time.pending(), 0);
   });
 });
