@@ -14,6 +14,9 @@ export function pushSpaceId(data: unknown): string | null {
     ? id.toLowerCase() : null;
 }
 
+/** Waits between attempts to authorize a tap whose check failed for a transient reason. */
+export const AUTHORIZE_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000] as const;
+
 export function createPushIntent(readAuth: () => PushAuth) {
   let previous: PushAuth = { status: 'loading' };
   let waiting: Pick<PushTarget, 'spaceId' | 'shortcut'> | null = null;
@@ -86,10 +89,28 @@ export function createPushIntent(readAuth: () => PushAuth) {
     dismiss(target: PushTarget) {
       if (pending?.id === target.id) publish(null);
     },
-    async authorize(target: PushTarget, check: (accountId: string, spaceId: string) => Promise<boolean>) {
+    /**
+     * Checks the account can still open the target's space. A tap that cold-starts the app
+     * arrives while the session is refreshing and the network may not be up yet, so a
+     * failure that `retryable` accepts is tried again with backoff while the tap is still
+     * current. Only a definite answer (no access, or retries used up) drops it.
+     */
+    async authorize(target: PushTarget, check: (accountId: string, spaceId: string) => Promise<boolean>, retry?: {
+      retryable(error: unknown): boolean; delaysMs?: readonly number[]; wait?(ms: number): Promise<void>;
+    }) {
+      const spaceId = target.spaceId;
       if (!isCurrent(target)) return false;
-      try { return (target.spaceId === null || await check(target.accountId, target.spaceId)) && isCurrent(target); }
-      catch { return false; }
+      if (spaceId === null) return true;
+      const delays = retry?.delaysMs ?? AUTHORIZE_RETRY_DELAYS_MS;
+      const wait = retry?.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+      for (let attempt = 0; ; attempt++) {
+        try { return await check(target.accountId, spaceId) && isCurrent(target); }
+        catch (error) {
+          if (!retry?.retryable(error) || attempt >= delays.length) return false;
+        }
+        await wait(delays[attempt]);
+        if (!isCurrent(target)) return false;
+      }
     },
   };
 }

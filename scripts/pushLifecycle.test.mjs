@@ -193,6 +193,49 @@ test('malformed targets, revoked memberships and a same-account re-sign-in canno
   assert.equal(intent.snapshot(), null);
 });
 
+test('a cold-start tap survives transient authorization failures and opens the space (#46)', async () => {
+  let auth = { status: 'loading' };
+  const intent = createPushIntent(() => auth);
+  intent.receive('cold-start', { spaceId: space });
+  auth = { status: 'signedIn', accountId: alex, epoch: 1 };
+  intent.syncAuth();
+  const target = intent.snapshot();
+  class Denied extends Error {}
+  const waits = [];
+  const retry = { retryable: (error) => !(error instanceof Denied), wait: async (ms) => { waits.push(ms); } };
+
+  // The session is still refreshing and the network isn't up: two failures, then access.
+  let calls = 0;
+  const flaky = async (accountId, spaceId) => {
+    calls++;
+    if (calls < 3) throw new Error('Failed to fetch');
+    return accountId === alex && spaceId === space;
+  };
+  assert.equal(await intent.authorize(target, flaky, retry), true);
+  assert.equal(calls, 3);
+  assert.deepEqual(waits, [1000, 2000]);
+
+  // A definite denial is never retried.
+  waits.length = 0;
+  let denials = 0;
+  assert.equal(await intent.authorize(target, async () => { denials++; throw new Denied('no access'); }, retry), false);
+  assert.equal(denials, 1);
+  assert.deepEqual(waits, []);
+
+  // Retries stop once they are used up.
+  let failures = 0;
+  assert.equal(await intent.authorize(target, async () => { failures++; throw new Error('offline'); }, retry), false);
+  assert.equal(failures, 5);
+
+  // A newer tap while waiting ends the old attempt.
+  const pause = deferred();
+  const stale = intent.authorize(target, async () => { throw new Error('offline'); }, { ...retry, wait: () => pause.promise });
+  intent.receive('newer', { spaceId: otherSpace });
+  pause.resolve();
+  assert.equal(await stale, false);
+  assert.equal(intent.snapshot().spaceId, otherSpace);
+});
+
 test('a failed replacement cannot leave a removed token cached as registered', async () => {
   const { calls, env, device } = deviceFixture();
   assert.equal(await device.register(alex, tokenA, 'android'), true);
