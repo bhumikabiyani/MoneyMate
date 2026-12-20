@@ -88,7 +88,9 @@ and [PostgreSQL logical dumps](https://www.postgresql.org/docs/17/app-pgdump.htm
    (`20261214100000_complete_onboarding.sql`) adds
    `profiles.onboarding_shared_space_id`. Refresh the backup views during
    rollout even when upgrading from migration ten. The validator requires
-   all nine profile columns in schema order for migration eleven. An
+   all nine profile columns in schema order for migration eleven. Migration
+   fourteen (`20261220120000_push_details.sql`) adds `profiles.push_details` as
+   the tenth, so refresh the backup views when applying it. An
    unknown version, missing section or duplicate section blocks upload or
    rolls back recovery. Review the version list with each migration.
    If the table list or columns change, upgrade the views in place as

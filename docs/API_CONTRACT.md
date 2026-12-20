@@ -316,6 +316,10 @@ generated types are in `Database['public']['Functions']`.
 
 - `get_my_profile()` returns the caller's full profile including onboarding fields.
   For shared profiles, explicitly select the four columns in §5, including in joins.
+- `set_push_details(p_enabled boolean)` returns void. It saves whether the
+  caller's notifications may name people, spaces and amounts (`push_details` in
+  `get_my_profile()`, on by default). Null returns `MM040`. Nobody else can read
+  the choice.
 - `register_push_token(p_token text, p_platform push_platform)` returns void.
   It registers or refreshes the caller's device. Blank tokens, tokens over 255
   characters and missing inputs return `MM040`. A device belongs to the account
@@ -557,10 +561,15 @@ invited role revokes pending invitations for that role.
   space, builds the title and body on the server, and sends to every other active
   member's tokens through the Expo Push API. Tokens that come back
   `DeviceNotRegistered` are deleted. Notification `data` is `{ "spaceId": "uuid" }`
-  (the app opens that space on tap). The caller is excluded. Lock-screen
-  text identifies only the event type. `sent` counts successful Expo tickets.
+  (the app opens that space on tap). The caller is excluded. `sent` counts successful Expo tickets.
   Check both immediate errors and delayed receipts before removing stale
   registrations. A refreshed or reassigned registration survives old errors.
+- The text is written per recipient. The title is the space name; the body is
+  "Asha added Dinner · ₹1,200" with a second line "Your share ₹300" if they are
+  in the split, or "Asha paid you ₹860" / "Asha paid Ben ₹450". Anyone who turned
+  details off (`set_push_details`), or whose entry is gone by then, gets the title
+  "MoneyMate" and only the event type. Notes are never included. The choice is
+  read in the same lookup as the device token, right before each batch.
 - The claim preserves the expense edit timestamp. The server resolves tokens
   immediately before each batch of up to 100, rechecking both memberships
   and the device owner and registration timestamp. It skips stale entries.

@@ -274,6 +274,7 @@ export type Database = {
                     "id": string;
                     "onboarding_completed_at": string | null;
                     "onboarding_shared_space_id": string | null;
+                    "push_details": boolean;
                     "updated_at": string;
                     "usage_intent": Database["public"]['Enums']["usage_intent"] | null;
                 };
@@ -286,6 +287,7 @@ export type Database = {
                     "id": string;
                     "onboarding_completed_at"?: string | null;
                     "onboarding_shared_space_id"?: string | null;
+                    "push_details"?: boolean;
                     "updated_at"?: string;
                     "usage_intent"?: Database["public"]['Enums']["usage_intent"] | null;
                 };
@@ -297,6 +299,7 @@ export type Database = {
                     "id"?: string;
                     "onboarding_completed_at"?: string | null;
                     "onboarding_shared_space_id"?: string | null;
+                    "push_details"?: boolean;
                     "updated_at"?: string;
                     "usage_intent"?: Database["public"]['Enums']["usage_intent"] | null;
                 };
@@ -831,6 +834,8 @@ export type Database = {
                 Args: {
                     "p_actor": string;
                     "p_devices": Json;
+                    "p_entity"?: string;
+                    "p_event"?: string;
                     "p_space": string;
                 };
                 Returns: Json;
@@ -851,6 +856,7 @@ export type Database = {
                     "id": string;
                     "onboarding_completed_at": string | null;
                     "onboarding_shared_space_id": string | null;
+                    "push_details": boolean;
                     "updated_at": string;
                     "usage_intent": Database["public"]['Enums']["usage_intent"] | null;
                 };
@@ -890,6 +896,12 @@ export type Database = {
                 Args: {
                     "p_space_id": string;
                     "p_user_id": string;
+                };
+                Returns: undefined;
+            };
+            "set_push_details": {
+                Args: {
+                    "p_enabled": boolean;
                 };
                 Returns: undefined;
             };

@@ -280,6 +280,21 @@ class UpgradeTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn(b"mm_backup_complete", result.stdout)
 
+        # Migration 14 adds one more profile column.
+        self.admin("""
+            alter table public.profiles add column push_details boolean;
+            insert into supabase_migrations.schema_migrations values
+              ('20261220100000'),('20261220110000'),('20261220120000');
+            alter role moneymate_backup nologin;
+        """)
+        self.assertEqual(self.upgrade().returncode, 0)
+        self.admin("alter role moneymate_backup login;")
+        archive = self.query("moneymate_backup", STREAM).stdout
+        for fields_now, accepted in ((fields + b", push_details", True), (fields, False)):
+            stream = archive.replace(fields + b", push_details", fields_now)
+            result = subprocess.run(["python3", VALIDATOR], input=stream, capture_output=True)
+            self.assertEqual(result.returncode == 0, accepted)
+
         # A second run with nothing to change is a no-op.
         self.admin("alter role moneymate_backup nologin;")
         views = self.views()
