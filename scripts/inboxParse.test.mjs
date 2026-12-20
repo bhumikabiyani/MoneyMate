@@ -265,6 +265,57 @@ const cases = [
     text: 'Rs 499 debited from A/c XX12 for NETFLIX. Your next payment of Rs 499 will be debited on 22-01-27.',
     expect: { amount: 499, payee: undefined },
   },
+  // Third review of #47: a reminder only rules out an amount in its own sentence
+  {
+    name: 'Payment successful, next bill due later',
+    text: 'Payment of Rs 500 to AIRTEL successful. Next bill due on 05-01-27.',
+    expect: { amount: 500 },
+  },
+  {
+    name: 'Payment is successful, next bill is due',
+    text: 'Payment of Rs 1,200 to BESCOM is successful. Your next bill is due on 20-01-27.',
+    expect: { amount: 1200 },
+  },
+  {
+    name: 'Card purchase, then a payment due date',
+    text: 'Purchase of INR 2,500 at AMAZON on your HDFC Credit Card XX12. Payment due date 05-01-27.',
+    expect: { amount: 2500 },
+  },
+  {
+    name: 'Card purchase, then bill due by',
+    text: 'Purchase of INR 2,500 at AMAZON on card XX12. Bill due by 05-01-27.',
+    expect: { amount: 2500 },
+  },
+  {
+    name: 'Bill due on a date, paid successfully in the same sentence',
+    text: 'Payment of Rs 5000 towards your credit card bill due on 20-12-26 was successful.',
+    expect: { amount: 5000 },
+  },
+  {
+    name: 'EMI due on a date, successful in the same sentence',
+    text: 'EMI payment of Rs 5000 due on 20-12-26 successful.',
+    expect: { amount: 5000 },
+  },
+  {
+    name: 'UPI payment completed, then an unrelated reminder',
+    text: 'UPI payment of Rs 300 to ZOMATO completed. Reminder: rate your order.',
+    expect: { amount: 300 },
+  },
+  {
+    name: 'SIP payment successful, next instalment will be debited',
+    text: 'Your SIP payment of Rs 1000 to GROWW is successful. Next instalment will be debited on 20-01-27.',
+    expect: { amount: 1000 },
+  },
+  {
+    name: 'Purchase approved, amount charged in the next bill',
+    text: 'Txn of Rs 450 at SWIGGY, purchase approved. Amount will be charged in your next bill.',
+    expect: { amount: 450 },
+  },
+  {
+    name: 'Avl Bal after charges is still a balance',
+    text: 'Avl Bal after charges Rs 803.00. Rs 54.19 debited to SWIGGY.',
+    expect: { amount: 54.19 },
+  },
 ];
 
 for (const c of cases) {

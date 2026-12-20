@@ -111,6 +111,10 @@ const CHARGE_WORD_RE = /\b(?:charges?|fees?|penalty|penal)\b/i;
 // nothing has moved yet, unless the message also confirms a debit.
 const REMINDER_RE = /\breminder\b|\b(?:is|are|falls?) due\b|\bdue (?:on|by|date)\b/i;
 const FUTURE_DEBIT_TEST_RE = new RegExp(FUTURE_DEBIT_RE.source, 'i');
+// What confirms a payment in its own sentence, beyond the debit verbs.
+const CONFIRMED_RE = /\b(?:successful(?:ly)?|success|completed|approved|done)\b/i;
+// "Avl Bal", "Available balance", "Closing bal": always a balance, even "after charges".
+const AVAILABLE_BALANCE_RE = /\b(?:avl|avbl|available|avail|closing|current|total)\.?\s+(?:bal|balance|limit)\b/i;
 // "INR 803.00 is your available balance"
 const BALANCE_AFTER_RE = /^\s*(?:is\s+)?(?:the\s+|your\s+)?(?:avl|avbl|available|avail|total|closing|current)\.?\s+(?:bal|balance|limit)\b/i;
 // A sentence ends at ".", ";" or "!" before a space, except after abbreviations ("Avl Bal. Rs 803").
@@ -142,18 +146,31 @@ const lastClause = (text: string) => text.slice(clauseEnds(text).at(-1) ?? 0);
 /** The part of `text` before its first sentence end. */
 const firstClause = (text: string) => text.slice(0, clauseEnds(text)[0] ?? text.length);
 
-type AmountKind = 'payment' | 'due' | 'balance';
+type AmountKind = 'payment' | 'due' | 'balance' | 'upcoming';
+
+/** Its sentence says the money has moved: debited, paid, "successful", "approved"... */
+function confirmed(sentence: string): boolean {
+  const settled = sentence.replace(FUTURE_DEBIT_RE, ' ');
+  return COMPLETED_DEBIT_RE.test(settled) || CONFIRMED_RE.test(settled);
+}
 
 /** `before` is the amount's sentence up to it, `after` the rest of that sentence. */
 function amountKind(before: string, after: string): AmountKind {
+  const sentence = before + after;
+  // A reminder or upcoming debit ("Rs 499 will be debited on 22-12-26", "total due Rs 5000
+  // by 25-12-26") rules out only the amounts in its own sentence, and not when that
+  // sentence confirms the payment ("bill due on 20-12-26 was successful").
+  if ((FUTURE_DEBIT_TEST_RE.test(sentence) || REMINDER_RE.test(sentence)) && !confirmed(sentence)) return 'upcoming';
   // A balance word, unless a debit verb follows it ("balance ... debited by Rs 54") or
-  // the amount is a charge for the balance ("Minimum balance charge of Rs 250").
+  // the amount is a charge for the balance ("Minimum balance charge of Rs 250"). An
+  // available or closing balance stays a balance even "after charges".
   let balanceAt = -1;
   for (const m of before.matchAll(BALANCE_WORD_RE)) balanceAt = m.index ?? -1;
-  if (balanceAt >= 0 && !DEBIT_RE.test(before.slice(balanceAt)) && !CHARGE_WORD_RE.test(before)) return 'balance';
+  if (balanceAt >= 0 && !DEBIT_RE.test(before.slice(balanceAt)) &&
+      (AVAILABLE_BALANCE_RE.test(before) || !CHARGE_WORD_RE.test(before))) return 'balance';
   if (!DUE_WORD_RE.test(before)) return 'payment';
   // "EMI due of Rs 5000 has been debited": a due amount its own sentence says was paid.
-  return COMPLETED_DEBIT_RE.test(before + after) ? 'payment' : 'due';
+  return confirmed(sentence) ? 'payment' : 'due';
 }
 
 function parseAmount(haystack: string): number | null {
@@ -170,19 +187,13 @@ function parseAmount(haystack: string): number | null {
     // Wording after an amount that describes it ("is your available balance") isn't
     // part of the next amount's clause.
     clauseStart = end + (after?.[0].length ?? 0);
-    if (kind === 'balance') continue;
+    if (kind === 'balance' || kind === 'upcoming') continue;
     const value = Number(m[1].replace(/,/g, ''));
     if (!Number.isFinite(value) || value <= 0 || value > 10_000_000) return null;
     if (kind === 'payment') return value;
     due ??= value;
   }
   return due;
-}
-
-/** A reminder or an upcoming debit, with no debit that has already happened. */
-function isUpcoming(haystack: string): boolean {
-  if (COMPLETED_DEBIT_RE.test(haystack.replace(FUTURE_DEBIT_RE, ' '))) return false;
-  return FUTURE_DEBIT_TEST_RE.test(haystack) || REMINDER_RE.test(haystack);
 }
 
 /** An OTP or verification-code message, even one that mentions a purchase. */
@@ -236,7 +247,6 @@ export function parseEventToExpense(evt: RawInboxEvent): ParsedExpenseDraft | nu
 
   if (IGNORE_RE.test(haystack)) return null;
   if (isOtpMessage(haystack)) return null;
-  if (isUpcoming(haystack)) return null;
   const isDebit = DEBIT_RE.test(haystack);
   if (!isDebit) {
     // Incoming money or unrelated — inbox only tracks expenses for now.
