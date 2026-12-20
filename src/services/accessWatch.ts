@@ -46,6 +46,17 @@ export function accessReaction({ lost, denied }: AccessChange, openSpace: string
 }
 
 /**
+ * Whether an open workspace should keep checking its access. It does whenever the
+ * spaces it lists are on screen with shared spaces among them, including after a
+ * refresh failed: a removal just after the connection dropped must still clear the
+ * screen once the check gets through. (An access failure hides the list, so there is
+ * nothing to watch then.) It waits while a reload is in flight.
+ */
+export function watchesAccess({ hasList, reloading, hasShared }: { hasList: boolean; reloading: boolean; hasShared: boolean }) {
+  return hasList && !reloading && hasShared;
+}
+
+/**
  * Checks access every `intervalMs` while `isActive()`, and calls `onChange` once when it
  * differs from `listed`. Nothing else tells an open screen that its member was removed.
  * Returns a stop function.

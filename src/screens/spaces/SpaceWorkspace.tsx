@@ -8,7 +8,7 @@ import type { MemberManagementAdapter } from '../../services/invitations';
 import type { FinancialMutations } from '../../services/financialMutations';
 import { FinancialMutationError } from '../../services/financialMutations';
 import { widgetAccess } from '../../services/widgetAccess';
-import { accessReaction, accessSignature, watchSpaceAccess } from '../../services/accessWatch';
+import { accessReaction, accessSignature, watchesAccess, watchSpaceAccess } from '../../services/accessWatch';
 import type { ScreenReads } from '../../services/screenData';
 
 type FinancialArea = 'expense' | 'settlement' | 'saving' | 'budget' | 'category';
@@ -97,9 +97,9 @@ function useWorkspace(accountId: string, adapter: SpaceAdapter, isCurrentAccount
   // spaces checks its access now and then. Losing the open space (or all access) drops
   // the workspace at once. Any other change, such as another space lost, added or
   // archived, reloads in place, so the open screen and any half-written form stay.
-  const accessReady = !!reads && !!index && !state.pending && view.kind === 'content' && !view.staleError;
-  const listedAccess = index ? accessSignature(index.data.spaces) : '';
   const hasShared = index?.data.spaces.some((space) => space.type === 'shared') ?? false;
+  const accessReady = !!reads && watchesAccess({ hasList: !!index && view.kind === 'content', reloading: state.pending, hasShared });
+  const listedAccess = index ? accessSignature(index.data.spaces) : '';
   useEffect(() => {
     if (!reads || !accessReady || !hasShared || !isCurrentAccount()) return;
     return watchSpaceAccess({
