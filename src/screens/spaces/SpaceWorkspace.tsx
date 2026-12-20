@@ -8,6 +8,7 @@ import type { MemberManagementAdapter } from '../../services/invitations';
 import type { FinancialMutations } from '../../services/financialMutations';
 import { FinancialMutationError } from '../../services/financialMutations';
 import { widgetAccess } from '../../services/widgetAccess';
+import { accessReaction, accessSignature, watchSpaceAccess } from '../../services/accessWatch';
 import type { ScreenReads } from '../../services/screenData';
 
 type FinancialArea = 'expense' | 'settlement' | 'saving' | 'budget' | 'category';
@@ -92,6 +93,30 @@ function useWorkspace(accountId: string, adapter: SpaceAdapter, isCurrentAccount
     lastWidgetSpaces.current = [...accessible];
     widgetAccess.refresh();
   }, [index, isCurrentAccount, reads, state.pending, workspaceError]);
+  // A member removed by someone else gets no event, so an open workspace with shared
+  // spaces checks its access now and then. Losing the open space (or all access) drops
+  // the workspace at once. Any other change, such as another space lost, added or
+  // archived, reloads in place, so the open screen and any half-written form stay.
+  const accessReady = !!reads && !!index && !state.pending && view.kind === 'content' && !view.staleError;
+  const listedAccess = index ? accessSignature(index.data.spaces) : '';
+  const hasShared = index?.data.spaces.some((space) => space.type === 'shared') ?? false;
+  useEffect(() => {
+    if (!reads || !accessReady || !hasShared || !isCurrentAccount()) return;
+    return watchSpaceAccess({
+      listed: listedAccess,
+      probe: () => reads.spaceAccess(accountId),
+      isActive: () => active.current && AppState.currentState === 'active' && isCurrentAccount(),
+      onChange: (change) => {
+        if (!active.current || !isCurrentAccount()) return;
+        if (accessReaction(change, snapshotRef.current.scope) === 'drop') {
+          void refreshAccess();
+          return;
+        }
+        if (change.lost.length) widgetAccess.invalidate();
+        void refresh({ force: true });
+      },
+    });
+  }, [accessReady, accountId, hasShared, isCurrentAccount, listedAccess, reads, refresh, refreshAccess]);
   const current = selection !== null && data ? activeSpaceSelection(data.spaces, selection) : undefined;
   const scope = selection === null ? null : current?.id ?? selection;
   const snapshotRef = useRef({ data, scope });
