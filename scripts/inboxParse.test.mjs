@@ -102,6 +102,58 @@ const cases = [
     text: 'Great news! Convert your transaction of INR 2000 & above into small EMIs. T&C apply.',
     expect: null,
   },
+  // #43: the balance must not be taken as the amount, whichever comes first
+  {
+    name: 'Balance before the debit amount (UI-39a)',
+    text: 'Available balance INR 803.00. Your A/c XX1234 has been debited by INR 54.19 towards SWIGGY on 20-12-26.',
+    expect: { amount: 54.19, payee: 'SWIGGY' },
+  },
+  {
+    name: 'Balance after the debit amount',
+    text: 'Your A/c XX1234 has been debited by INR 54.19 towards SWIGGY on 20-12-26. Available balance INR 803.00.',
+    expect: { amount: 54.19, payee: 'SWIGGY' },
+  },
+  {
+    name: 'Avl Bal with a date before the amount',
+    text: 'Avl Bal as on 20-12-26: Rs 803.00. Rs 54.19 debited from A/c XX1234 to ZOMATO.',
+    expect: { amount: 54.19, payee: 'ZOMATO' },
+  },
+  {
+    name: 'Amount followed by "is your available balance"',
+    text: 'INR 803.00 is your available balance after INR 54.19 was spent on card xx1234 at ZEPTO on 20-12-26.',
+    expect: { amount: 54.19, payee: 'ZEPTO' },
+  },
+  {
+    name: 'Only a balance and no payment amount is skipped',
+    text: 'Payment reminder: Avl Bal Rs 803.00 in A/c XX1234.',
+    expect: null,
+  },
+  // #43: OTP messages never create a draft, even when they mention a purchase
+  {
+    name: 'OTP naming a purchase, code last (UI-39b)',
+    text: 'OTP for purchase of INR 4,000.00 at AMAZON on your ICICI Bank Credit Card XX5678 is 739201. Do not share it with anyone.',
+    expect: null,
+  },
+  {
+    name: 'OTP naming a purchase, code first',
+    text: '482913 is the OTP for your purchase of INR 4,000.00 at FLIPKART on HDFC Bank Card xx1234. Valid for 5 mins.',
+    expect: null,
+  },
+  {
+    name: 'OTP with "use OTP <code>" phrasing',
+    text: 'Use OTP 123456 to complete your payment of Rs. 4000 to MYNTRA. Never share it.',
+    expect: null,
+  },
+  {
+    name: 'One-time password without a code in the text',
+    text: 'One-time password sent for your purchase of INR 4,000 at AMAZON. Do not share it.',
+    expect: null,
+  },
+  {
+    name: 'Real debit with a "never share your OTP" footer still parses',
+    text: 'Rs 500.00 debited from A/c XX1234 to ZOMATO on 20-12-26. Never share your OTP or PIN with anyone.',
+    expect: { amount: 500, payee: 'ZOMATO' },
+  },
 ];
 
 for (const c of cases) {
