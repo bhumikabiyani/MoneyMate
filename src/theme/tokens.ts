@@ -13,6 +13,9 @@
 
 export type ColorScheme = 'light' | 'dark';
 
+/** The logo's own colours, the same in both schemes. `notification` is also set in app.json. */
+export const brand = { teal: '#0B2B33', ivory: '#F4F1E8', aqua: '#6FE0D2', gold: '#F2C14E', notification: '#0E5E63' } as const;
+
 export type Palette = {
   /** Screen background. */
   canvas: string;

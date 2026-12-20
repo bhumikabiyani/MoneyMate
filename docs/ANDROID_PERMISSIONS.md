@@ -52,9 +52,10 @@ any Google token left on the device by that feature. You can also check
 
 ## Widget status
 
-Widget code is included (`src/widgets/GroupBalanceWidget.tsx`), but the widget is
-**not yet registered** in builds: the `react-native-android-widget` config plugin is
-not configured in `app.json`, so it does not appear in the launcher's widget list.
+The home-screen widget (`src/widgets/`) is registered in `app.json` through the
+`react-native-android-widget` config plugin, so it appears in the launcher's widget
+list. It shows one space's name and balance to anyone who can see the home screen;
+signed out, it shows neither.
 
 ## Before publishing
 

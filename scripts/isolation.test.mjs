@@ -40,6 +40,7 @@ const { createGoogleAuth } = await import('../src/services/googleAuth.ts');
 const { InboxService, __resetInboxForTests } = await import('../src/services/inbox.ts');
 const { foregroundAction, VALIDATE_EVERY_MS } = await import('../src/hooks/authLifecycle.ts');
 const widget = await import('../src/widgets/GroupBalanceWidget.tsx');
+const { WidgetPausedLayout } = await import('../src/widgets/widgetLayouts.tsx');
 
 const GPAY = 'com.google.android.apps.nbu.paisa.user';
 let n = 0;
@@ -569,7 +570,7 @@ describe('privacy', () => {
     await app.service.signOut();
     assert.ok(![...asyncStore.keys()].some((k) => k.startsWith('widget_')));
     assert.equal(widgetUpdates.length, 1);
-    assert.equal((await widgetUpdates[0].renderWidget({ widgetId: 9 })).type, widget.WidgetPausedLayout);
+    assert.equal((await widgetUpdates[0].renderWidget({ widgetId: 9 })).light.type, WidgetPausedLayout);
   });
 
   test('no token or code ever reaches AsyncStorage or the logs across a full two-account flow', async () => {

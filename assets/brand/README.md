@@ -18,6 +18,7 @@ The SVGs here are the sources; the PNGs are rendered from them at exact size
 | `icon.svg` | `assets/icon.png` (1024, opaque) | app icon, iOS |
 | `android-icon-foreground.svg` | `assets/android-icon-foreground.png` (1024) | Android adaptive icon; content inside the 66 dp safe circle, background colour `#0B2B33` in `app.json` |
 | `android-icon-monochrome.svg` | `assets/android-icon-monochrome.png` (1024) | Android themed icon |
+| `notification-icon.svg` | `assets/notification-icon.png` (96, white on transparent) | Android status bar and notifications, tinted `#0E5E63` in `app.json` |
 | `splash-icon.svg` | `assets/splash-icon.png` (1024) | splash screen on `#0B2B33` |
 | `favicon.svg` | `assets/favicon.png` (48) | web |
 | `play-icon-512.svg` | `assets/store/play-icon-512.png` | Google Play listing icon (upload) |

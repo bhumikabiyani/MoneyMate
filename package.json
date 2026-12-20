@@ -63,7 +63,7 @@
     "test:isolation": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/isolation.test.mjs",
     "test:signing": "node --test scripts/debugSigning.test.mjs",
     "test:onboarding": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/onboarding.test.mjs",
-    "test:widget": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/widgetAccess.test.mjs",
+    "test:widget": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/widgetAccess.test.mjs scripts/widgetLayouts.test.mjs",
     "test:push": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/pushLifecycle.test.mjs",
     "test:members": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/members.test.mjs"
   },
