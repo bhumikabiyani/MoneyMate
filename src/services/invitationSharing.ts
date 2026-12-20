@@ -1,4 +1,6 @@
 import type { CreatedInvite, InviteRole, PendingInvite } from './invitations';
+import { parseDeepLink } from '../navigation/deepLinks';
+import { INVITE_LINK_HOST, shareableInviteLink } from '../navigation/inviteLinks';
 
 export type ShareableInvitation = { invitation: CreatedInvite; role: InviteRole; verifyFrom: number };
 export type PendingInvitationRead = { sequence: number; rows: PendingInvite[] };
@@ -15,7 +17,8 @@ export async function sharePendingInvitation(
     isAuthorized(): boolean;
     verifyPending(): Promise<PendingInvitationRead | null>;
     share(message: string): Promise<unknown>;
-  }
+  },
+  inviteHost: string | null = INVITE_LINK_HOST,
 ) {
   if (!dependencies.isAuthorized()) return;
   const pending = await dependencies.verifyPending();
@@ -25,5 +28,8 @@ export async function sharePendingInvitation(
   if (Date.parse(created.invitation.expires_at) <= Date.now()) return 'expired';
 
   const { link, code } = created.invitation;
-  await dependencies.share(`Join my MoneyMate space:\n${link}\nInvitation code: ${code}`);
+  // Chat apps only make https links tappable (#44).
+  const target = parseDeepLink(link, inviteHost);
+  const shared = shareableInviteLink(link, target?.type === 'invite' ? target.token : null, inviteHost);
+  await dependencies.share(`Join my MoneyMate space:\n${shared}\nInvitation code: ${code}`);
 }
