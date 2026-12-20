@@ -154,7 +154,7 @@ function settlementView(debts, balances) {
   const { SettlementForm, render } = fixture('forms');
   const writes = [];
   const props = { accountId: 'me', people, debts, balances, onSave: async (fields) => { writes.push(fields); } };
-  return { writes, view: () => render(SettlementForm, props) };
+  return { writes, props, view: () => render(SettlementForm, props) };
 }
 
 function expenseWithCategories() {
@@ -211,6 +211,33 @@ describe('settle up', () => {
     await find(view(), 'Button', { title: 'Record Settlement' }).onPress();
     assert.equal(writes[0].p_paid_by, 'peer');
     assert.equal(writes[0].p_expected_balance, -24.5);
+  });
+
+  test('a refresh while the form is open still sends the balance the amount was based on (#41 review)', async () => {
+    // B (peer) owes A (me) ₹24.50 and A opens Settle up with it filled in.
+    const { view, writes, props } = settlementView(debts, [{ user_id: 'me', net_balance: 24.5 }, { user_id: 'peer', net_balance: -24.5 }]);
+    view();
+    // Meanwhile B records the payment; the space refreshes and the debt is gone.
+    props.debts = [];
+    props.balances = [{ user_id: 'me', net_balance: 0 }, { user_id: 'peer', net_balance: 0 }];
+    await find(view(), 'Button', { title: 'Record Settlement' }).onPress();
+    // The form still says ₹24.50, so the server must see -24.50 and refuse it with MM017.
+    assert.deepEqual([writes[0].p_amount, writes[0].p_expected_balance], [24.5, -24.5]);
+  });
+
+  test('changing the payer or tapping Full balance takes the balance shown at that moment', async () => {
+    const { view, writes, props } = settlementView(debts, [{ user_id: 'me', net_balance: 24.5 }, { user_id: 'peer', net_balance: -24.5 }]);
+    props.debts = [{ from: 'peer', to: 'me', amount: 30 }];
+    props.balances = [{ user_id: 'me', net_balance: 30 }, { user_id: 'peer', net_balance: -30 }];
+    find(view(), 'Chip', { label: 'Full balance 30' }).onPress();
+    await find(view(), 'Button', { title: 'Record Settlement' }).onPress();
+    assert.deepEqual([writes[0].p_amount, writes[0].p_expected_balance], [30, -30]);
+    // Swapping twice picks the payer again, with the balance shown now.
+    props.balances = [{ user_id: 'me', net_balance: 31 }, { user_id: 'peer', net_balance: -31 }];
+    find(view(), 'Chip', { label: 'Swap direction' }).onPress();
+    find(view(), 'Chip', { label: 'Swap direction' }).onPress();
+    await find(view(), 'Button', { title: 'Record Settlement' }).onPress();
+    assert.equal(writes[1].p_expected_balance, -31, 'choosing the payer again takes the balance shown now');
   });
 
   test('swapping direction drops the suggested amount, so nothing is recorded backwards by accident', async () => {
