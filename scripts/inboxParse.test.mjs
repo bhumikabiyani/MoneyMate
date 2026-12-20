@@ -154,6 +154,74 @@ const cases = [
     text: 'Rs 500.00 debited from A/c XX1234 to ZOMATO on 20-12-26. Never share your OTP or PIN with anyone.',
     expect: { amount: 500, payee: 'ZOMATO' },
   },
+  // Review of #47: "due" and "outstanding" amounts are often the payment itself
+  {
+    name: 'EMI due that was debited, with a balance after it',
+    text: 'Your EMI due of Rs 5000 has been debited from A/c XX1234 on 20-12-26. Avl Bal Rs 803.00',
+    expect: { amount: 5000 },
+  },
+  {
+    name: 'Amount due that was debited',
+    text: 'Amount due Rs 5000 debited from A/c XX1234 towards HDFC Card.',
+    expect: { amount: 5000 },
+  },
+  {
+    name: 'Outstanding that was paid',
+    text: 'You have paid your outstanding of Rs 1200 to AIRTEL.',
+    expect: { amount: 1200, payee: 'AIRTEL' },
+  },
+  {
+    name: 'Bill due that was paid',
+    text: 'Payment of your bill due Rs 5000 was paid to BESCOM.',
+    expect: { amount: 5000, payee: 'BESCOM' },
+  },
+  // Review of #47: OTPs that say the money *will be* taken
+  {
+    name: 'OTP with "will be charged"',
+    text: 'OTP for payment of INR 4,000 at AMAZON is 739201. Your card will be charged. Do not share.',
+    expect: null,
+  },
+  {
+    name: 'OTP with "will be debited" and the code after a colon',
+    text: 'INR 4,000 will be debited from A/c XX12 at AMAZON. OTP for this transaction: 739201',
+    expect: null,
+  },
+  {
+    name: 'SECRET OTP with "will be charged on use"',
+    text: '739201 is SECRET OTP for purchase of INR 4,000 at AMAZON. Card will be charged on use.',
+    expect: null,
+  },
+  {
+    name: 'OTP with "to be paid"',
+    text: 'Your OTP for txn of Rs 4000 to be paid to AMAZON is 739201',
+    expect: null,
+  },
+  // Review of #47: balance wording separated from its amount
+  {
+    name: 'Available balance in A/c ... is INR 803.00',
+    text: 'Available balance in A/c XX1234 is INR 803.00. INR 54.19 debited to SWIGGY.',
+    expect: { amount: 54.19 },
+  },
+  {
+    name: 'Avl Bal in your account XX1234: Rs 803.00',
+    text: 'Avl Bal in your account XX1234: Rs 803.00. Rs 54.19 debited to SWIGGY.',
+    expect: { amount: 54.19 },
+  },
+  {
+    name: 'Avl Bal after txn Rs 803.00',
+    text: 'Avl Bal after txn Rs 803.00. Rs 54.19 paid to SWIGGY.',
+    expect: { amount: 54.19 },
+  },
+  {
+    name: 'Bal as on <date> <time> is INR 803.00',
+    text: 'Bal as on 20-12-26 10:33 is INR 803.00. INR 54.19 debited to SWIGGY',
+    expect: { amount: 54.19 },
+  },
+  {
+    name: '"Bal." abbreviation does not end the balance clause',
+    text: 'Avl Bal. Rs 803.00. Rs 54.19 debited to SWIGGY.',
+    expect: { amount: 54.19 },
+  },
 ];
 
 for (const c of cases) {

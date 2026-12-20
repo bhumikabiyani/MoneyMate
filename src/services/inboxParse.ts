@@ -82,6 +82,9 @@ const OTP_WORD_RE = /\b(?:otp|one[- ]time (?:password|passcode)|verification cod
 const OTP_CODE_RE =
   /\b(?:otp|one[- ]time (?:password|passcode)|verification code)\s*(?:is|:|-)?\s*\d{4,8}\b|\b\d{4,8}\s+is\s+(?:your|the)\s+(?:otp|one[- ]time (?:password|passcode)|verification code)\b/i;
 const OTP_SENT_RE = /\b(?:otp|password|passcode|code)\s+(?:has\s+been\s+|is\s+|was\s+)?sent\b/gi;
+// "Your card will be charged", "to be paid": money that hasn't moved yet.
+const FUTURE_DEBIT_RE =
+  /\b(?:will|to|shall|would|may|can)\s+(?:be\s+)?(?:debited|charged|paid|deducted|transferred|sent|spent|withdrawn)\b/gi;
 // Wording that says money has already left the account. A real debit alert that ends
 // with "Never share your OTP" still has one of these, an OTP request does not.
 const COMPLETED_DEBIT_RE = /\b(?:debited|paid|spent|sent|transferred|withdrawn|charged)\b|\b(?:was|has been|been) used for\b/i;
@@ -94,12 +97,19 @@ const ACCOUNT_CREDIT_RE =
   /a\/?c\s*[x*]*\d*\s+(?:is\s+)?credited|credited\s+(?:to|in(?:to)?|with)\s+(?:your\s+|rs|₹|inr)/i;
 
 const AMOUNT_RE = /(?:₹|rs\.?|inr)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/gi;
-// An amount that is a balance, limit or due rather than the payment itself:
-// "Avl Bal: INR 803.00", "Available limit: INR 74686.58", "Amount due: INR 25313.42".
-const BALANCE_BEFORE_RE =
-  /\b(?:bal|balance|limit|due|outstanding)\b(?:\s+(?:as\s+)?on\s+[\w/:-]+)?(?:\s*(?:[:=.-]|is|of|now))*\s*$/i;
+// What an amount is, judged by the clause it sits in:
+// - a balance or limit ("Avl Bal in A/c XX1234: Rs 803.00", "Available limit: INR 74686.58")
+//   is never the payment;
+// - a due or outstanding amount ("EMI due of Rs 5000 has been debited") often is, so it is
+//   used only when the message has no plain payment amount;
+// - anything else is a payment, and the first one wins.
+const BALANCE_WORD_RE = /\b(?:bal|balance|limit)\b/gi;
+const DUE_WORD_RE = /\b(?:due|dues|outstanding)\b/i;
 // "INR 803.00 is your available balance"
 const BALANCE_AFTER_RE = /^\s*(?:is\s+)?(?:the\s+|your\s+)?(?:avl|avbl|available|avail|total|closing|current)\.?\s+(?:bal|balance|limit)\b/i;
+// A sentence ends at ".", ";" or "!" before a space, except after abbreviations ("Avl Bal. Rs 803").
+const CLAUSE_END_RE = /[.;!](?=\s)/g;
+const ABBREVIATION_RE = /\b(?:bal|avl|avbl|avail|rs|no|ac|a\/c|acct|txn|ref|amt|info)\.$/i;
 // Payee extraction, in order of specificity:
 // 1. ICICI:  "...; JOHN DOE credited."
 const SEMI_CREDIT_PAYEE_RE = /;\s*([A-Za-z][A-Za-z0-9 '&.-]{1,40}?)\s+credited\b/i;
@@ -111,22 +121,46 @@ const VPA_RE = /(?:vpa|upi)\s+([a-z0-9.+-]+@[a-z]+)/i;
 const PAYEE_RE =
   /\b(?:to|towards)\s+([A-Za-z0-9][A-Za-z0-9 .&'()_-]{1,40}?)(?:\s+(?:via|using|on|upi|ref|txn|utr|for|from|a\/c|ac\b|successfully|success|done|through)\b|[.,\s]*$)/i;
 
+/** The part of `text` after its last sentence end. */
+function lastClause(text: string): string {
+  let cut = 0;
+  for (const m of text.matchAll(CLAUSE_END_RE)) {
+    const end = (m.index ?? 0) + 1;
+    if (!ABBREVIATION_RE.test(text.slice(0, end))) cut = end;
+  }
+  return text.slice(cut);
+}
+
+type AmountKind = 'payment' | 'due' | 'balance';
+
+function amountKind(clause: string): AmountKind {
+  // A balance word, unless a debit verb follows it ("balance ... debited by Rs 54").
+  let balanceAt = -1;
+  for (const m of clause.matchAll(BALANCE_WORD_RE)) balanceAt = m.index ?? -1;
+  if (balanceAt >= 0 && !DEBIT_RE.test(clause.slice(balanceAt))) return 'balance';
+  return DUE_WORD_RE.test(clause) ? 'due' : 'payment';
+}
+
 function parseAmount(haystack: string): number | null {
-  // The payment amount is the first one that isn't a balance, limit or due. Messages
-  // put the balance before or after the debit, so the first amount isn't always it.
-  let previousEnd = 0;
+  // The first payment amount, else the first due amount. Balances never count: messages
+  // put them before or after the debit, so the first amount isn't always the payment.
+  let clauseStart = 0;
+  let due: number | null = null;
   for (const m of haystack.matchAll(AMOUNT_RE)) {
     const start = m.index ?? 0;
     const end = start + m[0].length;
-    const before = haystack.slice(Math.max(previousEnd, start - 40), start);
-    const after = haystack.slice(end, end + 40);
-    previousEnd = end;
-    if (BALANCE_BEFORE_RE.test(before) || BALANCE_AFTER_RE.test(after)) continue;
+    const after = BALANCE_AFTER_RE.exec(haystack.slice(end, end + 60));
+    const kind = after ? 'balance' : amountKind(lastClause(haystack.slice(clauseStart, start)));
+    // Wording after an amount that describes it ("is your available balance") isn't
+    // part of the next amount's clause.
+    clauseStart = end + (after?.[0].length ?? 0);
+    if (kind === 'balance') continue;
     const value = Number(m[1].replace(/,/g, ''));
     if (!Number.isFinite(value) || value <= 0 || value > 10_000_000) return null;
-    return value;
+    if (kind === 'payment') return value;
+    due ??= value;
   }
-  return null;
+  return due;
 }
 
 /** An OTP or verification-code message, even one that mentions a purchase. */
@@ -134,8 +168,9 @@ function isOtpMessage(haystack: string): boolean {
   if (!OTP_WORD_RE.test(haystack)) return false;
   if (OTP_CODE_RE.test(haystack)) return true;
   // "OTP sent for your purchase" is about the code, not money that was sent.
-  const withoutCodeSent = haystack.replace(OTP_SENT_RE, ' ');
-  return !COMPLETED_DEBIT_RE.test(withoutCodeSent);
+  // Neither is money that "will be charged" or is "to be paid".
+  const settled = haystack.replace(OTP_SENT_RE, ' ').replace(FUTURE_DEBIT_RE, ' ');
+  return !COMPLETED_DEBIT_RE.test(settled);
 }
 
 function isBadPayee(candidate: string): boolean {
