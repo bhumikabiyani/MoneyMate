@@ -159,7 +159,7 @@ function useWorkspace(accountId: string, adapter: SpaceAdapter, isCurrentAccount
           (error instanceof FinancialMutationError && ['MM001', 'MM002', 'MM003', 'MM004', 'MM005', '42501'].includes(error.code))) {
         await refreshAccess();
       } else if (error instanceof FinancialMutationError &&
-          ['MM015', 'MM016', 'not_confirmed', 'edit_conflict', 'edit_removed', 'uncertain'].includes(error.code)) {
+          ['MM015', 'MM016', 'MM017', 'not_confirmed', 'edit_conflict', 'edit_removed', 'uncertain'].includes(error.code)) {
         update();
         if (area === 'category' && active.current && isCurrentAccount()) await refresh({ force: true });
       }

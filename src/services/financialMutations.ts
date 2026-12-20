@@ -33,7 +33,7 @@ type Pending = Destination & (
   { kind: 'edit'; expenseId: string; updatedAt: string; fields: ExpenseFields }
 );
 
-const terminalCodes = new Set(['MM010', 'MM011', 'MM012', 'MM013', 'MM014', 'MM016', 'MM040', 'edit_conflict', 'edit_removed']);
+const terminalCodes = new Set(['MM010', 'MM011', 'MM012', 'MM013', 'MM014', 'MM016', 'MM017', 'MM040', 'edit_conflict', 'edit_removed']);
 const messages: Record<string, string> = {
   MM001: 'Sign in again to continue.', MM002: 'You no longer have access to this space.',
   MM003: 'Your role does not allow this change.', MM004: 'This space is unavailable.',
@@ -41,6 +41,7 @@ const messages: Record<string, string> = {
   MM011: 'Check the split amounts.', MM012: 'One or more participants are no longer active.',
   MM013: 'Check the selected payer or recipient.', MM014: 'Choose an available category.',
   MM015: 'This expense is no longer available.', MM016: 'This request was already saved and its entry was deleted.',
+  MM017: 'The balance changed while you were settling, so nothing was recorded. Check the updated balance and try again.',
   MM040: 'Check the form values and try again.', '23505': 'An entry with this name already exists.',
   '23503': 'This category is in use or is unavailable.', '42501': 'You no longer have permission to make this change.',
   edit_conflict: 'This expense has changed. Review the latest version before editing again.',

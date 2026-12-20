@@ -107,6 +107,23 @@ test('a restarted writer replays the same request, ignores changed input, and st
   assert.deepEqual(await fresh.pending(destination), []);
 });
 
+test('a settlement carries the payer balance and stops on MM017 with a clear message (#41)', async () => {
+  const seen = settlementFields({ from: 'bob', to: actor, amount: '10', date, note: '' }, all.active, -10);
+  assert.equal(seen.p_expected_balance, -10);
+  assert.equal('p_expected_balance' in settlement, false, 'no balance on screen sends none');
+  const fake = harness();
+  const writer = fake.create();
+  fake.stub.respond = () => ({ data: null, error: { code: 'MM017' }, status: 400 });
+  await assert.rejects(writer.createSettlement(destination, seen), (error) => {
+    assert.equal(error.code, 'MM017');
+    assert.match(error.message, /balance changed/i);
+    return true;
+  });
+  assert.equal(fake.calls[0].args.p_expected_balance, -10);
+  // Refused for good: nothing is left to retry, so the old amount can't be sent again.
+  assert.deepEqual(await writer.pending(destination), []);
+});
+
 test('account switches discard stale results and keep the submitted request with its original account', async () => {
   const fake = harness();
   const writer = fake.create();

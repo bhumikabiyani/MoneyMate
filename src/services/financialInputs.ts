@@ -89,14 +89,19 @@ export function expenseFields(form: ExpenseFormValues, space: {
   };
 }
 
+/**
+ * `payerBalance` is the payer's net balance on screen. The server refuses the
+ * settlement if it has changed (#41), so the same debt can't be settled twice.
+ */
 export function settlementFields(form: { amount: string; from: string; to: string; date: Date; note: string },
-  active: readonly string[]): SettlementFields {
+  active: readonly string[], payerBalance?: number): SettlementFields {
   if (form.from === form.to || !active.includes(form.from) || !active.includes(form.to)) {
     throw new Error('Choose two different active members.');
   }
   return {
     p_amount: rupees(parsePaise(form.amount)), p_paid_by: form.from, p_paid_to: form.to,
     p_date: financialDate(form.date), p_note: financialText(form.note, 200, 'Note', true) || undefined,
+    ...(payerBalance === undefined ? {} : { p_expected_balance: payerBalance }),
   };
 }
 

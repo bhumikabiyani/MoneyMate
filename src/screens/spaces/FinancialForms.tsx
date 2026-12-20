@@ -160,10 +160,13 @@ const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().t
 
 export type Debt = { from: string; to: string; amount: number };
 
-export function SettlementForm({ disabled, writing, onClose, onSave, accountId, people, debts = [] }: FormProps & {
+export function SettlementForm({ disabled, writing, onClose, onSave, accountId, people, debts = [], balances }: FormProps & {
   onSave(fields: SettlementFields): Promise<void>; accountId: string; people: Person[]; debts?: Debt[];
+  /** Net balances on screen; the payer's is sent so the server can refuse a settlement of a debt that changed. */
+  balances?: { user_id: string; net_balance: number }[];
 }) {
   const owed = (payer: string, payee: string) => debts.find((debt) => debt.from === payer && debt.to === payee)?.amount;
+  const balanceOf = (id: string) => balances?.find((row) => row.user_id === id)?.net_balance;
   const [start] = useState(() => {
     const active = debts.filter((debt) => [debt.from, debt.to].every((id) => people.some((person) => person.id === id)));
     const debt = active.find(({ from, to }) => from === accountId || to === accountId);
@@ -173,6 +176,10 @@ export function SettlementForm({ disabled, writing, onClose, onSave, accountId, 
   const [amountEdited, setAmountEdited] = useState(false);
   const [from, setFrom] = useState(start.from);
   const [to, setTo] = useState(start.to);
+  // The payer's balance when the amount was filled in, not the latest one: if the space
+  // refreshes while the form is open (someone else settled), the server must still see
+  // the balance this amount was based on and refuse it (#41).
+  const [payerBalance, setPayerBalance] = useState(() => balanceOf(start.from));
   const [date, setDate] = useState(new Date());
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
@@ -185,13 +192,16 @@ export function SettlementForm({ disabled, writing, onClose, onSave, accountId, 
   function pair(payer: string, payee: string) {
     setFrom(payer);
     setTo(payee);
+    setPayerBalance(balanceOf(payer));
     setError('');
     if (!amountEdited) setAmount(owed(payer, payee)?.toFixed(2) ?? '');
   }
 
   async function save() {
     setError('');
-    try { await onSave(settlementFields({ amount, from, to, date, note }, people.map(({ id }) => id))); }
+    try {
+      await onSave(settlementFields({ amount, from, to, date, note }, people.map(({ id }) => id), payerBalance));
+    }
     catch (err) { setError(err instanceof Error ? err.message : 'Could not record the settlement.'); }
   }
 
@@ -206,7 +216,7 @@ export function SettlementForm({ disabled, writing, onClose, onSave, accountId, 
       onChangeText={(value) => { setAmountEdited(true); setAmount(value); }} />
     <View className="flex-row flex-wrap justify-center gap-2 mb-5">
       {full !== undefined && <Chip label={`Full balance ${formatInr(full)}`} selected={isFull}
-        onPress={() => { setAmountEdited(false); setAmount(full.toFixed(2)); }} />}
+        onPress={() => { setAmountEdited(false); setAmount(full.toFixed(2)); setPayerBalance(balanceOf(from)); }} />}
       <Chip label="Swap direction" leading={<Icon icon={ArrowLeftRight} size={16} />} onPress={() => pair(to, from)} />
     </View>
     {people.length > 2 && <>

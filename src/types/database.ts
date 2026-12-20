@@ -750,6 +750,7 @@ export type Database = {
                     "p_amount": number;
                     "p_client_request_id": string;
                     "p_date": string;
+                    "p_expected_balance"?: number;
                     "p_note"?: string;
                     "p_paid_by": string;
                     "p_paid_to": string;

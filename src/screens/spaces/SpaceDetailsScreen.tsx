@@ -28,7 +28,7 @@ import { ExpenseForm, SettlementForm, type ExpenseDraft } from './FinancialForms
 import { ActivityRow, DayHeader, Fact, TransactionSheet } from './activity';
 import { createExpenseEditorIntent } from './expenseEditorIntent';
 import type { EditableExpense } from '../../services/financialInputs';
-import type { FinancialMutations } from '../../services/financialMutations';
+import { FinancialMutationError, type FinancialMutations } from '../../services/financialMutations';
 import type { HistoryCursor } from '../../services/db';
 import type { SpaceShortcut } from '../../navigation/types';
 
@@ -140,6 +140,9 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
     } catch (err) {
       if (isCurrentAccount()) {
         setError(err instanceof Error ? err.message : 'Could not apply the change.');
+        // Someone settled first (#41): show the message over the refreshed balance
+        // instead of leaving a form that would record the old amount.
+        if (err instanceof FinancialMutationError && err.code === 'MM017') setForm(null);
         // A staged request is recovered through its immutable Retry action.
         const staged = await writer?.pending(destination).catch(() => null);
         if (staged) {
@@ -316,7 +319,7 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
           typeof form === 'object' ? transport.editExpense(destination, form, fields) : transport.createExpense(destination, fields))
           .then(() => confirmSaved(typeof form === 'object' ? 'Changes saved' : `${formatMoney(fields.p_amount)} added to ${space.name}`))} />}
     {hasWriteAccess && details && form === 'settlement' && <SettlementForm disabled={!enabled} writing={writing} onClose={closeForm}
-      people={people} accountId={accountId} debts={ledger?.debts} onSave={(fields) => apply('settlement', (transport) =>
+      people={people} accountId={accountId} debts={ledger?.debts} balances={ledger?.balances} onSave={(fields) => apply('settlement', (transport) =>
         transport.createSettlement(destination, fields)).then(() => confirmSaved(`${formatMoney(fields.p_amount)} settled`))} />}
     {saved && <SavedToast key={saved.id} message={saved.message} bottom={insets.bottom + 88} onDone={() => setSaved(null)} />}
   </View>;
