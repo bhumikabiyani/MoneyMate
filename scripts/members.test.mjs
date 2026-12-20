@@ -9,7 +9,7 @@ import { createSpaceFixture } from '../src/services/spaceFixtures.ts';
 import { createRemoteMembers } from '../src/services/remoteMembers.ts';
 import { invitationShareStatus, sharePendingInvitation } from '../src/services/invitationSharing.ts';
 import { normalizeInviteHost, tokenFromHttpsInvite } from '../src/navigation/inviteLinks.ts';
-import { accessReaction, accessSignature, checkSpaceAccess, watchSpaceAccess, ACCESS_CHECK_MS } from '../src/services/accessWatch.ts';
+import { accessReaction, accessSignature, checkSpaceAccess, watchesAccess, watchSpaceAccess, ACCESS_CHECK_MS } from '../src/services/accessWatch.ts';
 import { SpaceAccessError } from '../src/services/spaces.ts';
 
 const account = 'fixture-account';
@@ -574,6 +574,14 @@ describe('a removed member whose space is open (#45)', () => {
     // Losing the open space, or every space, still clears at once.
     assert.equal(accessReaction(await checkSpaceAccess(listed, async () => [personal, trip]), open), 'drop');
     assert.equal(accessReaction({ lost: [], denied: true }, null), 'drop');
+  });
+
+  test('the check keeps running after a failed refresh, and pauses only while reloading (#49 review)', () => {
+    // A refresh failed (stale data still listed): a removal right after the drop must still be noticed.
+    assert.equal(watchesAccess({ hasList: true, reloading: false, hasShared: true }), true);
+    assert.equal(watchesAccess({ hasList: true, reloading: true, hasShared: true }), false);
+    assert.equal(watchesAccess({ hasList: false, reloading: false, hasShared: true }), false, 'nothing listed, nothing to clear');
+    assert.equal(watchesAccess({ hasList: true, reloading: false, hasShared: false }), false, 'a personal space cannot be lost');
   });
 
   test('an offline check proves nothing, a background app checks nothing, and stopping ends the watch', async () => {
