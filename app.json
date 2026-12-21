@@ -87,6 +87,7 @@
           "imageWidth": 200
         }
       ],
+      "./plugins/withNetworkTimeouts",
       "./plugins/withNoBackup",
       "./plugins/withMoneyMateDebugSigning"
     ],
