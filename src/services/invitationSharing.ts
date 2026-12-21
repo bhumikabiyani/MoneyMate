@@ -31,5 +31,5 @@ export async function sharePendingInvitation(
   // Chat apps only make https links tappable (#44).
   const target = parseDeepLink(link, inviteHost);
   const shared = shareableInviteLink(link, target?.type === 'invite' ? target.token : null, inviteHost);
-  await dependencies.share(`Join my MoneyMate space:\n${shared}\nInvitation code: ${code}`);
+  await dependencies.share(`Join my MoneyMate space!\n\n${shared}\n\nInvitation code: ${code}`);
 }

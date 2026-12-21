@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { Linking } from 'react-native';
 import { authService } from '../services/auth';
 import type { InviteCredential } from '../services/invitations';
+import { recoverInstallInvite } from '../services/installReferrer';
 import { createInviteIntent } from './inviteIntent';
 
 const IntentContext = createContext<ReturnType<typeof createInviteIntent> | null>(null);
@@ -24,10 +25,14 @@ export function InviteIntentProvider({ enabled, children }: { enabled: boolean; 
       syncAccount();
       intent.receiveUrl(url);
     });
-    void Linking.getInitialURL().then((url) => {
+    void Linking.getInitialURL().catch(() => null).then(async (url) => {
       if (!active) return;
       syncAccount();
       intent.receiveUrl(url, revision);
+      // The first launch after installing from an invitation link: Play kept the
+      // token in the install referrer. A link that opened the app wins.
+      const token = await recoverInstallInvite();
+      if (active) intent.receiveToken(token, revision);
     }).catch(() => undefined);
     return () => {
       active = false;

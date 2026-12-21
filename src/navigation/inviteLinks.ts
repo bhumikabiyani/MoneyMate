@@ -6,11 +6,13 @@
  * `moneymateapp://invite/<token>` reached nobody. When the build sets
  * EXPO_PUBLIC_INVITE_LINK_HOST, invitations are shared as
  *
- *   https://<host>/invite#<token>
+ *   https://<host>/invite/<token>
  *
  * which Android opens in MoneyMate through a verified App Link (see
- * app.config.js and docs/INVITE_LINKS.md). The token sits in the fragment, so it
- * is never sent to the web host. Without the variable nothing changes.
+ * app.config.js and docs/INVITE_LINKS.md). Without the app, Firebase Hosting
+ * redirects the link to Google Play with the token in the install referrer, and
+ * the first launch reads it back (installReferrer.ts). Links shared earlier as
+ * `https://<host>/invite#<token>` still open. Without the variable nothing changes.
  *
  * Kept free of React Native imports so it can be tested in plain Node and
  * required by app.config.js.
@@ -33,15 +35,39 @@ export function normalizeInviteHost(raw: string | null | undefined): string | nu
 export const INVITE_LINK_HOST = normalizeInviteHost(process.env.EXPO_PUBLIC_INVITE_LINK_HOST);
 
 export function httpsInviteLink(token: string, host: string): string {
-  return `https://${host}/invite#${token}`;
+  return `https://${host}/invite/${token}`;
 }
 
-/** The token of `https://<host>/invite#<token>` on exactly this host, else null. */
+/**
+ * The token of `https://<host>/invite/<token>`, or of the earlier
+ * `https://<host>/invite#<token>`, on exactly this host; else null.
+ */
 export function tokenFromHttpsInvite(url: string, host: string | null): string | null {
   if (!host) return null;
-  const match = /^https:\/\/([^/?#@:]+)\/invite\/?#([^?#/]+)$/i.exec(url);
-  if (!match || match[1].toLowerCase() !== host || !TOKEN_RE.test(match[2])) return null;
-  return match[2];
+  const match = /^https:\/\/([^/?#@:]+)\/invite(?:\/([^?#/]+)\/?|\/?#([^?#/]+))$/i.exec(url);
+  const token = match?.[2] ?? match?.[3];
+  if (!match || match[1].toLowerCase() !== host || !token || !TOKEN_RE.test(token)) return null;
+  return token;
+}
+
+/**
+ * The token in a Google Play install referrer. The hosting redirect sends
+ * `referrer=invite%3D<token>`, which Play returns as `invite=<token>`, possibly
+ * with other parameters, or still encoded. Anything else is null.
+ */
+export function tokenFromInstallReferrer(referrer: string | null | undefined): string | null {
+  if (typeof referrer !== 'string' || referrer.length > 2000) return null;
+  for (const text of [referrer, safeDecode(referrer)]) {
+    for (const pair of (text ?? '').split('&')) {
+      const [key, value] = pair.split('=');
+      if (key === 'invite' && value !== undefined && TOKEN_RE.test(value)) return value;
+    }
+  }
+  return null;
+}
+
+function safeDecode(value: string): string | null {
+  try { return decodeURIComponent(value); } catch { return null; }
 }
 
 /** The link to put in a shared invitation: HTTPS when this build has an invite host. */

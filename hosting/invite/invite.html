@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>MoneyMate</title>
+<noscript><meta http-equiv="refresh" content="0;url=https://play.google.com/store/apps/details?id=com.moneymate.app"></noscript>
+<script>(function () {
+  // Sends the visitor straight to Google Play. The invitation token rides in the
+  // install referrer, which MoneyMate reads on its first launch. Nothing is shown,
+  // stored or sent anywhere else.
+  var play = "https://play.google.com/store/apps/details?id=com.moneymate.app";
+  var match = /^\/invite\/([A-Za-z0-9_-]{43})\/?$/.exec(location.pathname) ||
+    /^#([A-Za-z0-9_-]{43})$/.exec(location.hash);
+  location.replace(match ? play + "&referrer=" + encodeURIComponent("invite=" + match[1]) : play);
+})();</script>
+</head>
+<body></body>
+</html>

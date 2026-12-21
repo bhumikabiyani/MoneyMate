@@ -48,3 +48,7 @@ google-services.json
 
 # Signing keys (MoneyMate keeps its debug key outside the repo; never commit keystores)
 *.keystore
+
+# Firebase Hosting (invitation links)
+.firebase/
+firebase-debug.log

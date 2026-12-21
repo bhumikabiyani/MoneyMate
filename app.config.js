@@ -6,9 +6,9 @@
  * Locally the file in the project root is used.
  *
  * EXPO_PUBLIC_INVITE_LINK_HOST (#44): the host invitations are shared on, e.g.
- * invite.example.com. When set, Android opens https://<host>/invite#<token> in
- * MoneyMate through a verified App Link. The host must serve
- * /.well-known/assetlinks.json and a fallback page: see docs/INVITE_LINKS.md.
+ * invite.example.com. When set, Android opens https://<host>/invite/<token> (and
+ * the earlier https://<host>/invite#<token>) in MoneyMate through a verified App
+ * Link. The host must serve /.well-known/assetlinks.json: see docs/INVITE_LINKS.md.
  * Unset, invitations keep the moneymateapp:// link.
  */
 
@@ -32,7 +32,7 @@ module.exports = ({ config }) => {
     ...(host ? [{
       action: 'VIEW',
       autoVerify: true,
-      data: [{ scheme: 'https', host, path: '/invite' }],
+      data: [{ scheme: 'https', host, path: '/invite' }, { scheme: 'https', host, pathPrefix: '/invite/' }],
       category: ['BROWSABLE', 'DEFAULT'],
     }] : []),
   ];
