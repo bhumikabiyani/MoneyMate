@@ -2,7 +2,8 @@
 // Run: npm run test:config
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
+import fs, { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -122,10 +123,11 @@ describe('https invitation links (#44)', () => {
     assert.equal(appConfig({ config: base }).android.intentFilters, undefined);
   });
 
-  test('a host adds one verified App Link for /invite on that host', () => {
+  test('a host adds one verified App Link for /invite and /invite/<token> on that host', () => {
     const filters = withHost('Invite.Example.com', () => appConfig({ config: base }).android.intentFilters);
     assert.deepEqual(filters, [{ action: 'VIEW', autoVerify: true,
-      data: [{ scheme: 'https', host: 'invite.example.com', path: '/invite' }], category: ['BROWSABLE', 'DEFAULT'] }]);
+      data: [{ scheme: 'https', host: 'invite.example.com', path: '/invite' },
+        { scheme: 'https', host: 'invite.example.com', pathPrefix: '/invite/' }], category: ['BROWSABLE', 'DEFAULT'] }]);
   });
 
   test('a mistyped host fails the build, and the config and app agree on what is valid', async () => {
@@ -156,5 +158,57 @@ describe('EAS build profiles', () => {
   });
   test('no auto-submit to Google Play is configured', () => {
     assert.deepEqual(eas.submit?.production ?? {}, {});
+  });
+});
+
+describe('Firebase Hosting for invitation links (#44)', () => {
+  const read = (file) => readFileSync(path.join(ROOT, file), 'utf8');
+  const hosting = JSON.parse(read('firebase.json')).hosting;
+  const page = read('hosting/invite/invite.html');
+  const script = page.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const run = (pathname, hash = '') => {
+    let target;
+    new Function('location', script)({ pathname, hash, replace: (url) => { target = url; } });
+    return new URL(target);
+  };
+  const token = 'Ab_-'.repeat(10) + 'xyz';
+
+  test('assetlinks.json is published for com.moneymate.app with the EAS signing key', () => {
+    const links = JSON.parse(read('hosting/invite/.well-known/assetlinks.json'));
+    assert.equal(links.length, 1);
+    assert.deepEqual(links[0].relation, ['delegate_permission/common.handle_all_urls']);
+    assert.equal(links[0].target.namespace, 'android_app');
+    assert.equal(links[0].target.package_name, JSON.parse(read('app.json')).expo.android.package);
+    for (const print of links[0].target.sha256_cert_fingerprints) assert.match(print, /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
+    assert.ok(links[0].target.sha256_cert_fingerprints.includes(
+      'B4:EA:C8:25:2F:FC:8C:35:AD:A3:62:31:83:8F:3E:AA:38:AE:3B:4F:D1:9E:72:82:9F:FC:A3:87:31:AD:0C:85'));
+    // Firebase skips dotfiles unless the ignore list is replaced, and a redirect
+    // there would fail Android's verification.
+    assert.ok(!hosting.ignore.some((glob) => glob.includes('.*')));
+    assert.ok(!(hosting.redirects ?? []).some((rule) => /well-known|\*\*/.test(rule.source ?? rule.regex ?? '')));
+  });
+
+  test('both link forms open the redirect page, which keeps the token for Play and shows nothing', () => {
+    assert.deepEqual(hosting.rewrites, [{ source: '/invite', destination: '/invite.html' }, { source: '/invite/**', destination: '/invite.html' }]);
+    assert.match(page, /<body><\/body>/);
+    for (const url of [run(`/invite/${token}`), run(`/invite/${token}/`), run('/invite', `#${token}`)]) {
+      assert.equal(url.origin + url.pathname, 'https://play.google.com/store/apps/details');
+      assert.equal(url.searchParams.get('id'), 'com.moneymate.app');
+      assert.equal(url.searchParams.get('referrer'), `invite=${token}`);
+    }
+    for (const url of [run('/invite/short'), run(`/invite/${token}x`), run('/invite', '#a/b'), run(`/invite/${token}/x`)]) {
+      assert.equal(url.searchParams.get('referrer'), null);
+      assert.equal(url.searchParams.get('id'), 'com.moneymate.app');
+    }
+  });
+
+  test('the page may run only its own script', () => {
+    const hash = 'sha256-' + createHash('sha256').update(script).digest('base64');
+    const policies = hosting.headers.flatMap((rule) => rule.headers).filter((h) => h.key === 'Content-Security-Policy');
+    assert.ok(policies.length >= 1);
+    for (const { value } of policies) {
+      assert.match(value, /default-src 'none'/);
+      assert.ok(value.includes(`script-src '${hash}'`), 'update the hash in firebase.json after editing invite.html');
+    }
   });
 });
