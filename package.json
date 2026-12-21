@@ -50,7 +50,7 @@
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
     "test": "node scripts/inboxParse.test.mjs && npm run test:data && npm run test:screens && npm run test:gmail && npm run test:inbox && npm run test:config && npm run test:auth && npm run test:authui && npm run test:isolation && npm run test:signing && npm run test:onboarding && npm run test:members && npm run test:push && npm run test:widget && npm run test:deletion && npm run test:theme",
-    "test:data": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/dataLayer.test.mjs scripts/stage1Reads.test.mjs scripts/stage2Mutations.test.mjs scripts/financialAmountForms.test.mjs",
+    "test:data": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/dataLayer.test.mjs scripts/stage1Reads.test.mjs scripts/stage2Mutations.test.mjs scripts/financialAmountForms.test.mjs scripts/readSharing.test.mjs",
     "test:screens": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/screenLogic.test.mjs",
     "test:gmail": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/gmailRemoval.test.mjs",
     "test:inbox": "node --import ./scripts/test-support/register.mjs --test --test-timeout=20000 scripts/inboxReliability.test.mjs",

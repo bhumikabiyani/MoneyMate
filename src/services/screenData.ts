@@ -45,8 +45,9 @@ export function createScreenReads(database: ReadDatabase) {
   return {
     /** Which spaces the account can open now, for noticing a removal while screens are open. */
     spaceAccess(accountId: string) {
+      // Runs every 20 s while a shared space is open: the spaces list is the whole answer.
       return database.withAccess(accountId, null, async (_, spaces) =>
-        spaces.map(({ id, is_archived }) => ({ id, is_archived })));
+        spaces.map(({ id, is_archived }) => ({ id, is_archived })), { recheck: false });
     },
 
     widgetSpaces(accountId: string) {
@@ -65,7 +66,7 @@ export function createScreenReads(database: ReadDatabase) {
     },
 
     canOpenSpace(accountId: string, spaceId: string) {
-      return database.withAccess(accountId, spaceId, async () => true);
+      return database.withAccess(accountId, spaceId, async () => true, { recheck: false });
     },
 
     workspace(accountId: string) {

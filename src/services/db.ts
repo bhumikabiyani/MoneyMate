@@ -45,8 +45,21 @@ export function createReadDatabase(
   readGeneration: (accountId: string) => number | null,
 ) {
   const queueRead = createReadQueue();
+  // Identical reads that are still in flight are sent once and shared, for example
+  // when Home, the widgets and the access check start together. Only requests still
+  // running are shared, never finished results, so a refresh always reads again.
+  // The key includes the session token and read generation, so reads for another
+  // account or sign-in are never shared.
+  const inFlight = new Map<string, Promise<unknown[]>>();
   /** Every request uses the checked JWT, and a workspace result is authorized again before publication. */
-  async function withAccess<T>(accountId: string, scope: Scope, read: (tables: ReturnType<typeof queries>, spaces: Space[]) => Promise<T>) {
+  /**
+   * `recheck: false` is only for reads that publish nothing beyond the access check
+   * itself (the spaces list). Their spaces are read after the memberships under RLS,
+   * so a change in between already shows up as a mismatch; a second membership read
+   * would check nothing new.
+   */
+  async function withAccess<T>(accountId: string, scope: Scope, read: (tables: ReturnType<typeof queries>, spaces: Space[]) => Promise<T>,
+    { recheck = true }: { recheck?: boolean } = {}) {
     const generation = readGeneration(accountId);
     const assertCurrent = () => {
       if (generation === null || readGeneration(accountId) !== generation) throw new SpaceAccessError('Account changed.');
@@ -61,7 +74,7 @@ export function createReadDatabase(
       throw new SpaceReadError(error.code ?? 'session_unavailable');
     }
     if (data.session?.user.id !== accountId || !data.session.access_token) throw new SpaceAccessError('Account changed.');
-    const tables = queries(accountId, `Bearer ${data.session.access_token}`, assertCurrent);
+    const tables = queries(accountId, `Bearer ${data.session.access_token}`, generation, assertCurrent);
     const initial = await tables.activeMemberships(scope);
     if (!initial.length) throw new SpaceAccessError('Space access could not be verified.');
     const spaces = await tables.spaces(initial.map((row) => row.space_id));
@@ -69,16 +82,30 @@ export function createReadDatabase(
       throw new SpaceAccessError('Space access changed.');
     }
     const result = await read(tables, spaces);
-    const latest = await tables.activeMemberships(scope);
+    if (!recheck) {
+      assertCurrent();
+      return result;
+    }
+    // Checked again after the read: this request must start now, so it never joins
+    // one that began before the read finished.
+    const latest = await tables.activeMemberships(scope, { fresh: true });
     if (latest.length !== initial.length || initial.some((row, i) =>
       row.space_id !== latest[i]?.space_id || row.role !== latest[i]?.role)) throw new SpaceAccessError('Space access changed.');
     assertCurrent();
     return result;
   }
 
-  function queries(accountId: string, authorization: string, assertCurrent: () => void) {
-    async function fetchRows<T>(query: () => PageQuery<T>, from: number, to: number) {
-      return queueRead(async () => {
+  function queries(accountId: string, authorization: string, generation: number | null, assertCurrent: () => void) {
+    /** `key` names the query exactly (table, columns, filters); reads without one are never shared. */
+    async function fetchRows<T>(query: () => PageQuery<T>, from: number, to: number, key?: string, fresh = false) {
+      const id = key === undefined ? null : `${generation}|${authorization}|${key}|${from}-${to}`;
+      const shared = id !== null && !fresh ? inFlight.get(id) as Promise<T[]> | undefined : undefined;
+      if (shared) {
+        const rows = await shared;
+        assertCurrent();
+        return [...rows];
+      }
+      const request = queueRead(async () => {
         assertCurrent();
         const response = await query().range(from, to);
         assertCurrent();
@@ -89,39 +116,46 @@ export function createReadDatabase(
         if (!response.data) throw new SpaceReadError('missing_data');
         return response.data;
       });
+      if (id !== null) {
+        inFlight.set(id, request);
+        const forget = () => { if (inFlight.get(id) === request) inFlight.delete(id); };
+        request.then(forget, forget);
+      }
+      return request;
     }
-    const paged = <T>(query: () => PageQuery<T>, key: (row: T) => string) =>
-      readAllPages((from, to) => fetchRows(query, from, to), key);
-    const batched = async <T>(ids: string[], read: (chunk: string[]) => Promise<T[]>) =>
-      (await mapWithConcurrency(chunkArray([...new Set(ids)], IN_FILTER_CHUNK_SIZE), CHUNK_CONCURRENCY, read)).flat();
+    const paged = <T>(name: string, query: () => PageQuery<T>, key: (row: T) => string, fresh = false) =>
+      readAllPages((from, to) => fetchRows(query, from, to, name, fresh), key);
+    const batched = async <T>(ids: string[], read: (chunk: string[], list: string) => Promise<T[]>) =>
+      (await mapWithConcurrency(chunkArray([...new Set(ids)], IN_FILTER_CHUNK_SIZE), CHUNK_CONCURRENCY,
+        (chunk) => read(chunk, chunk.join(',')))).flat();
     const expenses = () => client.from('expenses').select(expenseFields).setHeader('Authorization', authorization);
     const settlements = () => client.from('settlements').select(settlementFields).setHeader('Authorization', authorization);
 
     return {
-      activeMemberships(scope: Scope) {
-        return paged(() => {
+      activeMemberships(scope: Scope, { fresh = false }: { fresh?: boolean } = {}) {
+        return paged(`active:${scope ?? '*'}`, () => {
           const query = client.from('space_members').select(memberFields).setHeader('Authorization', authorization)
             .eq('user_id', accountId).eq('status', 'active');
           return (scope === null ? query : query.eq('space_id', scope)).order('space_id');
-        }, memberKey);
+        }, memberKey, fresh);
       },
       spaces(ids: string[]) {
-        return batched(ids, (chunk) => paged(() => client.from('spaces').select(spaceFields)
+        return batched(ids, (chunk, list) => paged(`spaces:${list}`, () => client.from('spaces').select(spaceFields)
           .setHeader('Authorization', authorization).in('id', chunk).order('id'), byId));
       },
       memberships(ids: string[]) {
-        return batched(ids, (chunk) => paged(() => client.from('space_members').select(memberFields)
+        return batched(ids, (chunk, list) => paged(`members:${list}`, () => client.from('space_members').select(memberFields)
           .setHeader('Authorization', authorization).in('space_id', chunk).order('space_id').order('user_id'), memberKey));
       },
       profiles(ids: string[]) {
-        return batched(ids, (chunk) => paged(() => client.from('profiles').select(profileFields)
+        return batched(ids, (chunk, list) => paged(`profiles:${list}`, () => client.from('profiles').select(profileFields)
           .setHeader('Authorization', authorization).in('id', chunk).order('id'), byId));
       },
       async categories(ids: string[]) {
         const select = () => client.from('categories').select(categoryFields).setHeader('Authorization', authorization);
         const [builtIns, custom] = await Promise.all([
-          paged(() => select().is('space_id', null).order('id'), byId),
-          batched(ids, (chunk) => paged(() => select().in('space_id', chunk).order('id'), byId)),
+          paged('categories:built-in', () => select().is('space_id', null).order('id'), byId),
+          batched(ids, (chunk, list) => paged(`categories:${list}`, () => select().in('space_id', chunk).order('id'), byId)),
         ]);
         return [...builtIns, ...custom];
       },
@@ -130,33 +164,35 @@ export function createReadDatabase(
         return (async () => {
           // Ranges can overlap for a custom filter. Read each range and combine by expense ID.
           const rows = new Map<string, SpaceExpense>();
-          function expensePage(chunk: string[], range: DateRange) {
-            return paged(() => expenses().in('space_id', chunk)
-              .gte('date', range.start.toISOString()).lt('date', new Date(range.end.getTime() + 1).toISOString())
-              .order('date').order('id'), byId);
+          function expensePage(chunk: string[], list: string, range: DateRange) {
+            const start = range.start.toISOString();
+            const end = new Date(range.end.getTime() + 1).toISOString();
+            return paged(`spending:${start}:${end}:${list}`, () => expenses().in('space_id', chunk)
+              .gte('date', start).lt('date', end).order('date').order('id'), byId);
           }
-          const found = await Promise.all(ranges.map((range) => batched(ids, (chunk) => expensePage(chunk, range))));
+          const found = await Promise.all(ranges.map((range) => batched(ids, (chunk, list) => expensePage(chunk, list, range))));
           for (const expense of found.flat()) rows.set(expense.id, expense);
-          const ownSplits = await batched([...rows.keys()], (chunk) => paged(() =>
+          const ownSplits = await batched([...rows.keys()], (chunk, list) => paged(`own-splits:${list}`, () =>
             client.from('expense_splits').select(splitFields).setHeader('Authorization', authorization)
               .in('expense_id', chunk).eq('user_id', accountId).order('expense_id').order('user_id'), splitKey));
           return { expenses: [...rows.values()], splits: ownSplits.filter((row) => rows.get(row.expense_id)?.space_id === row.space_id) };
         })();
       },
       ledgerExpenses(ids: string[]) {
-        return batched(ids, (chunk) => paged(() => client.from('expenses').select('id,space_id,paid_by,amount')
+        return batched(ids, (chunk, list) => paged(`ledger-expenses:${list}`, () => client.from('expenses').select('id,space_id,paid_by,amount')
           .setHeader('Authorization', authorization).in('space_id', chunk).order('id'), byId));
       },
       ledgerSplits(ids: string[]) {
-        return batched(ids, (chunk) => paged(() => client.from('expense_splits').select(splitFields)
+        return batched(ids, (chunk, list) => paged(`ledger-splits:${list}`, () => client.from('expense_splits').select(splitFields)
           .setHeader('Authorization', authorization).in('space_id', chunk).order('expense_id').order('user_id'), splitKey));
       },
       ledgerSettlements(ids: string[]) {
-        return batched(ids, (chunk) => paged(() => client.from('settlements').select('id,space_id,paid_by,paid_to,amount')
+        return batched(ids, (chunk, list) => paged(`ledger-settlements:${list}`, () => client.from('settlements').select('id,space_id,paid_by,paid_to,amount')
           .setHeader('Authorization', authorization).in('space_id', chunk).order('id'), byId));
       },
       savings(range?: DateRange) {
-        return paged(() => {
+        const window = range ? `${range.start.toISOString()}:${range.end.toISOString()}` : 'all';
+        return paged(`savings:${window}`, () => {
           const query = client.from('savings').select(savingFields).setHeader('Authorization', authorization).eq('user_id', accountId);
           return (range ? query.gte('date', range.start.toISOString()).lt('date', new Date(range.end.getTime() + 1).toISOString())
             : query).order('date', { ascending: false }).order('id');
@@ -168,7 +204,7 @@ export function createReadDatabase(
         return rows.length > 0;
       },
       budgets() {
-        return paged(() => client.from('budgets').select(budgetFields).setHeader('Authorization', authorization)
+        return paged('budgets', () => client.from('budgets').select(budgetFields).setHeader('Authorization', authorization)
           .eq('user_id', accountId).order('category_id').order('id'), byId);
       },
       async history(ids: string[], filters: SpaceHistoryFilters, cursor: HistoryCursor) {
