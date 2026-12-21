@@ -5,10 +5,15 @@ import { Input } from '../../components/Input';
 import { LoadErrorCard, StaleDataBanner } from '../../components/LoadError';
 import { Modal } from '../../components/Modal';
 import { Chip } from '../../components/ui/Chip';
+import { Icon } from '../../components/ui/Icon';
+import { ListRow } from '../../components/ui/ListRow';
 import { Text } from '../../components/ui/Text';
 import { useTheme } from '../../theme/ThemeProvider';
 import { spaceKindLabels, spaceKinds, validateSpaceName, type Space, type SpaceKind } from '../../services/spaces';
 import { useSpaces } from './SpaceWorkspace';
+import { SpaceTile, spaceSubtitle } from './spaceDisplay';
+import { spaceSwitcherLayout } from './spaceSwitcher';
+import { Archive, Check } from 'lucide-react-native';
 import type { LoadView } from '../../utils/latestLoad';
 import { SpaceAccessError } from '../../services/spaces';
 
@@ -42,15 +47,33 @@ export function SpaceLoadContent({ children, title, readView, retryRead, held }:
   </View>;
 }
 
+/** All spaces and the active ones in a row; archived spaces open from one chip into a sheet. */
 export function SpaceSwitcher({ onSwitch }: { onSwitch?(id: string | null): void } = {}) {
   const { index, scope, select } = useSpaces();
+  const [archivedOpen, setArchivedOpen] = useState(false);
   if (!index) return null;
-  return <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }}
-    contentContainerStyle={{ paddingHorizontal: 20, paddingVertical: 4, gap: 8 }}>
-    {[{ id: null, name: 'All spaces' }, ...index.data.spaces.filter((space) => !space.is_archived), ...index.data.spaces.filter((space) => space.is_archived)
-      .map(({ id, name }) => ({ id, name: `${name} (Archived)` }))].map(({ id, name }) => <Chip key={id ?? 'all'} label={name} selected={scope === id}
-      onPress={() => { select(id); onSwitch?.(id); }} />)}
-  </ScrollView>;
+  const { chips, archived, archivedLabel } = spaceSwitcherLayout(index.data.spaces, scope);
+  const choose = (id: string | null) => {
+    select(id);
+    onSwitch?.(id);
+  };
+  return <>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }}
+      contentContainerStyle={{ paddingHorizontal: 20, paddingVertical: 4, gap: 8 }}>
+      {chips.map(({ id, label }) => <Chip key={id ?? 'all'} label={label} selected={scope === id} onPress={() => choose(id)} />)}
+      {archivedLabel && <Chip label={archivedLabel} leading={<Icon icon={Archive} size={15} strokeWidth={2} color="muted" />}
+        accessibilityLabel={`Archived spaces, ${archived.length}`} onPress={() => setArchivedOpen(true)} />}
+    </ScrollView>
+    <Modal visible={archivedOpen} onClose={() => setArchivedOpen(false)} title="Archived spaces">
+      <View className="mx-5 mb-2 rounded-[18px] bg-surface overflow-hidden">
+        {archived.map((space, i) => <ListRow key={space.id} divider={i > 0} leading={<SpaceTile space={space} />}
+          title={space.name} subtitle={spaceSubtitle(space)}
+          trailing={scope === space.id ? <Icon icon={Check} size={20} strokeWidth={2.2} color="primary" /> : undefined}
+          accessibilityLabel={`${space.name}, archived${scope === space.id ? ', selected' : ''}`}
+          onPress={() => { setArchivedOpen(false); choose(space.id); }} />)}
+      </View>
+    </Modal>
+  </>;
 }
 
 export function SpaceEditor({ space, onClose, onSave, enabled }: {
