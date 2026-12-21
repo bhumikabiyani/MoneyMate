@@ -1,0 +1,83 @@
+{
+  "hosting": {
+    "target": "invite",
+    "public": "hosting/invite",
+    "ignore": [
+      "**/node_modules/**"
+    ],
+    "redirects": [
+      {
+        "source": "/",
+        "destination": "https://play.google.com/store/apps/details?id=com.moneymate.app",
+        "type": 302
+      }
+    ],
+    "headers": [
+      {
+        "source": "/.well-known/assetlinks.json",
+        "headers": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Cache-Control",
+            "value": "public, max-age=300"
+          }
+        ]
+      },
+      {
+        "source": "/invite.html",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-store"
+          },
+          {
+            "key": "Referrer-Policy",
+            "value": "no-referrer"
+          },
+          {
+            "key": "X-Robots-Tag",
+            "value": "noindex"
+          },
+          {
+            "key": "Content-Security-Policy",
+            "value": "default-src 'none'; script-src 'sha256-mIMnkD0G6IM6xbsTfH4mVWMS461uDy+PBMwPsE8zo0s='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+          }
+        ]
+      },
+      {
+        "source": "/invite{,/**}",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-store"
+          },
+          {
+            "key": "Referrer-Policy",
+            "value": "no-referrer"
+          },
+          {
+            "key": "X-Robots-Tag",
+            "value": "noindex"
+          },
+          {
+            "key": "Content-Security-Policy",
+            "value": "default-src 'none'; script-src 'sha256-mIMnkD0G6IM6xbsTfH4mVWMS461uDy+PBMwPsE8zo0s='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+          }
+        ]
+      }
+    ],
+    "rewrites": [
+      {
+        "source": "/invite",
+        "destination": "/invite.html"
+      },
+      {
+        "source": "/invite/**",
+        "destination": "/invite.html"
+      }
+    ]
+  }
+}

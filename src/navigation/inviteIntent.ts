@@ -1,4 +1,4 @@
-import { sameInvite, type InviteCredential } from '../services/invitations';
+import { sameInvite, validInviteToken, type InviteCredential } from '../services/invitations';
 import { parseDeepLink } from './deepLinks';
 
 export type PendingInviteIntent = { id: number; accountId: string | null; credential: InviteCredential };
@@ -44,6 +44,11 @@ export function createInviteIntent() {
       if (expectedRevision !== undefined && expectedRevision !== revision) return;
       const link = parseDeepLink(url);
       if (link?.type === 'invite') queue({ token: link.token });
+    },
+    /** A token recovered after install. Ignored once a link arrived after `expectedRevision`. */
+    receiveToken(token: string | null, expectedRevision?: number) {
+      if (expectedRevision !== undefined && expectedRevision !== revision) return;
+      if (token && validInviteToken(token)) queue({ token });
     },
     initialRevision: () => revision,
     dismiss(id: number) {

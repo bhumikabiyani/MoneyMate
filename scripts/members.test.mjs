@@ -8,7 +8,8 @@ import { memberName, memberPermissions } from '../src/services/memberPermissions
 import { createSpaceFixture } from '../src/services/spaceFixtures.ts';
 import { createRemoteMembers } from '../src/services/remoteMembers.ts';
 import { invitationShareStatus, sharePendingInvitation } from '../src/services/invitationSharing.ts';
-import { normalizeInviteHost, tokenFromHttpsInvite } from '../src/navigation/inviteLinks.ts';
+import { normalizeInviteHost, tokenFromHttpsInvite, tokenFromInstallReferrer } from '../src/navigation/inviteLinks.ts';
+import { INSTALL_REFERRER_KEY, recoverInstallInvite } from '../src/services/installReferrer.ts';
 import { accessReaction, accessSignature, checkSpaceAccess, watchesAccess, watchSpaceAccess, ACCESS_CHECK_MS } from '../src/services/accessWatch.ts';
 import { SpaceAccessError } from '../src/services/spaces.ts';
 
@@ -469,19 +470,28 @@ describe('hosted adapter wire contract', () => {
 
 describe('https invitation links (#44)', () => {
   const host = 'invite.example.com';
-  const httpsLink = `https://${host}/invite#${token}`;
+  const httpsLink = `https://${host}/invite/${token}`;
+  const earlierLink = `https://${host}/invite#${token}`;
 
   test('an https link on the configured host opens the same invitation as the app link', () => {
     assert.deepEqual(parseDeepLink(httpsLink, host), { type: 'invite', token });
-    assert.deepEqual(parseDeepLink(`https://INVITE.example.com/invite/#${token}`, host), { type: 'invite', token });
+    assert.deepEqual(parseDeepLink(`${httpsLink}/`, host), { type: 'invite', token });
+    assert.deepEqual(parseDeepLink(`https://INVITE.example.com/invite/${token}`, host), { type: 'invite', token });
     assert.deepEqual(parseDeepLink(link, host), parseDeepLink(httpsLink, host));
   });
 
-  test('other hosts, plain http, tokens in the path or query and malformed tokens are ignored', () => {
+  test('links shared before the path form still open', () => {
+    assert.deepEqual(parseDeepLink(earlierLink, host), { type: 'invite', token });
+    assert.deepEqual(parseDeepLink(`https://INVITE.example.com/invite/#${token}`, host), { type: 'invite', token });
+  });
+
+  test('other hosts, plain http, tokens in the query and malformed tokens are ignored', () => {
     for (const url of [
-      `https://evil.example.com/invite#${token}`, `http://${host}/invite#${token}`, `https://${host}/invite/${token}`,
-      `https://${host}/invite?t=${token}`, `https://${host}/invite#${token}x`, `https://${host}/invite#short`,
-      `https://user@${host}/invite#${token}`, `https://${host}:8443/invite#${token}`, `https://${host}/invites#${token}`,
+      `https://evil.example.com/invite/${token}`, `http://${host}/invite/${token}`, `https://${host}/invite/${token}/x`,
+      `https://${host}/invite?t=${token}`, `https://${host}/invite/${token}x`, `https://${host}/invite/short`,
+      `https://${host}/invite/${token}?x=1`, `https://${host}/invite/${token}#${token}`,
+      `https://user@${host}/invite/${token}`, `https://${host}:8443/invite/${token}`, `https://${host}/invites/${token}`,
+      `https://evil.example.com/invite#${token}`, `https://${host}/invite#${token}x`, `https://${host}/invite#short`,
     ]) assert.equal(parseDeepLink(url, host), null, url);
     assert.equal(parseDeepLink(httpsLink, null), null, 'a build without an invite host ignores https links');
     assert.equal(tokenFromHttpsInvite(httpsLink, null), null);
@@ -497,8 +507,57 @@ describe('https invitation links (#44)', () => {
         share: async (message) => { messages.push(message); } }, inviteHost);
       return messages[0];
     };
-    assert.equal(await share(host), `Join my MoneyMate space:\n${httpsLink}\nInvitation code: JUNN-2345`);
-    assert.equal(await share(null), `Join my MoneyMate space:\n${link}\nInvitation code: JUNN-2345`);
+    assert.equal(await share(host), `Join my MoneyMate space!\n\n${httpsLink}\n\nInvitation code: JUNN-2345`);
+    assert.equal(await share(null), `Join my MoneyMate space!\n\n${link}\n\nInvitation code: JUNN-2345`);
+  });
+
+  test('the install referrer gives back the token from the Play redirect, and nothing else', () => {
+    assert.equal(tokenFromInstallReferrer(`invite=${token}`), token);
+    assert.equal(tokenFromInstallReferrer(`utm_source=x&invite=${token}&utm_medium=y`), token);
+    assert.equal(tokenFromInstallReferrer(`invite%3D${token}`), token);
+    for (const value of [null, undefined, '', 'utm_source=google-play&utm_medium=organic', `invite=${token}x`, 'invite=short',
+      `invitation=${token}`, `invite=${token}`.padStart(2100, 'x'), '%E0%A4%A']) assert.equal(tokenFromInstallReferrer(value), null, String(value));
+  });
+
+  test('an install from an invitation opens it once, and a link that opened the app wins', async () => {
+    const stored = new Map();
+    const storage = { getItem: async (k) => stored.get(k) ?? null, setItem: async (k, v) => { stored.set(k, v); } };
+    let reads = 0;
+    const play = (referrer) => ({ platform: 'android', storage, read: async () => { reads++; return referrer; } });
+
+    assert.equal(await recoverInstallInvite(play(`invite=${token}`)), token);
+    assert.equal(stored.get(INSTALL_REFERRER_KEY), '1', 'only a marker is kept, never the token');
+    assert.equal(await recoverInstallInvite(play(`invite=${token}`)), null, 'never twice');
+    assert.equal(reads, 1);
+
+    // Organic installs, other platforms and a failing read.
+    stored.clear();
+    assert.equal(await recoverInstallInvite(play('utm_source=google-play')), null);
+    assert.equal(await recoverInstallInvite({ ...play(`invite=${token}`), platform: 'ios' }), null);
+    stored.clear();
+    assert.equal(await recoverInstallInvite({ ...play(''), read: async () => { throw new Error('play services'); } }), null);
+    assert.equal(stored.has(INSTALL_REFERRER_KEY), false, 'a failed read is tried again next launch');
+    assert.equal(await recoverInstallInvite({ ...play(`invite=${token}`), storage: { ...storage, setItem: async () => { throw new Error('disk'); } } }),
+      null, 'unless it is remembered first, it is not used');
+
+    // Two callers at once read Play once.
+    stored.clear(); reads = 0;
+    const both = await Promise.all([recoverInstallInvite(play(`invite=${token}`)), recoverInstallInvite(play(`invite=${token}`))]);
+    assert.deepEqual(both, [token, token]);
+    assert.equal(reads, 1);
+
+    // The intent: a recovered token queues the usual review, but not over a link.
+    const intent = createInviteIntent();
+    let revision = intent.initialRevision();
+    intent.receiveToken(token, revision);
+    assert.deepEqual(intent.snapshot().credential, { token });
+    const other = 'K'.repeat(43);
+    revision = intent.initialRevision();
+    intent.receiveUrl(appLink(`invite/${other}`));
+    intent.receiveToken(token, revision);
+    assert.deepEqual(intent.snapshot().credential, { token: other });
+    intent.receiveToken('bad', undefined);
+    assert.deepEqual(intent.snapshot().credential, { token: other });
   });
 
   test('the host setting must be a bare hostname', () => {
