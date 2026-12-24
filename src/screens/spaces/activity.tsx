@@ -3,7 +3,7 @@ import { View } from 'react-native';
 import { Check } from 'lucide-react-native';
 import { Modal } from '../../components/Modal';
 import { Icon } from '../../components/ui/Icon';
-import { Tile } from '../../components/ui/ListRow';
+import { CategoryTile, Tile } from '../../components/ui/ListRow';
 import { MoneyText } from '../../components/ui/MoneyText';
 import { PressableScale } from '../../components/ui/PressableScale';
 import { Text } from '../../components/ui/Text';
@@ -57,7 +57,9 @@ export function ActivityRow({ item, accountId, memberName, shared, share, catego
   return <PressableScale accessibilityRole="button" onPress={onPress} scaleTo={0.985}
     accessibilityLabel={[title, detail, mine ? `${mine.label}${mine.amount ? ` ${formatMoney(mine.amount)}` : ''}` : value].join(', ')}
     className="flex-row items-center py-2.5 min-h-[64px]">
-    <Tile tone={item.kind === 'settlement' ? 'primary' : 'raised'}>{item.kind === 'settlement' ? <Icon icon={Check} size={20} color="primary" strokeWidth={2} /> : category?.icon ?? '🏷️'}</Tile>
+    {item.kind === 'settlement'
+      ? <Tile tone="primary"><Icon icon={Check} size={20} color="primary" strokeWidth={2} /></Tile>
+      : <CategoryTile categoryId={item.row.category_id} icon={category?.icon} />}
     <View className="flex-1 mx-3">
       <Text variant="bodyStrong" numberOfLines={1}>{title}</Text>
       <Text variant="caption" tone="muted" numberOfLines={1} className="mt-0.5">{detail}</Text>

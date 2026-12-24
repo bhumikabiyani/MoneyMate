@@ -5,6 +5,7 @@ import Animated, {
   FadeIn, FadeInDown, FadeOut, interpolate, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withTiming,
 } from 'react-native-reanimated';
 import { Text } from './Text';
+import { haptics } from '../../services/haptics';
 import { useTheme } from '../../theme/ThemeProvider';
 import { motion, palettes } from '../../theme/tokens';
 
@@ -17,6 +18,7 @@ export function SavedToast({ message, bottom, onDone }: { message: string; botto
   const turn = useSharedValue(reduced ? 1 : 0);
   useEffect(() => {
     AccessibilityInfo.announceForAccessibility(message);
+    haptics.success();
     if (!reduced) turn.value = withDelay(220, withTiming(1, { duration: motion.progress }));
     const timer = setTimeout(onDone, SHOWN_FOR);
     return () => clearTimeout(timer);

@@ -11,6 +11,7 @@ installable APK (`eas build -p android --profile preview`).
 | Sync with your Supabase database | `INTERNET` | Automatic | App cannot load or save data |
 | Expense alerts from space members (push) | `POST_NOTIFICATIONS` (Android 13+), `RECEIVE_BOOT_COMPLETED`, `VIBRATE` | Push permission is deferred to a later, in-context action. | No push alerts |
 | **Expense Inbox** (auto-capture of payments) | Notification access (`BIND_NOTIFICATION_LISTENER_SERVICE`) | Onboarding explains what MoneyMate reads. **Allow notification access** opens Android settings if an OS grant is needed. **Not now** continues setup. | Nothing is captured |
+| Haptic feedback (saves, chip and tab selection, Add button) | `VIBRATE` (already declared for push; `expo-haptics`) | Automatic | No vibration; nothing else changes |
 | CSV export from History | None (file is written to the app cache and shared through the system share sheet) | — | — |
 | Home-screen widget | None (widget host is the launcher) | — | See [Widget status](#widget-status) |
 

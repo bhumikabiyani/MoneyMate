@@ -11,6 +11,7 @@ import { Modal } from '../../components/Modal';
 import { NewCategory } from '../../components/NewCategory';
 import { Chip } from '../../components/ui/Chip';
 import { Icon } from '../../components/ui/Icon';
+import { PressableScale } from '../../components/ui/PressableScale';
 import { formatInr } from '../../components/ui/MoneyText';
 import { Segmented } from '../../components/ui/Segmented';
 import { Text } from '../../components/ui/Text';
@@ -53,7 +54,7 @@ export type ExpenseDraft = {
 };
 
 export function ExpenseForm({ disabled, writing, onClose, onSave, baseline, detected, personalOwner, categories, people, newCategory,
-  draft, onDraftChange }: FormProps & {
+  draft, onDraftChange, initialCategoryId, onChangeSpace }: FormProps & {
   onSave(fields: ExpenseFields): Promise<void>; baseline?: EditableExpense; personalOwner?: string;
   detected?: { title: string; amount: number; date: Date; spaceName: string };
   categories: SpaceCategory[]; people: Person[];
@@ -65,11 +66,15 @@ export function ExpenseForm({ disabled, writing, onClose, onSave, baseline, dete
    * old one stopped instead of blank.
    */
   draft?: ExpenseDraft; onDraftChange?(draft: ExpenseDraft): void;
+  /** A new expense starts on this category (the last one used in the space) instead of the first. */
+  initialCategoryId?: string;
+  /** Shown as "Change" next to the space name: closes this form and asks for another space. */
+  onChangeSpace?(): void;
 }) {
   const [title, setTitle] = useState(draft?.title ?? baseline?.title ?? detected?.title ?? '');
   const [amount, setAmount] = useState(draft?.amount ?? baseline?.amount.toFixed(2) ?? detected?.amount.toString() ?? '');
   const [amountTouched, setAmountTouched] = useState(draft?.amountTouched ?? false);
-  const [categoryId, setCategory] = useState(draft?.categoryId ?? baseline?.category_id ?? categories[0]?.id ?? '');
+  const [categoryId, setCategory] = useState(draft?.categoryId ?? baseline?.category_id ?? initialCategoryId ?? categories[0]?.id ?? '');
   const [payer, setPayer] = useState(draft?.payer ?? baseline?.paid_by ?? people[0]?.id ?? '');
   const [date, setDate] = useState(draft?.date ?? (baseline ? new Date(baseline.date) : detected?.date ?? new Date()));
   const [notes, setNotes] = useState(draft?.notes ?? baseline?.notes ?? '');
@@ -121,7 +126,13 @@ export function ExpenseForm({ disabled, writing, onClose, onSave, baseline, dete
   return <Modal visible onClose={onClose} title={baseline ? 'Edit Expense' : detected ? 'Review Detected Expense' : 'Add Expense'}
     footer={addingCategory ? undefined : <Button title={detected ? 'Confirm Expense' : 'Save Expense'} size="lg" loading={writing}
       disabled={disabled || created !== null || !!paymentError || hasInvalidShare || !!totalError} onPress={() => void save()} />}>
-    {(detected || newCategory) && <Text variant="label" tone="muted" className="mb-3">In {detected?.spaceName ?? newCategory?.spaceName}</Text>}
+    {(detected || newCategory) && <View className="flex-row items-center mb-3">
+      <Text variant="label" tone="muted">In {detected?.spaceName ?? newCategory?.spaceName}</Text>
+      {onChangeSpace && !baseline && !detected && <PressableScale accessibilityRole="button" accessibilityLabel="Change space"
+        disabled={writing} onPress={onChangeSpace} hitSlop={12} className="ml-2">
+        <Text variant="label" weight="bold" tone="primary">Change</Text>
+      </PressableScale>}
+    </View>}
     <AmountInput label="Amount" value={amount} error={amountTouched || amount !== '' ? paymentError : undefined}
       onChangeText={(value) => { setAmountTouched(true); setAmount(value); }} />
     <Input label="Title" placeholder="What was it for?" value={title} maxLength={80} onChangeText={setTitle} />

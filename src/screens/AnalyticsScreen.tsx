@@ -8,7 +8,9 @@ import { Modal } from '../components/Modal';
 import { Chip } from '../components/ui/Chip';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Icon } from '../components/ui/Icon';
-import { Tile } from '../components/ui/ListRow';
+import { CategoryTile } from '../components/ui/ListRow';
+import { useTheme } from '../theme/ThemeProvider';
+import { categoryTint } from '../theme/categoryTints';
 import { MoneyText } from '../components/ui/MoneyText';
 import { ProgressBar } from '../components/ui/Progress';
 import { Text } from '../components/ui/Text';
@@ -26,6 +28,7 @@ const shortDay = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'shor
 
 /** Where the money went in a period, biggest category first. */
 export const AnalyticsScreen: React.FC = () => {
+  const { scheme } = useTheme();
   const { index, scope, reads, financialRevision } = useSpaces();
   const [filterType, setFilterType] = useState<AnalyticsFilterType>('this_month');
   const [customStart, setCustomStart] = useState(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
@@ -80,14 +83,14 @@ export const AnalyticsScreen: React.FC = () => {
               {categories.map((category, position) => <View key={category.id} accessible
                 accessibilityLabel={`${category.name}, ${formatMoney(category.amount)}, ${category.percentage}% of spending`}
                 className={`flex-row items-center py-3 ${position ? 'border-t border-line' : ''}`}>
-                <Tile size={40}>{category.icon}</Tile>
+                <CategoryTile size={40} categoryId={category.id} icon={category.icon} />
                 <View className="flex-1 ml-3">
                   <View className="flex-row items-baseline mb-1.5">
                     <Text variant="bodyStrong" numberOfLines={1} className="flex-1 mr-3">{category.name}</Text>
                     <Text variant="bodyStrong" weight="extrabold" numeric>{formatMoney(category.amount)}</Text>
                     <Text variant="caption" tone="muted" numeric className="w-11 text-right">{Math.round(category.percentage) || '<1'}%</Text>
                   </View>
-                  <ProgressBar value={category.percentage / 100} />
+                  <ProgressBar value={category.percentage / 100} fill={categoryTint(category.id, scheme).fg} />
                 </View>
               </View>)}
             </View>
