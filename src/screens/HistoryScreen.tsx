@@ -18,6 +18,8 @@ import { buildSpaceHistoryCsv, emptyHistoryFilters, spaceHistory, type SpaceHist
 import { SpaceLoadContent, SpaceSwitcher } from './spaces/SpaceControls';
 import { ActivityRow, DayHeader, TransactionSheet } from './spaces/activity';
 import { dayTotals } from '../services/dayTotals';
+import Animated from 'react-native-reanimated';
+import { useStaggerIn } from '../components/ui/stagger';
 import { useSpaces } from './spaces/SpaceWorkspace';
 import { useHistoryPages, useSpaceRead } from './spaces/useSpaceRead';
 import type { ScreenReads } from '../services/screenData';
@@ -62,6 +64,8 @@ export function HistoryScreen() {
   const fixtureRows = useMemo(() => !reads && index ? spaceHistory(index, scope, applied) : [], [reads, index, scope, applied]);
   const rows = reads ? pager.rows ?? request.held?.rows ?? [] : fixtureRows;
   // Each day's expenses as listed (rows show full amounts here; settlements left out).
+  // Rows rise in when the list first shows, or for another space or search; never while scrolling or paging.
+  const enterRow = useStaggerIn(rows.length ? JSON.stringify([scope, applied]) : null);
   const totals = useMemo(() => dayTotals(rows, (item) => item.row.amount, reads ? pager.hasMore : false), [rows, reads, pager.hasMore]);
   const memberName = (id: string) => {
     const profile = index?.profiles.get(id);
@@ -148,12 +152,12 @@ export function HistoryScreen() {
           onRefresh={() => void refresh({ force: true, refreshing: true })} />}
         renderItem={({ item, index: position }) => {
           const space = index?.spaces.get(item.row.space_id);
-          return <View>
+          return <Animated.View entering={enterRow(position)}>
             <DayHeader date={item.row.date} previous={rows[position - 1]?.row.date} totals={totals} />
             <ActivityRow item={item} accountId={accountId} memberName={memberName} shared={space?.type === 'shared'} share={null}
               category={item.kind === 'expense' ? index?.categories.get(item.row.category_id) : undefined}
               spaceName={scope === null ? space?.name : undefined} onPress={() => setOpened(item)} />
-          </View>;
+          </Animated.View>;
         }}
         ListEmptyComponent={hasFilters
           ? <EmptyState icon={<Icon icon={SearchX} size={28} color="primary" />} title="No matches" hint="Try a different search or fewer filters."

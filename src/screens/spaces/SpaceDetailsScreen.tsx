@@ -27,6 +27,7 @@ import { useAddFlow } from './addFlow';
 import { startingCategory } from '../../services/addPreferences';
 import Animated, { FadeIn, FadeOut, LinearTransition, useReducedMotion } from 'react-native-reanimated';
 import { motion } from '../../theme/tokens';
+import { useStaggerIn } from '../../components/ui/stagger';
 import { haptics } from '../../services/haptics';
 import { MembersScreen } from '../members/MembersScreen';
 import { LeaveSpaceButton } from '../members/LeaveSpaceButton';
@@ -116,6 +117,8 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
   // What's already listed here, newest first: quick amounts and title → category suggestions in Add expense.
   const recentExpenses = useMemo(() => history.flatMap((item) => item.kind === 'expense'
     ? [{ title: item.row.title, amount: item.row.amount, category_id: item.row.category_id }] : []), [history]);
+  // Rows rise in when this space's activity first shows; never while scrolling or paging.
+  const enterRow = useStaggerIn(history.length ? spaceId : null);
   // Each day's spending here: your share in a shared space, the full amount in a personal one.
   const sharedSpace = space?.type === 'shared';
   const dayTotalsShown = useMemo(() => dayTotals(history, (item) => sharedSpace ? myShares.get(item.row.id) ?? null : item.row.amount,
@@ -290,7 +293,7 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
           </View>}
         </>}
         renderItem={({ item, index: position }) => {
-          return <View>
+          return <Animated.View entering={enterRow(position)}>
             <DayHeader date={item.row.date} previous={history[position - 1]?.row.date} totals={dayTotalsShown}
               totalLabel={shared ? 'your share' : undefined} />
             <SwipeRow background={colors.canvas} disabled={!enabled}
@@ -303,7 +306,7 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
               <ActivityRow item={item} accountId={accountId} memberName={memberName} shared={shared} share={shared ? myShares.get(item.row.id) ?? 0 : null}
                 category={item.kind === 'expense' ? categoryOf(item.row.category_id) : undefined} onPress={() => setOpened(item)} />
             </SwipeRow>
-          </View>;
+          </Animated.View>;
         }}
         ListEmptyComponent={tab === 'activity' ? <EmptyState icon={<Icon icon={ReceiptText} size={28} color="primary" />} title="Nothing here yet"
           hint={hasWriteAccess ? 'Add the first expense and it shows up here.' : undefined} /> : null}

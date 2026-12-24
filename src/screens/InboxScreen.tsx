@@ -15,6 +15,8 @@ import { Icon } from '../components/ui/Icon';
 import { Tile } from '../components/ui/ListRow';
 import { SwipeRow } from '../components/ui/SwipeRow';
 import { Skeleton } from '../components/ui/Skeleton';
+import Animated from 'react-native-reanimated';
+import { staggerEntering } from '../components/ui/stagger';
 import { formatInr } from '../components/ui/MoneyText';
 import { PressableScale } from '../components/ui/PressableScale';
 import { Text } from '../components/ui/Text';
@@ -251,10 +253,10 @@ export function InboxScreen({ submissions, onCount, open, onOpened }: {
       </View>}
       {loading ? <View className="-mx-5"><Skeleton kind="list" /></View> : !items.length && !syncFailed
         ? <EmptyState icon={<Icon icon={InboxIcon} size={28} color="primary" />} title="All caught up" hint="Payments we spot will wait here for you to add or ignore." />
-        : items.map((item) => {
+        : items.map((item, position) => {
           const destination = item.submission?.spaceId;
           const amount = formatInr(item.amount);
-          return <View key={item.id} className="mb-3"><SwipeRow background={colors.surface} radius={20} disabled={writing}
+          return <Animated.View key={item.id} entering={staggerEntering(position)} style={{ marginBottom: 12 }}><SwipeRow background={colors.surface} radius={20} disabled={writing}
             actions={destination ? [] : [{ label: 'Ignore', icon: EyeOff, tone: 'owe', onPress: () => ignore(item) }]}>
           <View className="rounded-card bg-surface border border-line p-4">
             <PressableScale accessibilityRole="button" accessibilityLabel={`${item.payee}, ${amount}, ${item.source}, ${relativeTime(item.whenMs)}. Show the original message`}
@@ -279,7 +281,7 @@ export function InboxScreen({ submissions, onCount, open, onOpened }: {
               </>}
             </View>
           </View>
-          </SwipeRow></View>;
+          </SwipeRow></Animated.View>;
         })}
       {dismissible.length > 1 && <Button title="Ignore all" variant="ghost" size="sm" className="self-center" disabled={writing} onPress={() => Alert.alert(
         'Ignore unsubmitted payments?', `${dismissible.length} payments will be dismissed.`, [

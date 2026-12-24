@@ -3,6 +3,7 @@ import { View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import Animated, { useAnimatedProps, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { Text } from './Text';
+import { useCountUp } from './MoneyText';
 import { useTheme } from '../../theme/ThemeProvider';
 import { motion } from '../../theme/tokens';
 
@@ -42,6 +43,8 @@ export function ProgressRing({ value, label, color = 'primary' }: { value: numbe
   const first = clamp(value);
   const over = clamp(value - 1);
   const grow = useSharedValue(reduced ? 1 : 0);
+  // The figure counts up with the lap (the accessibility label always has the final one).
+  const percent = useCountUp(value * 100);
   useEffect(() => {
     grow.value = reduced ? 1 : withTiming(1, { duration: motion.progress });
   }, [value, reduced, grow]);
@@ -61,6 +64,6 @@ export function ProgressRing({ value, label, color = 'primary' }: { value: numbe
           strokeDasharray={`${length} ${length}`} animatedProps={secondLap} />
       </>}
     </Svg>
-    <Text variant="label" weight="extrabold" numeric tone={over > 0 ? 'owe' : 'ink'}>{Math.round(value * 100)}%</Text>
+    <Text variant="label" weight="extrabold" numeric tone={over > 0 ? 'owe' : 'ink'}>{Math.round(percent)}%</Text>
   </View>;
 }
