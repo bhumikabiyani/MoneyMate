@@ -13,6 +13,8 @@ import { useTheme } from '../theme/ThemeProvider';
 import { categoryTint } from '../theme/categoryTints';
 import { MoneyText } from '../components/ui/MoneyText';
 import { ProgressBar } from '../components/ui/Progress';
+import { TrendChart } from '../components/ui/TrendChart';
+import { buildTrend } from '../services/trend';
 import { Text } from '../components/ui/Text';
 import { getAnalyticsRanges, type AnalyticsFilterType } from '../services/dateRanges';
 import type { ScreenReads } from '../services/screenData';
@@ -50,6 +52,10 @@ export const AnalyticsScreen: React.FC = () => {
   const total = summary?.totalSpend ?? 0;
   const previous = summary?.prevMonthSpend ?? 0;
   const categories = summary?.chartData ?? [];
+  const daily = summary && 'daily' in summary ? summary.daily : undefined;
+  const prevDaily = summary && 'prevDaily' in summary ? summary.prevDaily : undefined;
+  const trend = useMemo(() => daily ? buildTrend(daily, prevDaily ?? [], range.start, new Date()) : null,
+    [daily, prevDaily, range.start]);
   const custom = filterType === 'custom';
   const customLabel = `${shortDay.format(customStart)} – ${shortDay.format(customEnd)}`;
   const previousMonth = monthName.format(prevRange.start);
@@ -78,6 +84,10 @@ export const AnalyticsScreen: React.FC = () => {
               <MoneyText amount={total} variant="amount" tone="hero" numberOfLines={1} />
               <Text variant="label" tone="heroMuted" className="mt-1">{comparison}</Text>
             </View>
+            {trend && <View className="rounded-card bg-surface border border-line p-4 mb-4">
+              <TrendChart trend={trend} start={range.start} end={range.end} previousStart={prevRange.start}
+                previousName={custom ? 'Previous period' : previousMonth} />
+            </View>}
             <Text variant="overline" tone="muted" className="mb-2">By category</Text>
             <View className="rounded-card bg-surface border border-line px-4 py-1">
               {categories.map((category, position) => <View key={category.id} accessible

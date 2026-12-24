@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, RefreshControl, ScrollView, View } from 'react-native';
-import { BellRing, Inbox as InboxIcon, ReceiptText } from 'lucide-react-native';
+import { BellRing, EyeOff, Inbox as InboxIcon, ReceiptText } from 'lucide-react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { InboxService, type PendingInboxItem } from '../services/inbox';
 import { inboxConsent } from '../services/inboxConsent';
@@ -13,6 +13,7 @@ import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Icon } from '../components/ui/Icon';
 import { Tile } from '../components/ui/ListRow';
+import { SwipeRow } from '../components/ui/SwipeRow';
 import { formatInr } from '../components/ui/MoneyText';
 import { PressableScale } from '../components/ui/PressableScale';
 import { Text } from '../components/ui/Text';
@@ -252,7 +253,9 @@ export function InboxScreen({ submissions, onCount, open, onOpened }: {
         : items.map((item) => {
           const destination = item.submission?.spaceId;
           const amount = formatInr(item.amount);
-          return <View key={item.id} className="rounded-card bg-surface border border-line p-4 mb-3">
+          return <View key={item.id} className="mb-3"><SwipeRow background={colors.surface} radius={20} disabled={writing}
+            actions={destination ? [] : [{ label: 'Ignore', icon: EyeOff, tone: 'owe', onPress: () => ignore(item) }]}>
+          <View className="rounded-card bg-surface border border-line p-4">
             <PressableScale accessibilityRole="button" accessibilityLabel={`${item.payee}, ${amount}, ${item.source}, ${relativeTime(item.whenMs)}. Show the original message`}
               scaleTo={0.985} onPress={() => { if (isCurrentAccount()) setOriginal(item); }} className="flex-row items-center">
               <Tile><Icon icon={ReceiptText} size={20} /></Tile>
@@ -274,7 +277,8 @@ export function InboxScreen({ submissions, onCount, open, onOpened }: {
                 <Button title={`Add ${amount}`} accessibilityLabel={`Add ${item.payee}, ${amount}`} className="flex-[2]" disabled={writing} onPress={() => startReview(item)} />
               </>}
             </View>
-          </View>;
+          </View>
+          </SwipeRow></View>;
         })}
       {dismissible.length > 1 && <Button title="Ignore all" variant="ghost" size="sm" className="self-center" disabled={writing} onPress={() => Alert.alert(
         'Ignore unsubmitted payments?', `${dismissible.length} payments will be dismissed.`, [

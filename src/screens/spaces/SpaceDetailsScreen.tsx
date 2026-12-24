@@ -12,6 +12,7 @@ import { CategoryTile, ListRow, Tile } from '../../components/ui/ListRow';
 import { MoneyText } from '../../components/ui/MoneyText';
 import { PressableScale } from '../../components/ui/PressableScale';
 import { SavedToast } from '../../components/ui/SavedToast';
+import { SwipeRow } from '../../components/ui/SwipeRow';
 import { Segmented } from '../../components/ui/Segmented';
 import { Text } from '../../components/ui/Text';
 import { useTheme } from '../../theme/ThemeProvider';
@@ -279,8 +280,16 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
         renderItem={({ item, index: position }) => {
           return <View>
             <DayHeader date={item.row.date} previous={history[position - 1]?.row.date} />
-            <ActivityRow item={item} accountId={accountId} memberName={memberName} shared={shared} share={shared ? myShares.get(item.row.id) ?? 0 : null}
-              category={item.kind === 'expense' ? categoryOf(item.row.category_id) : undefined} onPress={() => setOpened(item)} />
+            <SwipeRow background={colors.canvas} disabled={!enabled}
+              actions={hasWriteAccess && canManageEntry(item.row.created_by) ? [
+                ...(item.kind === 'expense' && pending && !pending.includes('edit')
+                  ? [{ label: 'Edit', icon: Pencil, tone: 'primary' as const, onPress: () => openEdit(item.row.id) }] : []),
+                { label: 'Delete', icon: Trash2, tone: 'owe' as const, onPress: () => item.kind === 'expense'
+                  ? confirmDelete('expenses', item.row.id, 'this expense') : confirmDelete('settlements', item.row.id, 'this settlement') },
+              ] : []}>
+              <ActivityRow item={item} accountId={accountId} memberName={memberName} shared={shared} share={shared ? myShares.get(item.row.id) ?? 0 : null}
+                category={item.kind === 'expense' ? categoryOf(item.row.category_id) : undefined} onPress={() => setOpened(item)} />
+            </SwipeRow>
           </View>;
         }}
         ListEmptyComponent={tab === 'activity' ? <EmptyState icon={<Icon icon={ReceiptText} size={28} color="primary" />} title="Nothing here yet"
