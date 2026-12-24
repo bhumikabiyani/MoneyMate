@@ -4,6 +4,7 @@ import { Check } from 'lucide-react-native';
 import { Modal } from '../../components/Modal';
 import { Icon } from '../../components/ui/Icon';
 import { CategoryTile, Tile } from '../../components/ui/ListRow';
+import { hasGlyph } from '../../components/ui/CategoryGlyph';
 import { MoneyText } from '../../components/ui/MoneyText';
 import { PressableScale } from '../../components/ui/PressableScale';
 import { Text } from '../../components/ui/Text';
@@ -22,7 +23,9 @@ export function formatDay(value: string): string {
   return (date.getFullYear() === now.getFullYear() ? dayFormat : dayFormatWithYear).format(date);
 }
 
-const categoryLabel = (category?: { name: string; icon: string }) => category ? `${category.icon} ${category.name}` : 'Uncategorised';
+// Built-in categories show a glyph elsewhere; in plain text only a custom category's emoji adds anything.
+const categoryLabel = (category?: { id?: string; name: string; icon: string }) =>
+  category ? (category.id && hasGlyph(category.id) ? category.name : `${category.icon} ${category.name}`) : 'Uncategorised';
 
 /**
  * The date above the first entry of each day, with that day's total from

@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { Keyboard, ScrollView, View } from 'react-native';
 import { PiggyBank } from 'lucide-react-native';
 import { AmountInput } from '../components/AmountInput';
+import { AmountKeypad } from '../components/AmountKeypad';
 import { Button } from '../components/Button';
 import { CategorySelector } from '../components/CategorySelector';
 import { DatePicker } from '../components/DatePicker';
@@ -42,6 +43,7 @@ export function SavedInsteadScreen({ addShortcut, onShortcut }: { addShortcut?: 
   const [modalVisible, setModalVisible] = useState(false);
   const [avoidedItem, setAvoidedItem] = useState('');
   const [savedAmount, setSavedAmount] = useState('');
+  const [keys, setKeys] = useState(true);
   const [selectedCatId, setSelectedCatId] = useState('');
   const [savedDate, setSavedDate] = useState(new Date());
   const [note, setNote] = useState('');
@@ -59,6 +61,7 @@ export function SavedInsteadScreen({ addShortcut, onShortcut }: { addShortcut?: 
     setSavedAmount('');
     setAmountTouched(false);
     setNote('');
+    setKeys(true); // a new saving starts on the number keys
     setModalVisible(true);
   }, [initialCategory]);
 
@@ -114,8 +117,11 @@ export function SavedInsteadScreen({ addShortcut, onShortcut }: { addShortcut?: 
     <Modal visible={modalVisible} onClose={() => setModalVisible(false)} title="Skipped a purchase"
       footer={<Button title="Log Savings" size="lg" disabled={!canSave || !!savingError} loading={writing} onPress={handleSave} />}>
       <AmountInput value={savedAmount} onChangeText={(value) => { setAmountTouched(true); setSavedAmount(value); }} label="Amount Saved"
+        showSoftInputOnFocus={false} onFocus={() => { Keyboard.dismiss(); setKeys(true); }}
         error={amountTouched ? savingError : undefined} />
-      <Input label="What did you avoid buying?" value={avoidedItem} onChangeText={setAvoidedItem} maxLength={80} placeholder="e.g. Shoes, fancy coffee" />
+      {keys && <AmountKeypad value={savedAmount} onChange={(value) => { setAmountTouched(true); setSavedAmount(value); }} />}
+      <Input label="What did you avoid buying?" value={avoidedItem} onChangeText={setAvoidedItem} maxLength={80} placeholder="e.g. Shoes, fancy coffee"
+        onFocus={() => setKeys(false)} />
       <CategorySelector label="Category" categories={choices} selectedId={selectedCatId} onSelect={setSelectedCatId} />
       <DatePicker label="Date" value={savedDate} onChange={setSavedDate} />
       <Input label="Note" value={note} onChangeText={setNote} placeholder="Optional, e.g. I already have a pair" />

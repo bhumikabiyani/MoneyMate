@@ -4,6 +4,7 @@ import { PressableScale } from './PressableScale';
 import { Text } from './Text';
 import { useTheme } from '../../theme/ThemeProvider';
 import { categoryTint } from '../../theme/categoryTints';
+import { CategoryGlyph } from './CategoryGlyph';
 
 /** One row of a grouped list: a leading tile, a title and subtitle, and trailing content. */
 export function ListRow({ leading, title, subtitle, trailing, onPress, accessibilityLabel, divider = false }: {
@@ -38,8 +39,10 @@ export function Tile({ children, tone = 'raised', size = 44, background }: {
   </View>;
 }
 
-/** A category's icon on its own tint (theme/categoryTints.ts), the same on every screen. */
+/** A category's mark on its own tint (theme/categoryTints.ts), the same on every screen. */
 export function CategoryTile({ categoryId, icon, size = 44 }: { categoryId?: string | null; icon?: string | null; size?: number }) {
   const { scheme } = useTheme();
-  return <Tile size={size} background={categoryTint(categoryId, scheme).bg}>{icon || '🏷️'}</Tile>;
+  return <Tile size={size} background={categoryTint(categoryId, scheme).bg}>
+    <CategoryGlyph categoryId={categoryId} icon={icon} size={Math.round(size * 0.48)} />
+  </Tile>;
 }

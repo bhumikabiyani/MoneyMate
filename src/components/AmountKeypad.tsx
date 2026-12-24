@@ -17,10 +17,11 @@ const keyLabel = (key: KeypadKey) => (key === '.' ? 'Decimal point' : key === 'b
  * and they can't produce an amount the form would refuse. Quick chips above set
  * the whole amount; holding Delete clears it. A light tick on every key.
  */
-export function AmountKeypad({ value, onChange, recentAmounts = [] }: {
+export function AmountKeypad({ value, onChange, recentAmounts = [], amounts }: {
   value: string; onChange(value: string): void; /** Amounts listed in this space, newest first. */ recentAmounts?: readonly number[];
+  /** The standard chips (₹100–₹1,000 by default); an empty list shows none. */ amounts?: readonly number[];
 }) {
-  const chips = quickAmounts(recentAmounts);
+  const chips = quickAmounts(recentAmounts, 5, amounts);
   const press = (key: KeypadKey) => {
     const next = pressKey(value, key);
     if (next !== value) {
@@ -29,13 +30,13 @@ export function AmountKeypad({ value, onChange, recentAmounts = [] }: {
     }
   };
   return <View className="mb-5">
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+    {chips.length > 0 && <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
       contentContainerStyle={{ gap: 8, paddingBottom: 12 }}>
       {chips.map(({ amount, recent }) => <Chip key={`${recent}-${amount}`} label={formatInr(amount, Number.isInteger(amount))}
         accessibilityLabel={`${recent ? 'Recent amount' : 'Amount'} ${formatInr(amount)}`}
         selected={value !== '' && Math.round(Number(value) * 100) === Math.round(amount * 100)}
         onPress={() => onChange(amountText(amount))} />)}
-    </ScrollView>
+    </ScrollView>}
     {rows.map((row) => <View key={row.join('')} className="flex-row gap-2 mb-2">
       {row.map((key) => <PressableScale key={key} accessibilityRole="button" accessibilityLabel={keyLabel(key)}
         accessibilityHint={key === 'back' ? 'Hold to clear' : undefined}

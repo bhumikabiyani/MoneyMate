@@ -220,6 +220,8 @@ export function SettlementForm({ disabled, writing, onClose, onSave, accountId, 
   // refreshes while the form is open (someone else settled), the server must still see
   // the balance this amount was based on and refuse it (#41).
   const [payerBalance, setPayerBalance] = useState(() => balanceOf(start.from));
+  // The amount starts filled in (the full balance); the number keys show once it is tapped.
+  const [settleKeys, setSettleKeys] = useState(false);
   const [date, setDate] = useState(new Date());
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
@@ -254,7 +256,9 @@ export function SettlementForm({ disabled, writing, onClose, onSave, accountId, 
       <View className="items-center w-24"><Avatar name={name(to)} emoji={avatarOf(to)} /><Text variant="label" weight="bold" numberOfLines={1} className="mt-1.5">{name(to)}</Text></View>
     </View>
     <AmountInput label="Amount" value={amount} error={amountEdited || amount !== '' ? paymentError : undefined}
+      showSoftInputOnFocus={false} onFocus={() => { Keyboard.dismiss(); setSettleKeys(true); }}
       onChangeText={(value) => { setAmountEdited(true); setAmount(value); }} />
+    {settleKeys && <AmountKeypad value={amount} amounts={[]} onChange={(value) => { setAmountEdited(true); setAmount(value); }} />}
     <View className="flex-row flex-wrap justify-center gap-2 mb-5">
       {full !== undefined && <Chip label={`Full balance ${formatInr(full)}`} selected={isFull}
         onPress={() => { setAmountEdited(false); setAmount(full.toFixed(2)); setPayerBalance(balanceOf(from)); }} />}

@@ -61,6 +61,11 @@ describe('quick amounts', () => {
     assert.deepEqual(quickAmounts([500]).map(({ amount }) => amount), [500, 100, 200, 1000]);
   });
 
+  test('other forms choose their own standard chips, or none', () => {
+    assert.deepEqual(quickAmounts([], 5, [1000, 2000, 5000, 10000]).map(({ amount }) => amount), [1000, 2000, 5000, 10000]);
+    assert.deepEqual(quickAmounts([], 5, []), []);
+  });
+
   test('with nothing recent, the standard chips', () => {
     assert.deepEqual(quickAmounts([]).map(({ amount }) => amount), [100, 200, 500, 1000]);
     assert.deepEqual(quickAmounts([0, -5]).map(({ recent }) => recent), [false, false, false, false]);
