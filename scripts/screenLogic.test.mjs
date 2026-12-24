@@ -814,8 +814,15 @@ describe('personal and shared spaces', () => {
     const data = await api.load(account);
     const index = indexSpaceData(data);
     assert.deepEqual([...spendByCategory(index, null, range)], [['food', 650], ['travel', 800]]);
-    const { balances, ...summary } = dashboardSummary(index, TODAY);
+    const { balances, recent, ...summary } = dashboardSummary(index, TODAY);
     assert.deepEqual(summary, { spend: 1450, owe: 350, owed: 800, saved: 180, personalSpend: 250 });
+    // Home's "Recent": this month's expenses, newest first, three at most.
+    assert.ok(recent.length > 0 && recent.length <= 3);
+    const ids = new Set(index.data.expenses.map((expense) => expense.id));
+    for (let i = 0; i < recent.length; i++) {
+      assert.ok(ids.has(recent[i].id), 'an expense, never a settlement');
+      if (i) assert.ok(new Date(recent[i - 1].date) >= new Date(recent[i].date), 'newest first');
+    }
     assert.equal(balances.get(house), -350);
     assert.equal(balances.has(personalId), false);
     assert.equal(analyticsSummary(index, personalId, range, previous, () => '#000').totalSpend, 250);

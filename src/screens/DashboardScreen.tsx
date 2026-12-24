@@ -6,7 +6,8 @@ import { Button } from '../components/Button';
 import { Card } from '../components/Card';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Icon } from '../components/ui/Icon';
-import { ListRow } from '../components/ui/ListRow';
+import { CategoryTile, ListRow } from '../components/ui/ListRow';
+import { formatDay } from './spaces/activity';
 import { MoneyText } from '../components/ui/MoneyText';
 import { PressableScale } from '../components/ui/PressableScale';
 import { ProgressBar } from '../components/ui/Progress';
@@ -26,9 +27,10 @@ import { useSpaces } from './spaces/SpaceWorkspace';
 import { useSpaceRead } from './spaces/useSpaceRead';
 
 /** Home: this month's spending, what you get back or owe, and your spaces. */
-export function DashboardScreen({ target, openSpace, openAccount, joinSpace, settleUp, logSaving }: {
+export function DashboardScreen({ target, openSpace, openAccount, joinSpace, settleUp, logSaving, openActivity }: {
   target?: { spaceId: string | null; shortcut?: 'add-expense' | 'saved' | 'inbox'; isCurrent(): boolean; dismiss(): void; opened(): void };
   openSpace(id: string, shortcut?: SpaceShortcut): void; openAccount(): void; joinSpace(): void; settleUp?: () => void; logSaving(): void;
+  /** "See all" under Recent: the Activity tab. */ openActivity?(): void;
 }) {
   const { accountId, adapter, index, canWrite, refresh, refreshing, mutate, reads, financialRevision, pending, isCurrentSnapshot, view } = useSpaces();
   const { colors, scheme } = useTheme();
@@ -149,6 +151,26 @@ export function DashboardScreen({ target, openSpace, openAccount, joinSpace, set
             <Icon icon={showArchived ? ChevronUp : ChevronDown} size={20} color="muted" />
           </PressableScale>
           {showArchived && <View className="rounded-card bg-surface border border-line overflow-hidden">{spaces.archived.map(row)}</View>}
+        </>}
+
+        {/* The newest expenses this month, from the figures already loaded for Home. */}
+        {!!summary?.recent?.length && <>
+          <View className="flex-row items-center justify-between mt-6 mb-2">
+            <Text variant="heading" accessibilityRole="header">Recent</Text>
+            {openActivity && <PressableScale accessibilityRole="button" accessibilityLabel="See all activity" hitSlop={8}
+              onPress={openActivity} className="min-h-[44px] justify-center">
+              <Text variant="label" weight="bold" tone="primary">See all</Text>
+            </PressableScale>}
+          </View>
+          <View className="rounded-card bg-surface border border-line overflow-hidden">
+            {summary.recent.map((expense, position) => <Animated.View key={expense.id} entering={staggerEntering(position)}>
+              <ListRow divider={position > 0} onPress={() => openSpace(expense.space_id)}
+                leading={<CategoryTile categoryId={expense.category_id} icon={index?.categories.get(expense.category_id)?.icon} />}
+                title={expense.title}
+                subtitle={[index?.spaces.get(expense.space_id)?.name, formatDay(expense.date)].filter(Boolean).join(' · ')}
+                trailing={<Text variant="bodyStrong" weight="extrabold" numeric>{formatMoney(expense.amount)}</Text>} />
+            </Animated.View>)}
+          </View>
         </>}
       </ScrollView>
     </SpaceLoadContent>

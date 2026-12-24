@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, RefreshControl, View } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
-import { ReceiptText, Search, SearchX, Share2, SlidersHorizontal } from 'lucide-react-native';
+import { Pencil, ReceiptText, Search, SearchX, Share2, SlidersHorizontal, Trash2 } from 'lucide-react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { Button } from '../components/Button';
@@ -19,6 +19,8 @@ import { SpaceLoadContent, SpaceSwitcher } from './spaces/SpaceControls';
 import { ActivityRow, DayHeader, TransactionSheet } from './spaces/activity';
 import { dayTotals } from '../services/dayTotals';
 import { CategoryGlyph } from '../components/ui/CategoryGlyph';
+import { SwipeRow } from '../components/ui/SwipeRow';
+import type { SpaceEntryAction } from '../navigation/types';
 import Animated from 'react-native-reanimated';
 import { useStaggerIn } from '../components/ui/stagger';
 import { useSpaces } from './spaces/SpaceWorkspace';
@@ -26,8 +28,17 @@ import { useHistoryPages, useSpaceRead } from './spaces/useSpaceRead';
 import type { ScreenReads } from '../services/screenData';
 import { SpaceAccessError } from '../services/spaces';
 
-export function HistoryScreen() {
+export function HistoryScreen({ openEntry }: {
+  /** Opens the entry's space and starts its edit or delete there, with that space's checks. */
+  openEntry?(spaceId: string, entry: SpaceEntryAction): void;
+} = {}) {
   const { accountId, index, scope, reads, canExport, isCurrentSnapshot, refresh, refreshing, invalidateAccess, financialRevision } = useSpaces();
+  // Who may change an entry: its author, or an owner or admin of its (active, not archived) space.
+  const canChange = (spaceId: string, createdBy: string | null | undefined) => {
+    const space = index?.spaces.get(spaceId);
+    const me = index?.members.get(spaceId)?.find((member) => member.user_id === accountId && member.status === 'active');
+    return !!space && !space.is_archived && !!me && !!createdBy && (createdBy === accountId || me.role === 'owner' || me.role === 'admin');
+  };
   const { colors } = useTheme();
   const [opened, setOpened] = useState<SpaceTransaction | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
@@ -155,9 +166,16 @@ export function HistoryScreen() {
           const space = index?.spaces.get(item.row.space_id);
           return <Animated.View entering={enterRow(position)}>
             <DayHeader date={item.row.date} previous={rows[position - 1]?.row.date} totals={totals} />
-            <ActivityRow item={item} accountId={accountId} memberName={memberName} shared={space?.type === 'shared'} share={null}
-              category={item.kind === 'expense' ? index?.categories.get(item.row.category_id) : undefined}
-              spaceName={scope === null ? space?.name : undefined} onPress={() => setOpened(item)} />
+            <SwipeRow background={colors.canvas} actions={openEntry && canChange(item.row.space_id, item.row.created_by) ? [
+              ...(item.kind === 'expense' ? [{ label: 'Edit', icon: Pencil, tone: 'primary' as const,
+                onPress: () => openEntry(item.row.space_id, { kind: 'expense', id: item.row.id, action: 'edit' }) }] : []),
+              { label: 'Delete', icon: Trash2, tone: 'owe' as const,
+                onPress: () => openEntry(item.row.space_id, { kind: item.kind, id: item.row.id, action: 'delete' }) },
+            ] : []}>
+              <ActivityRow item={item} accountId={accountId} memberName={memberName} shared={space?.type === 'shared'} share={null}
+                category={item.kind === 'expense' ? index?.categories.get(item.row.category_id) : undefined}
+                spaceName={scope === null ? space?.name : undefined} onPress={() => setOpened(item)} />
+            </SwipeRow>
           </Animated.View>;
         }}
         ListEmptyComponent={hasFilters

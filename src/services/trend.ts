@@ -50,3 +50,19 @@ export function dayAt(x: number, width: number, days: number): number {
   if (days <= 1 || width <= 0) return 0;
   return Math.min(days - 1, Math.max(0, Math.round((x / width) * (days - 1))));
 }
+
+/**
+ * Shade for each day of the spending calendar: 0 for a day with nothing spent,
+ * then 1–4 by quartile among the days that had spending, so one big day doesn't
+ * wash out the rest of the month.
+ */
+export function heatLevels(daily: readonly number[]): number[] {
+  const spent = daily.filter((amount) => amount > 0).sort((a, b) => a - b);
+  if (!spent.length) return daily.map(() => 0);
+  const at = (q: number) => spent[Math.min(spent.length - 1, Math.floor(q * (spent.length - 1)))];
+  const [t1, t2, t3] = [at(0.25), at(0.5), at(0.75)];
+  return daily.map((amount) => (amount <= 0 ? 0 : amount <= t1 ? 1 : amount <= t2 ? 2 : amount <= t3 ? 3 : 4));
+}
+
+/** Empty cells before the 1st in a Monday-first week grid. */
+export const leadingBlanks = (first: Date) => (first.getDay() + 6) % 7;

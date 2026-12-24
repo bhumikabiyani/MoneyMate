@@ -14,6 +14,7 @@ import { categoryTint } from '../theme/categoryTints';
 import { MoneyText } from '../components/ui/MoneyText';
 import { ProgressBar } from '../components/ui/Progress';
 import { TrendChart } from '../components/ui/TrendChart';
+import { SpendingCalendar } from '../components/ui/SpendingCalendar';
 import Animated from 'react-native-reanimated';
 import { staggerEntering } from '../components/ui/stagger';
 import { buildTrend } from '../services/trend';
@@ -89,6 +90,11 @@ export const AnalyticsScreen: React.FC = () => {
             {trend && <View className="rounded-card bg-surface border border-line p-4 mb-4">
               <TrendChart trend={trend} start={range.start} end={range.end} previousStart={prevRange.start}
                 previousName={custom ? 'Previous period' : previousMonth} />
+            </View>}
+            {/* A whole month (this or last): the same days as a calendar. */}
+            {daily && !custom && <View className="rounded-card bg-surface border border-line p-4 mb-4">
+              <Text variant="overline" tone="muted" className="mb-2">Spending calendar</Text>
+              <SpendingCalendar daily={daily} start={range.start} />
             </View>}
             <Text variant="overline" tone="muted" className="mb-2">By category</Text>
             <View className="rounded-card bg-surface border border-line px-4 py-1">

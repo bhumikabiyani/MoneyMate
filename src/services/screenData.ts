@@ -4,7 +4,7 @@ import { createReadDatabase, type HistoryCursor } from './db';
 import { monthRange, type DateRange } from './dateRanges';
 import { paise, rupees } from './money';
 import { computeGroupBalances } from './spaceBalances';
-import { analyticsSummary, indexSpaceData, spendByCategory, type SpaceHistoryFilters } from './spaceCalculations';
+import { analyticsSummary, indexSpaceData, recentExpenses, spendByCategory, type SpaceHistoryFilters } from './spaceCalculations';
 import type { Membership, SpaceProfile, SpaceSnapshot } from './spaces';
 
 type ReadDatabase = ReturnType<typeof createReadDatabase>;
@@ -108,7 +108,9 @@ export function createScreenReads(database: ReadDatabase) {
         const personal = spaces.find((space) => space.type === 'personal')?.id;
         const personalSpend = personal
           ? rupees([...spendByCategory(spendIndex, personal, range).values()].reduce((total, amount) => total + paise(amount), 0n)) : null;
-        return { spend: rupees(spend), saved: rupees(saved), owed: rupees(owed), owe: rupees(owe), balances, personalSpend };
+        // This month's expenses are already here for the totals: Home's "Recent" needs no extra request.
+        return { spend: rupees(spend), saved: rupees(saved), owed: rupees(owed), owe: rupees(owe), balances, personalSpend,
+          recent: recentExpenses(spendIndex.data.expenses) };
       });
     },
 

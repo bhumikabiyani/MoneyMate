@@ -39,6 +39,8 @@ export type InsightsView = 'spending' | 'budgets' | 'saved';
 
 /** A form to open as soon as a space has loaded. */
 export type SpaceShortcut = 'expense' | 'settlement';
+/** An entry to act on when a space opens: edit or delete it from the all-spaces Activity tab. */
+export type SpaceEntryAction = { kind: 'expense' | 'settlement'; id: string; action: 'edit' | 'delete' };
 
 /** Authenticated tabs. `Add` is an action in the tab bar; it never becomes the current screen. */
 export type SpacesTabParamList = {
@@ -52,6 +54,6 @@ export type SpacesTabParamList = {
 /** Screens pushed over the tabs. */
 export type SpacesStackParamList = {
   Tabs: NavigatorScreenParams<SpacesTabParamList> | undefined;
-  Space: { spaceId: string; shortcut?: SpaceShortcut };
+  Space: { spaceId: string; shortcut?: SpaceShortcut; entry?: SpaceEntryAction };
   Account: undefined;
 };

@@ -40,10 +40,12 @@ import { createExpenseEditorIntent } from './expenseEditorIntent';
 import type { EditableExpense } from '../../services/financialInputs';
 import { FinancialMutationError, type FinancialMutations } from '../../services/financialMutations';
 import type { HistoryCursor } from '../../services/db';
-import type { SpaceShortcut } from '../../navigation/types';
+import type { SpaceEntryAction, SpaceShortcut } from '../../navigation/types';
 
-export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
+export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut, entry, onEntry }: {
   spaceId: string; onBack(): void; shortcut?: SpaceShortcut; onShortcut?(): void;
+  /** Edit or delete one entry as soon as the space is ready (from the all-spaces Activity tab). */
+  entry?: SpaceEntryAction; onEntry?(): void;
 }) {
   const { accountId, adapter, index, memberAdapter, canWrite, reads, mutate, refresh, refreshing,
     writer, canWriteFinancial, writeFinancial, writing, financialRevision, isCurrentSnapshot, isCurrentAccount } = useSpaces();
@@ -123,6 +125,17 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
   const sharedSpace = space?.type === 'shared';
   const dayTotalsShown = useMemo(() => dayTotals(history, (item) => sharedSpace ? myShares.get(item.row.id) ?? null : item.row.amount,
     reads ? pager.hasMore : false), [history, sharedSpace, myShares, reads, pager.hasMore]);
+  // An entry handed over by the all-spaces Activity tab: acted on once, when this space is ready.
+  // The action is set further down (after the loading return), so it only exists once it can run.
+  // It answers whether it ran: until writes are ready it waits, and this effect tries again on the next render.
+  const runEntry = useRef<((entry: SpaceEntryAction) => boolean) | null>(null);
+  const handledEntry = useRef<SpaceEntryAction | null>(null);
+  useEffect(() => {
+    if (!entry || handledEntry.current === entry || !space || !pending || !request.data || !writer || !runEntry.current) return;
+    if (!runEntry.current(entry)) return;
+    handledEntry.current = entry; // once, even if this runs again before the cleared param arrives
+    onEntry?.();
+  });
   useEffect(() => {
     if (!shortcut || !space || !pending || !request.data || !writer) return;
     const possible = !space.is_archived && !pending.includes(shortcut) &&
@@ -229,6 +242,17 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
   const categoryOf = (id: string) => categories.find((category) => category.id === id);
   const custom = categories.filter((category) => category.space_id === spaceId);
   const openExpense = opened?.kind === 'expense' ? opened.row : null;
+
+  runEntry.current = ({ kind, id, action }) => {
+    if (!hasWriteAccess || space.is_archived) {
+      setError('This space can\'t be changed right now.');
+      return true;
+    }
+    if (!enabled || !pending || (action === 'edit' && pending.includes('edit'))) return false;
+    if (action === 'edit' && kind === 'expense') openEdit(id);
+    else if (action === 'delete') confirmDelete(kind === 'expense' ? 'expenses' : 'settlements', id, kind === 'expense' ? 'this expense' : 'this settlement');
+    return true;
+  };
 
   return <View className="flex-1 bg-canvas">
     <View className="flex-row items-center justify-between px-5 py-2">
