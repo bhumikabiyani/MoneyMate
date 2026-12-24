@@ -9,6 +9,7 @@ import { PressableScale } from '../../components/ui/PressableScale';
 import { Text } from '../../components/ui/Text';
 import type { SpaceTransaction } from '../../services/spaceCalculations';
 import { formatMoney, formatTransactionDate } from './SpaceControls';
+import { dayKey } from '../../services/dayTotals';
 
 const dayFormat = new Intl.DateTimeFormat('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
 const dayFormatWithYear = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -23,10 +24,23 @@ export function formatDay(value: string): string {
 
 const categoryLabel = (category?: { name: string; icon: string }) => category ? `${category.icon} ${category.name}` : 'Uncategorised';
 
-/** The date above the first entry of each day. */
-export function DayHeader({ date, previous }: { date: string; previous?: string }) {
+/**
+ * The date above the first entry of each day, with that day's total from
+ * `totals` (services/dayTotals.ts) on the right. `totalLabel` names what the total
+ * counts when it isn't simply the amounts listed, e.g. "your share".
+ */
+export function DayHeader({ date, previous, totals, totalLabel }: {
+  date: string; previous?: string; totals?: Map<string, number>; totalLabel?: string;
+}) {
   const day = formatDay(date);
-  return previous && formatDay(previous) === day ? null : <Text variant="overline" tone="muted" className="mt-3 mb-0.5">{day}</Text>;
+  if (previous && formatDay(previous) === day) return null;
+  const total = totals?.get(dayKey(date));
+  const shown = total ? `${totalLabel ? `${totalLabel} ` : ''}${formatMoney(total)}` : null;
+  return <View accessible accessibilityRole="header" accessibilityLabel={shown ? `${day}, ${shown}` : day}
+    className="flex-row items-baseline justify-between mt-3 mb-0.5">
+    <Text variant="overline" tone="muted">{day}</Text>
+    {shown && <Text variant="caption" weight="bold" tone="muted" numeric>{shown}</Text>}
+  </View>;
 }
 
 export function Fact({ label, value }: { label: string; value: string }) {

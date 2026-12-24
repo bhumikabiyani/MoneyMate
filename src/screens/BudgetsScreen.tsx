@@ -81,7 +81,7 @@ export const BudgetsScreen: React.FC = () => {
   const firstUnbudgeted = choices.find((category) => !budgetsList.some((budget) => budget.category_id === category.id));
 
   return <View className="flex-1 bg-canvas">
-    <SpaceLoadContent title="Couldn't load your budgets" readView={request.view} held={request.held} retryRead={() => void request.load(true)}>
+    <SpaceLoadContent skeleton="budgets" title="Couldn't load your budgets" readView={request.view} held={request.held} retryRead={() => void request.load(true)}>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 4, paddingBottom: 40 }}>
         {rows.length === 0
           ? <EmptyState icon={<Icon icon={Target} size={28} color="primary" />} title="Set your first budget"

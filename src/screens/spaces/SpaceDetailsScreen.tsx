@@ -32,6 +32,7 @@ import { useHistoryPages, useSpaceRead } from './useSpaceRead';
 import type { ScreenReads } from '../../services/screenData';
 import { ExpenseForm, SettlementForm, type ExpenseDraft } from './FinancialForms';
 import { ActivityRow, DayHeader, Fact, TransactionSheet } from './activity';
+import { dayTotals } from '../../services/dayTotals';
 import { createExpenseEditorIntent } from './expenseEditorIntent';
 import type { EditableExpense } from '../../services/financialInputs';
 import { FinancialMutationError, type FinancialMutations } from '../../services/financialMutations';
@@ -109,6 +110,10 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
   const profiles = useMemo(() => new Map(details?.profiles.map((profile) => [profile.id, profile])), [details]);
   const myShares = useMemo(() => new Map(details?.splits.filter((split) => split.user_id === accountId)
     .map((split) => [split.expense_id, split.amount_owed])), [details, accountId]);
+  // Each day's spending here: your share in a shared space, the full amount in a personal one.
+  const sharedSpace = space?.type === 'shared';
+  const dayTotalsShown = useMemo(() => dayTotals(history, (item) => sharedSpace ? myShares.get(item.row.id) ?? null : item.row.amount,
+    reads ? pager.hasMore : false), [history, sharedSpace, myShares, reads, pager.hasMore]);
   useEffect(() => {
     if (!shortcut || !space || !pending || !request.data || !writer) return;
     const possible = !space.is_archived && !pending.includes(shortcut) &&
@@ -279,7 +284,8 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
         </>}
         renderItem={({ item, index: position }) => {
           return <View>
-            <DayHeader date={item.row.date} previous={history[position - 1]?.row.date} />
+            <DayHeader date={item.row.date} previous={history[position - 1]?.row.date} totals={dayTotalsShown}
+              totalLabel={shared ? 'your share' : undefined} />
             <SwipeRow background={colors.canvas} disabled={!enabled}
               actions={hasWriteAccess && canManageEntry(item.row.created_by) ? [
                 ...(item.kind === 'expense' && pending && !pending.includes('edit')

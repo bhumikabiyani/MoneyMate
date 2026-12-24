@@ -73,7 +73,7 @@ export const AnalyticsScreen: React.FC = () => {
       <Chip label="Last month" selected={filterType === 'last_month'} onPress={() => setFilterType('last_month')} />
       <Chip label={custom ? customLabel : 'Choose dates'} selected={custom} onPress={() => setChoosingDates(true)} />
     </View>
-    <SpaceLoadContent title="Couldn't load your spending" readView={request.view} held={request.held} retryRead={() => void request.load(true)}>
+    <SpaceLoadContent skeleton="insights" title="Couldn't load your spending" readView={request.view} held={request.held} retryRead={() => void request.load(true)}>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 40 }}>
         {categories.length === 0
           ? <EmptyState icon={<Icon icon={ChartNoAxesColumn} size={28} color="primary" />} title="Nothing spent in this period"
