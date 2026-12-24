@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, RefreshControl, ScrollView, View } from 'react-native';
+import { Alert, AppState, RefreshControl, ScrollView, View } from 'react-native';
 import { BellRing, EyeOff, Inbox as InboxIcon, ReceiptText } from 'lucide-react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { InboxService, type PendingInboxItem } from '../services/inbox';
@@ -14,6 +14,7 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { Icon } from '../components/ui/Icon';
 import { Tile } from '../components/ui/ListRow';
 import { SwipeRow } from '../components/ui/SwipeRow';
+import { Skeleton } from '../components/ui/Skeleton';
 import { formatInr } from '../components/ui/MoneyText';
 import { PressableScale } from '../components/ui/PressableScale';
 import { Text } from '../components/ui/Text';
@@ -248,7 +249,7 @@ export function InboxScreen({ submissions, onCount, open, onOpened }: {
         <Text variant="label" tone="gold" className="mb-3">Could not read the Inbox. Captures stay on this device.</Text>
         <Button title="Retry Inbox" size="sm" variant="outline" className="self-start" onPress={() => void refresh(true)} />
       </View>}
-      {loading ? <ActivityIndicator className="py-16" color={colors.primary} /> : !items.length && !syncFailed
+      {loading ? <View className="-mx-5"><Skeleton kind="list" /></View> : !items.length && !syncFailed
         ? <EmptyState icon={<Icon icon={InboxIcon} size={28} color="primary" />} title="All caught up" hint="Payments we spot will wait here for you to add or ignore." />
         : items.map((item) => {
           const destination = item.submission?.spaceId;

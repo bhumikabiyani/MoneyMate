@@ -95,7 +95,7 @@ export function DashboardScreen({ target, openSpace, openAccount, joinSpace, set
         <Text variant="bodyStrong" weight="extrabold">{(name ?? (index ? '?' : ' ')).charAt(0).toUpperCase()}</Text>
       </PressableScale>
     </View>
-    <SpaceLoadContent title="Couldn't load your spaces" readView={request.view} held={request.held} retryRead={() => void request.load(true)}>
+    <SpaceLoadContent skeleton="home" title="Couldn't load your spaces" readView={request.view} held={request.held} retryRead={() => void request.load(true)}>
       <ScrollView className="flex-1" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 40 }}
         showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} colors={[colors.primary]}
           tintColor={colors.primary} onRefresh={() => void refresh({ force: true, refreshing: true })} />}>

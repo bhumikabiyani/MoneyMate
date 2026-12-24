@@ -1,5 +1,5 @@
 import React, { useState, type ReactNode } from 'react';
-import { ActivityIndicator, ScrollView, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import { Button } from '../../components/Button';
 import { Input } from '../../components/Input';
 import { LoadErrorCard, StaleDataBanner } from '../../components/LoadError';
@@ -8,7 +8,7 @@ import { Chip } from '../../components/ui/Chip';
 import { Icon } from '../../components/ui/Icon';
 import { ListRow } from '../../components/ui/ListRow';
 import { Text } from '../../components/ui/Text';
-import { useTheme } from '../../theme/ThemeProvider';
+import { Skeleton, type SkeletonKind } from '../../components/ui/Skeleton';
 import { spaceKindLabels, spaceKinds, validateSpaceName, type Space, type SpaceKind } from '../../services/spaces';
 import { useSpaces } from './SpaceWorkspace';
 import { SpaceTile, spaceSubtitle } from './spaceDisplay';
@@ -22,20 +22,21 @@ const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR
 export const formatTransactionDate = (date: string) => transactionDate.format(new Date(date));
 const transactionDate = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 
-export function SpaceLoadContent({ children, title, readView, retryRead, held }: {
+export function SpaceLoadContent({ children, title, readView, retryRead, held, skeleton = 'list' }: {
   children: ReactNode; title: string; readView?: LoadView<unknown> | null; retryRead?(): void;
+  /** The placeholder shown while the first figures load, in the shape of this screen. */
+  skeleton?: SkeletonKind;
   /** Previous figures for the same view, shown while newer ones load. */
   held?: unknown;
 }) {
   const { index, view, pending, refresh } = useSpaces();
-  const { colors } = useTheme();
   const retry = () => void refresh({ force: true });
-  if (view.kind === 'loading' || (!index && pending)) return <View className="flex-1 justify-center"><ActivityIndicator size="large" color={colors.primary} /></View>;
+  if (view.kind === 'loading' || (!index && pending)) return <Skeleton kind={skeleton} />;
   if (!index) {
     const error = view.kind === 'error' ? view.error : view.staleError;
     return <View className="px-5 pt-4"><LoadErrorCard title={title} error={error} onRetry={retry} /></View>;
   }
-  if (readView?.kind === 'loading' && held == null) return <View className="flex-1 justify-center"><ActivityIndicator size="large" color={colors.primary} /></View>;
+  if (readView?.kind === 'loading' && held == null) return <Skeleton kind={skeleton} />;
   if (readView?.kind === 'error' || (readView?.kind === 'content' && readView.staleError instanceof SpaceAccessError)) {
     const error = readView.kind === 'error' ? readView.error : readView.staleError;
     return <View className="px-5 pt-4"><LoadErrorCard title={title} error={error} onRetry={retryRead ?? retry} /></View>;

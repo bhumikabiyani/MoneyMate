@@ -17,6 +17,7 @@ import { distinctCategoryNames } from '../utils/categoryNames';
 import { buildSpaceHistoryCsv, emptyHistoryFilters, spaceHistory, type SpaceHistoryFilters, type SpaceTransaction } from '../services/spaceCalculations';
 import { SpaceLoadContent, SpaceSwitcher } from './spaces/SpaceControls';
 import { ActivityRow, DayHeader, TransactionSheet } from './spaces/activity';
+import { dayTotals } from '../services/dayTotals';
 import { useSpaces } from './spaces/SpaceWorkspace';
 import { useHistoryPages, useSpaceRead } from './spaces/useSpaceRead';
 import type { ScreenReads } from '../services/screenData';
@@ -60,6 +61,8 @@ export function HistoryScreen() {
   });
   const fixtureRows = useMemo(() => !reads && index ? spaceHistory(index, scope, applied) : [], [reads, index, scope, applied]);
   const rows = reads ? pager.rows ?? request.held?.rows ?? [] : fixtureRows;
+  // Each day's expenses as listed (rows show full amounts here; settlements left out).
+  const totals = useMemo(() => dayTotals(rows, (item) => item.row.amount, reads ? pager.hasMore : false), [rows, reads, pager.hasMore]);
   const memberName = (id: string) => {
     const profile = index?.profiles.get(id);
     return id === accountId ? 'You' : profile?.deleted_at ? 'Deleted user' : profile?.display_name ?? 'Unknown member';
@@ -146,7 +149,7 @@ export function HistoryScreen() {
         renderItem={({ item, index: position }) => {
           const space = index?.spaces.get(item.row.space_id);
           return <View>
-            <DayHeader date={item.row.date} previous={rows[position - 1]?.row.date} />
+            <DayHeader date={item.row.date} previous={rows[position - 1]?.row.date} totals={totals} />
             <ActivityRow item={item} accountId={accountId} memberName={memberName} shared={space?.type === 'shared'} share={null}
               category={item.kind === 'expense' ? index?.categories.get(item.row.category_id) : undefined}
               spaceName={scope === null ? space?.name : undefined} onPress={() => setOpened(item)} />
