@@ -9,7 +9,7 @@ import { Input } from '../components/Input';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Icon } from '../components/ui/Icon';
-import { ListRow, Tile } from '../components/ui/ListRow';
+import { CategoryTile, ListRow, Tile } from '../components/ui/ListRow';
 import { MoneyText, formatInr } from '../components/ui/MoneyText';
 import { Text } from '../components/ui/Text';
 import { amountError, financialDate, financialText, parsePaise, validateCategory } from '../services/financialInputs';
@@ -99,7 +99,7 @@ export function SavedInsteadScreen({ addShortcut, onShortcut }: { addShortcut?: 
           : <>
             <Text variant="overline" tone="muted" className="mb-2">Your skips</Text>
             <View className="rounded-card bg-surface border border-line overflow-hidden">
-              {savingsList.map((item, position) => <ListRow key={item.id} divider={position > 0} leading={<Tile>{iconOf(item.category_id)}</Tile>}
+              {savingsList.map((item, position) => <ListRow key={item.id} divider={position > 0} leading={<CategoryTile categoryId={item.category_id} icon={iconOf(item.category_id)} />}
                 title={item.title} subtitle={[formatTransactionDate(item.date), item.note].filter(Boolean).join(' · ')}
                 trailing={<Text variant="bodyStrong" weight="extrabold" tone="owed" numeric>{formatInr(item.amount_saved)}</Text>} />)}
             </View>

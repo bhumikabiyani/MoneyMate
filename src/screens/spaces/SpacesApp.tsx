@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { uuid } from 'expo-modules-core';
 import { View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
@@ -35,6 +35,9 @@ import type { Space } from '../../services/spaces';
 import { SpacePicker } from './SpacePicker';
 import { SpaceScreen } from './SpaceScreen';
 import { SpaceWorkspaceProvider, useSpaces } from './SpaceWorkspace';
+import { AddFlowContext, useAddFlow } from './addFlow';
+import { addSpaceFor, createAddPreferences } from '../../services/addPreferences';
+import { haptics } from '../../services/haptics';
 
 const Stack = createNativeStackNavigator<SpacesStackParamList>();
 const Tabs = createBottomTabNavigator<SpacesTabParamList>();
@@ -61,14 +64,20 @@ export function SpacesApp({ accountId, target }: { accountId: string; target: Pu
   const reduced = useReducedMotion();
   const available = !!adapter && !!reads && !!writer && !!inbox;
   useLaunchReady(!available);
+  const addPrefs = useMemo(() => createAddPreferences(storage, accountId), [accountId]);
+  useEffect(() => { void addPrefs.load(); }, [addPrefs]);
+  // Bumped by "Change" in an open Add expense form: the tabs open the space picker.
+  const [pickRequest, setPickRequest] = useState(0);
+  const addFlow = useMemo(() => ({ prefs: addPrefs, changeSpace: () => setPickRequest((n) => n + 1) }), [addPrefs]);
   if (!adapter || !reads || !writer || !inbox || !isCurrentAccount()) return <AccountScreen onClose={() => undefined} />;
 
   return <SpaceWorkspaceProvider key={accountId} accountId={accountId} adapter={adapter} reads={reads} writer={writer}
     memberAdapter={memberAdapter} isCurrentAccount={isCurrentAccount}>
+    <AddFlowContext.Provider value={addFlow}>
     <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.canvas },
       animation: reduced ? 'fade' : 'slide_from_right' }}>
       <Stack.Screen name="Tabs">
-        {({ navigation }) => <SpacesTabs target={target} navigation={navigation} />}
+        {({ navigation }) => <SpacesTabs target={target} navigation={navigation} pickRequest={pickRequest} />}
       </Stack.Screen>
       <Stack.Screen name="Space">
         {({ navigation, route }) => <SpaceScreen spaceId={route.params.spaceId} shortcut={route.params.shortcut}
@@ -79,6 +88,7 @@ export function SpacesApp({ accountId, target }: { accountId: string; target: Pu
         {({ navigation }) => <AccountScreen onClose={() => navigation.navigate('Tabs', undefined, { pop: true })} />}
       </Stack.Screen>
     </Stack.Navigator>
+    </AddFlowContext.Provider>
   </SpaceWorkspaceProvider>;
 }
 
@@ -92,9 +102,10 @@ function TabScene({ children }: { children: ReactNode }) {
   return <View className="flex-1 bg-canvas" style={{ paddingTop: insets.top }}>{children}</View>;
 }
 
-function SpacesTabs({ target, navigation }: {
-  target: PushTarget | null; navigation: NativeStackNavigationProp<SpacesStackParamList, 'Tabs'>;
+function SpacesTabs({ target, navigation, pickRequest }: {
+  target: PushTarget | null; navigation: NativeStackNavigationProp<SpacesStackParamList, 'Tabs'>; pickRequest: number;
 }) {
+  const addFlow = useAddFlow();
   const { accountId, index, select } = useSpaces();
   const [inboxCount, setInboxCount] = useInboxCount(accountId);
   const { colors } = useTheme();
@@ -121,12 +132,21 @@ function SpacesTabs({ target, navigation }: {
   };
   // Settling needs someone to settle with.
   const canSettle = (id: string) => (index?.members.get(id)?.filter((member) => member.status === 'active').length ?? 0) > 1;
-  const start = (shortcut: SpaceShortcut) => {
+  // A new expense opens straight into the space last added to (or the only one);
+  // `ask` (a long press, or Change in the form) always shows the picker.
+  const start = (shortcut: SpaceShortcut, ask = false) => {
     moved();
     const spaces = index?.data.spaces.filter((space) => !space.is_archived && (shortcut === 'expense' || canSettle(space.id))) ?? [];
-    if (spaces.length === 1) openSpace(spaces[0].id, shortcut);
+    const direct = spaces.length === 1 ? spaces[0].id
+      : shortcut === 'expense' && !ask && addFlow ? addSpaceFor(addFlow.prefs.get(), spaces) : null;
+    if (direct) openSpace(direct, shortcut);
     else if (spaces.length > 1) setPicking({ shortcut, spaces });
   };
+  const startRef = useRef(start);
+  startRef.current = start;
+  useEffect(() => {
+    if (pickRequest > 0) startRef.current('expense', true);
+  }, [pickRequest]);
 
   return <>
     <Tabs.Navigator screenListeners={{ tabPress: moved }} screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: colors.canvas },
@@ -157,7 +177,9 @@ function SpacesTabs({ target, navigation }: {
       </Tabs.Screen>
       <Tabs.Screen name="Add" options={{ tabBarButton: () => <View className="flex-1 items-center">
         <PressableScale accessibilityRole="button" accessibilityLabel="Add expense" accessibilityState={{ disabled: !index }}
-          disabled={!index} onPress={() => start('expense')}
+          accessibilityHint="Hold to choose a space" disabled={!index}
+          onPress={() => { haptics.tap(); start('expense'); }}
+          onLongPress={() => { haptics.hold(); start('expense', true); }}
           style={{ width: 56, height: 56, borderRadius: 20, marginTop: -20, backgroundColor: colors.primary,
             alignItems: 'center', justifyContent: 'center', elevation: 6 }}>
           <Plus size={26} color={colors.onPrimary} strokeWidth={2.4} />

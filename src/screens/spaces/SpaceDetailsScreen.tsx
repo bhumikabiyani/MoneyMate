@@ -8,7 +8,7 @@ import { Modal } from '../../components/Modal';
 import { NewCategory } from '../../components/NewCategory';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { Icon } from '../../components/ui/Icon';
-import { ListRow, Tile } from '../../components/ui/ListRow';
+import { CategoryTile, ListRow, Tile } from '../../components/ui/ListRow';
 import { MoneyText } from '../../components/ui/MoneyText';
 import { PressableScale } from '../../components/ui/PressableScale';
 import { SavedToast } from '../../components/ui/SavedToast';
@@ -20,6 +20,11 @@ import { spacePermissions } from '../../services/spaces';
 import { spaceSubtitle } from './spaceDisplay';
 import { SpaceEditor, SpaceLoadContent, formatMoney } from './SpaceControls';
 import { useSpaces } from './SpaceWorkspace';
+import { useAddFlow } from './addFlow';
+import { startingCategory } from '../../services/addPreferences';
+import Animated, { FadeIn, FadeOut, LinearTransition, useReducedMotion } from 'react-native-reanimated';
+import { motion } from '../../theme/tokens';
+import { haptics } from '../../services/haptics';
 import { MembersScreen } from '../members/MembersScreen';
 import { LeaveSpaceButton } from '../members/LeaveSpaceButton';
 import { useHistoryPages, useSpaceRead } from './useSpaceRead';
@@ -39,6 +44,10 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
     writer, canWriteFinancial, writeFinancial, writing, financialRevision, isCurrentSnapshot, isCurrentAccount } = useSpaces();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const addFlow = useAddFlow();
+  // The Add expense button shrinks to "+" while the list scrolls down, so it never sits over amounts.
+  const [compactAdd, setCompactAdd] = useState(false);
+  const lastScrollY = useRef(0);
   type Tab = 'activity' | 'balances' | 'categories';
   const [tab, setTab] = useState<Tab>('activity');
   const [opened, setOpened] = useState<SpaceTransaction | null>(null);
@@ -226,6 +235,14 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
       <FlatList data={tab === 'activity' ? history : []} keyExtractor={({ kind, row }) => `${kind}:${row.id}`}
         className="flex-1" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 4, paddingBottom: 110 + insets.bottom }}
         initialNumToRender={12} maxToRenderPerBatch={12} windowSize={7} showsVerticalScrollIndicator={false}
+        scrollEventThrottle={32} onScroll={({ nativeEvent }) => {
+          const y = nativeEvent.contentOffset.y;
+          const moved = y - lastScrollY.current;
+          lastScrollY.current = y;
+          if (y < 40) setCompactAdd(false);
+          else if (moved > 6) setCompactAdd(true);
+          else if (moved < -6) setCompactAdd(false);
+        }}
         refreshControl={<RefreshControl refreshing={refreshing} colors={[colors.primary]} tintColor={colors.primary}
           onRefresh={() => void refresh({ force: true, refreshing: true })} />}
         ListHeaderComponent={<>
@@ -251,7 +268,7 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
             {hasWriteAccess && <NewCategory spaceName={space.name} action="Add" disabled={!enabled} onCreate={createCategory} />}
             <Text variant="overline" tone="muted" className="mb-2">Added in this space</Text>
             {custom.length ? <View className="rounded-card bg-surface border border-line overflow-hidden">
-              {custom.map((category, i) => <ListRow key={category.id} divider={i > 0} leading={<Tile>{category.icon}</Tile>} title={category.name}
+              {custom.map((category, i) => <ListRow key={category.id} divider={i > 0} leading={<CategoryTile categoryId={category.id} icon={category.icon} />} title={category.name}
                 trailing={hasWriteAccess && canManageEntry(category.created_by) ? <PressableScale accessibilityRole="button"
                   accessibilityLabel={`Delete category ${category.name}`} disabled={!enabled}
                   onPress={() => confirmDelete('categories', category.id, 'this category')} className="w-11 h-11 items-center justify-center">
@@ -279,7 +296,7 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
         })} />}
     </SpaceLoadContent>
 
-    {hasWriteAccess && details && <AddButton bottom={insets.bottom + 16} disabled={!enabled || !pending || pending.includes('expense')}
+    {hasWriteAccess && details && <AddButton bottom={insets.bottom + 16} compact={compactAdd} disabled={!enabled || !pending || pending.includes('expense')}
       onPress={() => { setError(''); setForm('expense'); }} />}
 
     {options && <Modal visible title={space.name} onClose={() => setOptions(false)}>
@@ -315,8 +332,11 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
         baseline={typeof form === 'object' ? form : undefined} personalOwner={space.type === 'personal' ? accountId : undefined}
         categories={categories} people={people} newCategory={{ spaceName: space.name, create: createCategory }}
         draft={expenseDraft.current} onDraftChange={keepExpenseDraft}
+        initialCategoryId={addFlow ? startingCategory(addFlow.prefs.get(), space.id, categories) : undefined}
+        onChangeSpace={addFlow && form === 'expense' ? () => { closeForm(); addFlow.changeSpace(); } : undefined}
         onSave={(fields) => apply('expense', (transport) =>
           typeof form === 'object' ? transport.editExpense(destination, form, fields) : transport.createExpense(destination, fields))
+          .then(() => { if (typeof form !== 'object') void addFlow?.prefs.remember(space.id, fields.p_category_id); })
           .then(() => confirmSaved(typeof form === 'object' ? 'Changes saved' : `${formatMoney(fields.p_amount)} added to ${space.name}`))} />}
     {hasWriteAccess && details && form === 'settlement' && <SettlementForm disabled={!enabled} writing={writing} onClose={closeForm}
       people={people} accountId={accountId} debts={ledger?.debts} balances={ledger?.balances} onSave={(fields) => apply('settlement', (transport) =>
@@ -339,13 +359,19 @@ function MemberDot({ name, emoji }: { name: string; emoji?: string | null }) {
   </View>;
 }
 
-function AddButton({ bottom, disabled, onPress }: { bottom: number; disabled: boolean; onPress(): void }) {
-  return <PressableScale accessibilityRole="button" accessibilityLabel="Add expense" accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
-    style={{ position: 'absolute', right: 20, bottom, elevation: 6 }}
-    className={`h-14 pl-4 pr-5 rounded-card flex-row items-center bg-primary ${disabled ? 'opacity-50' : ''}`}>
-    <Icon icon={Plus} size={22} color="onPrimary" strokeWidth={2.4} />
-    <Text variant="bodyStrong" weight="extrabold" tone="onPrimary" className="ml-2">Add expense</Text>
-  </PressableScale>;
+function AddButton({ bottom, disabled, compact, onPress }: { bottom: number; disabled: boolean; compact: boolean; onPress(): void }) {
+  const reduced = useReducedMotion();
+  return <Animated.View layout={reduced ? undefined : LinearTransition.duration(motion.expand)}
+    style={{ position: 'absolute', right: 20, bottom, elevation: 6, borderRadius: 20 }}>
+    <PressableScale accessibilityRole="button" accessibilityLabel="Add expense" accessibilityState={{ disabled }} disabled={disabled}
+      onPress={() => { haptics.tap(); onPress(); }}
+      className={`h-14 rounded-card flex-row items-center bg-primary ${compact ? 'w-14 justify-center' : 'pl-4 pr-5'} ${disabled ? 'opacity-50' : ''}`}>
+      <Icon icon={Plus} size={22} color="onPrimary" strokeWidth={2.4} />
+      {!compact && <Animated.View entering={reduced ? undefined : FadeIn.duration(motion.fade)} exiting={reduced ? undefined : FadeOut.duration(120)}>
+        <Text variant="bodyStrong" weight="extrabold" tone="onPrimary" className="ml-2">Add expense</Text>
+      </Animated.View>}
+    </PressableScale>
+  </Animated.View>;
 }
 
 type Ledger = { balances: { user_id: string; net_balance: number; avatar?: string }[]; debts: { from: string; to: string; amount: number }[] };

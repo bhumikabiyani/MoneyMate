@@ -25,6 +25,7 @@ const { createGoogleAuth } = await import('../src/services/googleAuth.ts');
 const { InboxService, __resetInboxForTests } = await import('../src/services/inbox.ts');
 const { createAccountDeletion, classifyDeletionResponse, DELETION_MARKER_KEY, pendingDeletionKey } = await import('../src/services/accountDeletion.ts');
 const { createAccountPurge, pushDeviceKey } = await import('../src/services/accountDataPurge.ts');
+const { addPrefsKey } = await import('../src/services/addPreferences.ts');
 const { createOnboardingDraftStore } = await import('../src/services/onboardingDraft.ts');
 const { pendingMutationKey, pendingKinds, pendingIndexKey, createFinancialMutations } = await import('../src/services/financialMutations.ts');
 const { inboxSubmissionKey } = await import('../src/services/inboxSubmissions.ts');
@@ -124,6 +125,7 @@ async function seedLocalData(accountId) {
   }
   await drafts.write(accountId, { step: 'profile', displayName: 'Test', avatar: '🙂' });
   await secureSessionStorage.setItem(pushDeviceKey(accountId), 'ExponentPushToken[test-device]');
+  await secureSessionStorage.setItem(addPrefsKey(accountId), JSON.stringify({ spaceId: 'space-flat', categories: { 'space-flat': 'food' } }));
   return item.id;
 }
 
@@ -138,6 +140,7 @@ async function assertNothingLeftFor(accountId, itemId) {
   assert.equal(await secureSessionStorage.getItem(pendingIndexKey(accountId)), null, 'pending index gone');
   assert.equal(await secureSessionStorage.getItem(`moneymate.onboarding.v1.${accountId}`), null, 'onboarding draft gone');
   assert.equal(await secureSessionStorage.getItem(pushDeviceKey(accountId)), null, 'push device record gone');
+  assert.equal(await secureSessionStorage.getItem(addPrefsKey(accountId)), null, 'add button preferences gone');
   assert.equal(await secureSessionStorage.getItem(DELETION_MARKER_KEY), null, 'marker cleared');
   assert.equal(await secureSessionStorage.getItem(AUTH_STORAGE_KEY), null, 'session gone from SecureStore');
 }
@@ -476,6 +479,7 @@ describe('pre-device safety checks', () => {
     assert.ok(await secureSessionStorage.getItem(pendingMutationKey({ accountId: fresh, spaceId: 'space-flat' }, 'expense')));
     assert.ok(await secureSessionStorage.getItem(`moneymate.onboarding.v1.${fresh}`));
     assert.ok(await secureSessionStorage.getItem(pushDeviceKey(fresh)));
+    assert.ok(await secureSessionStorage.getItem(addPrefsKey(fresh)), 'the new account keeps its add preferences');
     assert.ok(!native.forgotten.includes(fresh));
     assert.equal(native.owner, fresh);
     assert.ok(native.capturingWithConsent, 'the new account keeps capturing');

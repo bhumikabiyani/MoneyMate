@@ -3,6 +3,7 @@ import { View, type LayoutChangeEvent } from 'react-native';
 import Animated, { useAnimatedStyle, useReducedMotion, withTiming } from 'react-native-reanimated';
 import { PressableScale } from './PressableScale';
 import { Text } from './Text';
+import { haptics } from '../../services/haptics';
 import { useTheme } from '../../theme/ThemeProvider';
 import { motion } from '../../theme/tokens';
 
@@ -24,7 +25,7 @@ export function Segmented<T extends string>({ options, value, onChange, classNam
     className={`flex-row p-1 rounded-control bg-raised ${className}`}>
     {segment > 0 && <Animated.View pointerEvents="none" style={[{ position: 'absolute', top: 4, bottom: 4, left: 4, borderRadius: 11, backgroundColor: scheme === 'dark' ? colors.line : colors.surface, elevation: 1 }, thumb]} />}
     {options.map((option) => <PressableScale key={option.value} accessibilityRole="tab" accessibilityState={{ selected: option.value === value }}
-      onPress={() => onChange(option.value)} className="flex-1 min-h-[40px] items-center justify-center rounded-[11px]">
+      onPress={() => { if (option.value !== value) haptics.select(); onChange(option.value); }} className="flex-1 min-h-[40px] items-center justify-center rounded-[11px]">
       <Text variant="label" tone={option.value === value ? 'ink' : 'muted'} weight={option.value === value ? 'extrabold' : 'bold'}>{option.label}</Text>
     </PressableScale>)}
   </View>;

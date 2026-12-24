@@ -18,11 +18,13 @@
  * | Index of spaces with pending requests  | SecureStore `financial.index.v1.<id>`          |
  * | Onboarding draft                       | SecureStore `moneymate.onboarding.v1.<id>`     |
  * | This device's push token record        | SecureStore `push.device.v1.<id>`              |
+ * | Add button's last space and categories | SecureStore `add.prefs.v1.<id>`                |
  * | Home-screen widget selections          | SecureStore `widget.space.v2.<widget>`         |
  * | Inbox widget choice                    | AsyncStorage `widget.inbox.v1.<widget>`        |
  */
 import { parsePendingIndex, pendingIndexKey, pendingKinds, pendingMutationKey } from './financialMutations';
 import { inboxSubmissionKey } from './inboxSubmissions';
+import { addPrefsKey } from './addPreferences';
 import type { SessionStorage } from './secureSessionStorage';
 import type { AccountSnapshot } from './accountDeletion';
 
@@ -88,6 +90,7 @@ export function createAccountPurge(deps: AccountPurgeDeps) {
       complete = false;
     }
     await remove(pushDeviceKey(accountId));
+    await remove(addPrefsKey(accountId));
     await deps.forgetWidgets(accountId).catch(() => undefined);
     return complete;
   };
