@@ -7,9 +7,11 @@ import { CategorySelector } from '../components/CategorySelector';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Icon } from '../components/ui/Icon';
-import { formatInr } from '../components/ui/MoneyText';
+import { MoneyText, formatInr } from '../components/ui/MoneyText';
 import { PressableScale } from '../components/ui/PressableScale';
 import { ProgressBar, ProgressRing } from '../components/ui/Progress';
+import Animated from 'react-native-reanimated';
+import { staggerEntering } from '../components/ui/stagger';
 import { Text } from '../components/ui/Text';
 import { amountError, parsePaise } from '../services/financialInputs';
 import { paise, rupees } from '../services/money';
@@ -93,13 +95,14 @@ export const BudgetsScreen: React.FC = () => {
               <View className="flex-1 ml-4">
                 <Text variant="label" tone="muted" numeric>{formatInr(spentTotal)} of {formatInr(limitTotal)}</Text>
                 <Text variant="heading" weight="extrabold" numeric className="mt-0.5">
-                  {leftTotal < 0 ? `${formatInr(-leftTotal)} over` : `${formatInr(leftTotal)} left`} · {daysLeft} {daysLeft === 1 ? 'day' : 'days'} to go</Text>
+                  <MoneyText amount={Math.abs(leftTotal)} variant="heading" weight="extrabold" tone="ink" />
+                  {leftTotal < 0 ? ' over' : ' left'} · {daysLeft} {daysLeft === 1 ? 'day' : 'days'} to go</Text>
                 {over.length > 0 && <Text variant="caption" weight="semibold" tone="owe" className="mt-1">
                   {over.length === 1 ? `${over[0].name} is over by ${formatInr(-over[0].left)}` : `${over.length} categories are over`}</Text>}
               </View>
             </View>
             <View className="rounded-card bg-surface border border-line px-4 py-1 mb-4">
-              {rows.map((row, position) => <PressableScale key={row.id} accessibilityRole="button" disabled={!canSave} scaleTo={0.985}
+              {rows.map((row, position) => <Animated.View key={row.id} entering={staggerEntering(position)}><PressableScale accessibilityRole="button" disabled={!canSave} scaleTo={0.985}
                 accessibilityLabel={`${row.name}, ${formatInr(row.spent)} of ${formatInr(row.monthly_limit)}. Change limit`}
                 onPress={() => openBudget(row.category_id, row.monthly_limit)} className={`py-3 ${position ? 'border-t border-line' : ''}`}>
                 <View className="flex-row items-baseline mb-2">
@@ -110,7 +113,7 @@ export const BudgetsScreen: React.FC = () => {
                 <ProgressBar value={row.used} color={row.left < 0 ? 'owe' : row.used >= 0.8 ? 'gold' : 'primary'} />
                 <Text variant="caption" tone={row.left < 0 ? 'owe' : 'muted'} className="mt-1.5">
                   {row.left < 0 ? `Over by ${formatInr(-row.left)}` : row.used >= 0.8 ? `Close to the limit · ${formatInr(row.left)} left` : `${formatInr(row.left)} left`}</Text>
-              </PressableScale>)}
+              </PressableScale></Animated.View>)}
             </View>
           </>}
         <Button title="New budget" variant={rows.length ? 'outline' : 'primary'} disabled={!canSave}

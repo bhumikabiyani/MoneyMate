@@ -99,6 +99,9 @@ function fixture(kind) {
   });
   Object.assign(shared, ui('../../components/ui/'));
   shared['lucide-react-native'] = new Proxy({}, { get: (_, name) => name });
+  // List rows rise in on device; here an Animated.View is a plain host element.
+  shared['react-native-reanimated'] = { __esModule: true, default: { View: 'Animated.View' } };
+  for (const prefix of ['../components/ui/', '../../components/ui/']) shared[`${prefix}stagger`] = { staggerEntering: () => undefined };
   shared['../../services/financialInputs'] = financialInputs;
   shared['../../services/fastEntry'] = fastEntry;
   shared['../services/financialInputs'] = financialInputs;

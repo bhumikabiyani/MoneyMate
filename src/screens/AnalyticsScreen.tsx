@@ -14,6 +14,8 @@ import { categoryTint } from '../theme/categoryTints';
 import { MoneyText } from '../components/ui/MoneyText';
 import { ProgressBar } from '../components/ui/Progress';
 import { TrendChart } from '../components/ui/TrendChart';
+import Animated from 'react-native-reanimated';
+import { staggerEntering } from '../components/ui/stagger';
 import { buildTrend } from '../services/trend';
 import { Text } from '../components/ui/Text';
 import { getAnalyticsRanges, type AnalyticsFilterType } from '../services/dateRanges';
@@ -90,7 +92,7 @@ export const AnalyticsScreen: React.FC = () => {
             </View>}
             <Text variant="overline" tone="muted" className="mb-2">By category</Text>
             <View className="rounded-card bg-surface border border-line px-4 py-1">
-              {categories.map((category, position) => <View key={category.id} accessible
+              {categories.map((category, position) => <Animated.View key={category.id} entering={staggerEntering(position)}><View accessible
                 accessibilityLabel={`${category.name}, ${formatMoney(category.amount)}, ${category.percentage}% of spending`}
                 className={`flex-row items-center py-3 ${position ? 'border-t border-line' : ''}`}>
                 <CategoryTile size={40} categoryId={category.id} icon={category.icon} />
@@ -102,7 +104,7 @@ export const AnalyticsScreen: React.FC = () => {
                   </View>
                   <ProgressBar value={category.percentage / 100} fill={categoryTint(category.id, scheme).fg} />
                 </View>
-              </View>)}
+              </View></Animated.View>)}
             </View>
           </>}
       </ScrollView>

@@ -3,7 +3,7 @@ import { PanResponder, View } from 'react-native';
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Stop } from 'react-native-svg';
 import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
 import { Text } from './Text';
-import { formatInr } from './MoneyText';
+import { MoneyText, formatInr } from './MoneyText';
 import { useTheme } from '../../theme/ThemeProvider';
 import { motion } from '../../theme/tokens';
 import { dayAt, type Trend } from '../../services/trend';
@@ -72,7 +72,8 @@ export function TrendChart({ trend, start, end, previousStart, previousName }: {
     <View className="flex-row items-end justify-between mb-2" importantForAccessibility="no-hide-descendants">
       <View className="flex-1">
         <Text variant="caption" tone="muted">{touched === null ? 'So far' : dayLabel.format(addDays(start, shown))}</Text>
-        <Text variant="heading" weight="extrabold" numeric>{shownCurrent === null ? '—' : formatInr(shownCurrent)}</Text>
+        {shownCurrent === null ? <Text variant="heading" weight="extrabold">—</Text>
+          : <MoneyText amount={shownCurrent} variant="heading" weight="extrabold" tone="ink" animate={touched === null} />}
       </View>
       {shownPrevious !== null && <View className="items-end">
         <Text variant="caption" tone="muted">{touched === null ? `${previousName}, same day` : dayLabel.format(addDays(previousStart, shown))}</Text>

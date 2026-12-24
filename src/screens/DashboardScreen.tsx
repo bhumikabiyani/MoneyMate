@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
-import Animated, { FadeInDown } from 'react-native-reanimated';
+import Animated from 'react-native-reanimated';
 import { ArrowDownLeft, ArrowUpRight, ChevronDown, ChevronUp, HandCoins, PiggyBank, UserPlus, type LucideIcon } from 'lucide-react-native';
 import { Button } from '../components/Button';
 import { Card } from '../components/Card';
@@ -18,9 +18,10 @@ import { dashboardSummary } from '../services/spaceCalculations';
 import type { ScreenReads } from '../services/screenData';
 import type { Space } from '../services/spaces';
 import { useTheme } from '../theme/ThemeProvider';
-import { motion, type Palette } from '../theme/tokens';
+import { type Palette } from '../theme/tokens';
 import { SpaceEditor, SpaceLoadContent, formatMoney } from './spaces/SpaceControls';
 import { SpaceTile, spaceSubtitle } from './spaces/spaceDisplay';
+import { staggerEntering } from '../components/ui/stagger';
 import { useSpaces } from './spaces/SpaceWorkspace';
 import { useSpaceRead } from './spaces/useSpaceRead';
 
@@ -79,7 +80,7 @@ export function DashboardScreen({ target, openSpace, openAccount, joinSpace, set
   }, [target, index, pending, isCurrentSnapshot, openSpace]);
 
   const row = (space: Space, position: number) => <Animated.View key={space.id}
-    entering={FadeInDown.duration(motion.fade).delay(Math.min(position, motion.staggerMax) * motion.stagger)}>
+    entering={staggerEntering(position)}>
     <SpaceRow space={space} divider={position > 0} net={space.is_archived ? undefined : summary?.balances.get(space.id)}
       monthSpend={space.type === 'personal' ? summary?.personalSpend ?? undefined : undefined}
       members={index?.members.get(space.id)?.filter((member) => member.status === 'active').length} onPress={() => openSpace(space.id)} />

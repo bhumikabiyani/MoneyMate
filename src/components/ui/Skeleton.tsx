@@ -93,8 +93,8 @@ export function Skeleton({ kind = 'list' }: { kind?: SkeletonKind }) {
   }, [reduced, pulse]);
   const style = useAnimatedStyle(() => ({ opacity: pulse.value }));
   const Layout = layouts[kind];
-  return <Animated.View style={style} accessible accessibilityLabel="Loading" accessibilityState={{ busy: true }}
-    accessibilityRole="progressbar" pointerEvents="none" className="flex-1">
+  return <Animated.View style={[{ flex: 1 }, style]} accessible accessibilityLabel="Loading" accessibilityState={{ busy: true }}
+    accessibilityRole="progressbar" pointerEvents="none">
     <Layout />
   </Animated.View>;
 }

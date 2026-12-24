@@ -126,3 +126,14 @@ describe('amount display grouping', () => {
     }
   });
 });
+
+describe('list stagger rule', async () => {
+  const { staggerAllowed } = await import('../src/components/ui/staggerRule.ts');
+  test('only the first eight rows, only just after the list appears', () => {
+    assert.equal(staggerAllowed(0, 'flat', 1000, 1000), true);
+    assert.equal(staggerAllowed(7, 'flat', 1000, 1500), true);
+    assert.equal(staggerAllowed(8, 'flat', 1000, 1000), false, 'ninth row');
+    assert.equal(staggerAllowed(2, 'flat', 1000, 1900), false, 'mounted later: scrolling or the next page');
+    assert.equal(staggerAllowed(0, null, 0, 0), false, 'nothing to show yet');
+  });
+});
