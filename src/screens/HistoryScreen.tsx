@@ -18,6 +18,7 @@ import { buildSpaceHistoryCsv, emptyHistoryFilters, spaceHistory, type SpaceHist
 import { SpaceLoadContent, SpaceSwitcher } from './spaces/SpaceControls';
 import { ActivityRow, DayHeader, TransactionSheet } from './spaces/activity';
 import { dayTotals } from '../services/dayTotals';
+import { CategoryGlyph } from '../components/ui/CategoryGlyph';
 import Animated from 'react-native-reanimated';
 import { useStaggerIn } from '../components/ui/stagger';
 import { useSpaces } from './spaces/SpaceWorkspace';
@@ -190,10 +191,13 @@ export function HistoryScreen() {
 function FilterChoices({ title, options, selected, onSelect }: {
   title: string; options: { id: string; label: string; icon?: string }[]; selected: string; onSelect(id: string): void;
 }) {
+  const { colors } = useTheme();
   return <View className="mb-5">
     <Text variant="overline" tone="muted" className="mb-2">{title}</Text>
     <View className="flex-row flex-wrap gap-2">
-      {options.map(({ id, label, icon }) => <Chip key={id} label={label} leading={icon} selected={selected === id} onPress={() => onSelect(id)} />)}
+      {options.map(({ id, label, icon }) => <Chip key={id} label={label} selected={selected === id} onPress={() => onSelect(id)}
+        leading={icon === undefined ? undefined
+          : <CategoryGlyph categoryId={id} icon={icon} size={16} color={selected === id ? colors.onPrimary : undefined} />} />)}
     </View>
   </View>;
 }

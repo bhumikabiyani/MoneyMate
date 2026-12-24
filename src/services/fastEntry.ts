@@ -38,7 +38,7 @@ const STANDARD = [100, 200, 500, 1000];
  * (newest first, from what's already listed in the space), then the standard
  * ones not already shown. Five at most.
  */
-export function quickAmounts(recentNewestFirst: readonly number[], max = 5): { amount: number; recent: boolean }[] {
+export function quickAmounts(recentNewestFirst: readonly number[], max = 5, standard: readonly number[] = STANDARD): { amount: number; recent: boolean }[] {
   const chips: { amount: number; recent: boolean }[] = [];
   const seen = new Set<number>();
   for (const amount of recentNewestFirst) {
@@ -48,7 +48,7 @@ export function quickAmounts(recentNewestFirst: readonly number[], max = 5): { a
     chips.push({ amount: paise / 100, recent: true });
     if (chips.length === 2) break;
   }
-  for (const amount of STANDARD) {
+  for (const amount of standard) {
     if (chips.length >= max) break;
     if (!seen.has(amount * 100)) chips.push({ amount, recent: false });
   }

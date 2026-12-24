@@ -1,13 +1,15 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { Keyboard, ScrollView, View } from 'react-native';
 import { Target } from 'lucide-react-native';
 import { AmountInput } from '../components/AmountInput';
+import { AmountKeypad } from '../components/AmountKeypad';
 import { Button } from '../components/Button';
 import { CategorySelector } from '../components/CategorySelector';
 import { Modal } from '../components/Modal';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Icon } from '../components/ui/Icon';
 import { MoneyText, formatInr } from '../components/ui/MoneyText';
+import { CategoryTile } from '../components/ui/ListRow';
 import { PressableScale } from '../components/ui/PressableScale';
 import { ProgressBar, ProgressRing } from '../components/ui/Progress';
 import Animated from 'react-native-reanimated';
@@ -42,6 +44,7 @@ export const BudgetsScreen: React.FC = () => {
   const [modalVisible, setModalVisible] = useState(false);
   const [selectedCatId, setSelectedCatId] = useState('');
   const [limitAmount, setLimitAmount] = useState('');
+  const [keys, setKeys] = useState(false);
   const [formError, setFormError] = useState('');
   const [limitTouched, setLimitTouched] = useState(false);
   const limitError = amountError(limitAmount);
@@ -63,6 +66,7 @@ export const BudgetsScreen: React.FC = () => {
   function openBudget(categoryId: string, limit?: number) {
     setSelectedCatId(categoryId);
     setLimitAmount(limit === undefined ? '' : String(limit));
+    setKeys(limit === undefined); // a new limit starts on the number keys
     setLimitTouched(false);
     setFormError('');
     setModalVisible(true);
@@ -106,11 +110,14 @@ export const BudgetsScreen: React.FC = () => {
                 accessibilityLabel={`${row.name}, ${formatInr(row.spent)} of ${formatInr(row.monthly_limit)}. Change limit`}
                 onPress={() => openBudget(row.category_id, row.monthly_limit)} className={`py-3 ${position ? 'border-t border-line' : ''}`}>
                 <View className="flex-row items-baseline mb-2">
-                  <Text variant="bodyStrong" numberOfLines={1} className="flex-1 mr-3">{row.icon} {row.name}</Text>
+                  <View className="flex-1 mr-3 flex-row items-center">
+                    <CategoryTile size={28} categoryId={row.category_id} icon={row.icon} />
+                    <Text variant="bodyStrong" numberOfLines={1} className="flex-1 ml-2">{row.name}</Text>
+                  </View>
                   <Text variant="bodyStrong" weight="extrabold" numeric tone={row.left < 0 ? 'owe' : 'ink'}>{formatInr(row.spent)}</Text>
                   <Text variant="label" tone="muted" numeric> / {formatInr(row.monthly_limit)}</Text>
                 </View>
-                <ProgressBar value={row.used} color={row.left < 0 ? 'owe' : row.used >= 0.8 ? 'gold' : 'primary'} />
+                <ProgressBar value={row.used} overflow color={row.left < 0 ? 'owe' : row.used >= 0.8 ? 'gold' : 'primary'} />
                 <Text variant="caption" tone={row.left < 0 ? 'owe' : 'muted'} className="mt-1.5">
                   {row.left < 0 ? `Over by ${formatInr(-row.left)}` : row.used >= 0.8 ? `Close to the limit · ${formatInr(row.left)} left` : `${formatInr(row.left)} left`}</Text>
               </PressableScale></Animated.View>)}
@@ -124,7 +131,10 @@ export const BudgetsScreen: React.FC = () => {
     <Modal visible={modalVisible} onClose={() => setModalVisible(false)} title="Monthly budget"
       footer={<Button title="Save Budget" size="lg" loading={writing} disabled={!canSave || !!limitError} onPress={handleSaveBudget} />}>
       <AmountInput value={limitAmount} onChangeText={(value) => { setLimitTouched(true); setLimitAmount(value); }} label="Monthly Limit"
+        showSoftInputOnFocus={false} onFocus={() => { Keyboard.dismiss(); setKeys(true); }}
         error={limitTouched ? limitError : undefined} />
+      {keys && <AmountKeypad value={limitAmount} amounts={[1000, 2000, 5000, 10000]}
+        onChange={(value) => { setLimitTouched(true); setLimitAmount(value); }} />}
       <CategorySelector label="Category" categories={choices} selectedId={selectedCatId} onSelect={setSelectedCatId} />
       {budgetsList.some((budget) => budget.category_id === selectedCatId) &&
         <Text variant="caption" tone="muted" className="mb-3">This replaces the current limit for this category.</Text>}
