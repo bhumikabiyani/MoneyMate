@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { View } from 'react-native';
+import { Keyboard, View } from 'react-native';
 import { ArrowLeftRight, ArrowRight } from 'lucide-react-native';
 import { AmountInput } from '../../components/AmountInput';
+import { AmountKeypad } from '../../components/AmountKeypad';
+import { suggestCategory } from '../../services/fastEntry';
 import { Avatar } from '../../components/Avatar';
 import { Button } from '../../components/Button';
 import { CategorySelector } from '../../components/CategorySelector';
@@ -54,7 +56,7 @@ export type ExpenseDraft = {
 };
 
 export function ExpenseForm({ disabled, writing, onClose, onSave, baseline, detected, personalOwner, categories, people, newCategory,
-  draft, onDraftChange, initialCategoryId, onChangeSpace }: FormProps & {
+  draft, onDraftChange, initialCategoryId, onChangeSpace, recentExpenses = [] }: FormProps & {
   onSave(fields: ExpenseFields): Promise<void>; baseline?: EditableExpense; personalOwner?: string;
   detected?: { title: string; amount: number; date: Date; spaceName: string };
   categories: SpaceCategory[]; people: Person[];
@@ -70,6 +72,8 @@ export function ExpenseForm({ disabled, writing, onClose, onSave, baseline, dete
   initialCategoryId?: string;
   /** Shown as "Change" next to the space name: closes this form and asks for another space. */
   onChangeSpace?(): void;
+  /** Expenses already listed in this space, newest first: quick amounts and category suggestions. */
+  recentExpenses?: readonly { title: string; amount: number; category_id: string }[];
 }) {
   const [title, setTitle] = useState(draft?.title ?? baseline?.title ?? detected?.title ?? '');
   const [amount, setAmount] = useState(draft?.amount ?? baseline?.amount.toFixed(2) ?? detected?.amount.toString() ?? '');
@@ -86,6 +90,25 @@ export function ExpenseForm({ disabled, writing, onClose, onSave, baseline, dete
     onDraftChange?.({ title, amount, amountTouched, categoryId, payer, date, notes, equal, shares });
   }, [onDraftChange, title, amount, amountTouched, categoryId, payer, date, notes, equal, shares]);
   const [error, setError] = useState('');
+  // The number keys show for a new expense straight away, and whenever the amount is tapped.
+  const [keypad, setKeypad] = useState(!baseline && !detected);
+  // A category the person chose is never replaced by a suggestion from the title.
+  const [categoryChosen, setCategoryChosen] = useState(!!(baseline || draft));
+  const [suggestedFrom, setSuggestedFrom] = useState<string | null>(null);
+  const editTitle = (value: string) => {
+    setTitle(value);
+    if (categoryChosen) return;
+    const suggestion = suggestCategory(value, recentExpenses, categories);
+    if (suggestion) {
+      setCategory(suggestion.categoryId);
+      setSuggestedFrom(value.trim());
+    } else setSuggestedFrom(null);
+  };
+  const chooseCategory = (id: string) => {
+    setCategoryChosen(true);
+    setSuggestedFrom(null);
+    setCategory(id);
+  };
   const [addingCategory, setAddingCategory] = useState(false);
   const [created, setCreated] = useState<string | null>(null);
   const paymentError = amountError(amount);
@@ -134,11 +157,17 @@ export function ExpenseForm({ disabled, writing, onClose, onSave, baseline, dete
       </PressableScale>}
     </View>}
     <AmountInput label="Amount" value={amount} error={amountTouched || amount !== '' ? paymentError : undefined}
+      showSoftInputOnFocus={false} onFocus={() => { Keyboard.dismiss(); setKeypad(true); }}
       onChangeText={(value) => { setAmountTouched(true); setAmount(value); }} />
-    <Input label="Title" placeholder="What was it for?" value={title} maxLength={80} onChangeText={setTitle} />
-    <CategorySelector label="Category" categories={categories} selectedId={created === null ? categoryId : ''} onSelect={setCategory}
+    {keypad && <AmountKeypad value={amount} recentAmounts={recentExpenses.map((row) => row.amount)}
+      onChange={(value) => { setAmountTouched(true); setAmount(value); }} />}
+    <Input label="Title" placeholder="What was it for?" value={title} maxLength={80} onChangeText={editTitle}
+      onFocus={() => setKeypad(false)} />
+    <CategorySelector label="Category" categories={categories} selectedId={created === null ? categoryId : ''} onSelect={chooseCategory}
       onAddCustomPress={newCategory && !addingCategory ? () => setAddingCategory(true) : undefined} />
     {created !== null && <Text variant="caption" tone="muted" className="mb-3">Adding {created}…</Text>}
+    {suggestedFrom && created === null && <Text variant="caption" tone="muted" className="-mt-2 mb-3">
+      Suggested from “{suggestedFrom}” · tap another to change</Text>}
     {newCategory && addingCategory && <NewCategory spaceName={newCategory.spaceName} action="Add & use" disabled={disabled}
       onCreate={createCategory} onCancel={() => setAddingCategory(false)} />}
     {!personalOwner && (people.length > 1 || baseline) && <>

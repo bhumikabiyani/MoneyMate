@@ -113,6 +113,9 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
   const profiles = useMemo(() => new Map(details?.profiles.map((profile) => [profile.id, profile])), [details]);
   const myShares = useMemo(() => new Map(details?.splits.filter((split) => split.user_id === accountId)
     .map((split) => [split.expense_id, split.amount_owed])), [details, accountId]);
+  // What's already listed here, newest first: quick amounts and title → category suggestions in Add expense.
+  const recentExpenses = useMemo(() => history.flatMap((item) => item.kind === 'expense'
+    ? [{ title: item.row.title, amount: item.row.amount, category_id: item.row.category_id }] : []), [history]);
   // Each day's spending here: your share in a shared space, the full amount in a personal one.
   const sharedSpace = space?.type === 'shared';
   const dayTotalsShown = useMemo(() => dayTotals(history, (item) => sharedSpace ? myShares.get(item.row.id) ?? null : item.row.amount,
@@ -351,6 +354,7 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
         categories={categories} people={people} newCategory={{ spaceName: space.name, create: createCategory }}
         draft={expenseDraft.current} onDraftChange={keepExpenseDraft}
         initialCategoryId={addFlow ? startingCategory(addFlow.prefs.get(), space.id, categories) : undefined}
+        recentExpenses={recentExpenses}
         onChangeSpace={addFlow && form === 'expense' ? () => { closeForm(); addFlow.changeSpace(); } : undefined}
         onSave={(fields) => apply('expense', (transport) =>
           typeof form === 'object' ? transport.editExpense(destination, form, fields) : transport.createExpense(destination, fields))
