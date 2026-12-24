@@ -3,6 +3,7 @@ import { View, TextInput, TextInputProps } from 'react-native';
 import { Text } from './ui/Text';
 import { useTheme } from '../theme/ThemeProvider';
 import { fontFamily } from '../theme/tokens';
+import { groupDigits, ungroupDigits } from '../services/fastEntry';
 
 interface AmountInputProps extends Omit<TextInputProps, 'onChangeText'> {
   value: string;
@@ -12,7 +13,7 @@ interface AmountInputProps extends Omit<TextInputProps, 'onChangeText'> {
   currencySymbol?: string;
 }
 
-/** The big centred amount at the top of money forms. */
+/** The big centred amount at the top of money forms, shown with digit grouping (2,428.25); `value` stays plain digits. */
 export const AmountInput: React.FC<AmountInputProps> = ({
   value, onChangeText, label, error, currencySymbol = '₹', className = '', style, ...props
 }) => {
@@ -23,8 +24,8 @@ export const AmountInput: React.FC<AmountInputProps> = ({
       <View className="flex-row items-center justify-center">
         <Text variant="amount" tone="muted" className="mr-1">{currencySymbol}</Text>
         <TextInput
-          value={value}
-          onChangeText={onChangeText}
+          value={groupDigits(value)}
+          onChangeText={(text) => onChangeText(ungroupDigits(text))}
           keyboardType="decimal-pad"
           placeholder="0"
           placeholderTextColor={colors.faint}

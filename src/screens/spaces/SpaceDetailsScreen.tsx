@@ -146,7 +146,8 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
   const categories = details?.categories ?? [];
   const people = members.filter((member) => member.status === 'active' && profiles.get(member.user_id)?.deleted_at === null)
     .sort((a, b) => Number(b.user_id === accountId) - Number(a.user_id === accountId))
-    .map((member) => ({ id: member.user_id, name: memberName(member.user_id) }));
+    .map((member) => ({ id: member.user_id, name: memberName(member.user_id),
+      avatar: (reads ? profiles.get(member.user_id) : index.profiles.get(member.user_id))?.avatar }));
   const hasWriteAccess = !!writer && !permissions.readOnly;
   const enabled = hasWriteAccess && canWriteFinancial && request.view?.kind === 'content' && !request.view.staleError;
   const canManageEntry = (createdBy: string | null | undefined) => !!createdBy &&

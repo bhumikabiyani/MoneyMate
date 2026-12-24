@@ -59,7 +59,7 @@ export function SettledCelebration({ title, subtitle, onDone }: { title: string;
 
   return <Animated.View pointerEvents="none" entering={FadeIn.duration(motion.fade)} exiting={FadeOut.duration(motion.fade + 80)}
     style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' }}>
-    <View className="items-center rounded-sheet bg-hero px-8 py-7" style={{ elevation: 12, minWidth: 260 }}>
+    <View className="items-center rounded-sheet bg-hero border border-line px-8 py-7" style={{ elevation: 12, minWidth: 260 }}>
       <View style={{ width: 96, height: 96, alignItems: 'center', justifyContent: 'center' }}>
         {!reduced && Array.from({ length: SPARKS }, (_, index) => <Spark key={index} index={index} burst={burst} />)}
         <Animated.View style={[{ width: 72, height: 72, borderRadius: 36, backgroundColor: brand.gold,

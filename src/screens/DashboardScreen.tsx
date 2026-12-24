@@ -30,7 +30,7 @@ export function DashboardScreen({ target, openSpace, openAccount, joinSpace, set
   openSpace(id: string, shortcut?: SpaceShortcut): void; openAccount(): void; joinSpace(): void; settleUp?: () => void; logSaving(): void;
 }) {
   const { accountId, adapter, index, canWrite, refresh, refreshing, mutate, reads, financialRevision, pending, isCurrentSnapshot, view } = useSpaces();
-  const { colors } = useTheme();
+  const { colors, scheme } = useTheme();
   const [creating, setCreating] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const now = new Date();
@@ -81,6 +81,7 @@ export function DashboardScreen({ target, openSpace, openAccount, joinSpace, set
   const row = (space: Space, position: number) => <Animated.View key={space.id}
     entering={FadeInDown.duration(motion.fade).delay(Math.min(position, motion.staggerMax) * motion.stagger)}>
     <SpaceRow space={space} divider={position > 0} net={space.is_archived ? undefined : summary?.balances.get(space.id)}
+      monthSpend={space.type === 'personal' ? summary?.personalSpend ?? undefined : undefined}
       members={index?.members.get(space.id)?.filter((member) => member.status === 'active').length} onPress={() => openSpace(space.id)} />
   </Animated.View>;
 
@@ -101,7 +102,12 @@ export function DashboardScreen({ target, openSpace, openAccount, joinSpace, set
           tintColor={colors.primary} onRefresh={() => void refresh({ force: true, refreshing: true })} />}>
         {summary && <>
           <View className="bg-hero rounded-[24px] p-5 mb-3 overflow-hidden">
-            <View className="absolute -right-7 -top-7 w-[120px] h-[120px] rounded-full bg-gold opacity-[0.16]" />
+            {/* The gold coin: a soft fill on the deep-teal card; in dark, two thin rings (a fill turns olive on charcoal). */}
+            {scheme === 'dark'
+              ? <View className="absolute -right-7 -top-7 w-[120px] h-[120px] rounded-full border-2 border-gold opacity-40 items-center justify-center">
+                <View className="w-[92px] h-[92px] rounded-full border border-gold opacity-60" />
+              </View>
+              : <View className="absolute -right-7 -top-7 w-[120px] h-[120px] rounded-full bg-gold opacity-[0.16]" />}
             <Text variant="label" tone="heroMuted">Spent this month · all spaces</Text>
             <MoneyText amount={summary.spend} variant="amount" tone="hero" className="mt-2" />
             {budget && <View className="mt-4" accessible accessibilityLabel={`Budgets: ${formatMoney(budget.spent)} of ${formatMoney(budget.limit)} used`}>
@@ -172,12 +178,13 @@ function QuickAction({ icon, label, onPress, disabled = false }: { icon: LucideI
   </PressableScale>;
 }
 
-function SpaceRow({ space, net, members, divider, onPress }: {
-  space: Space; net?: number; members?: number; divider: boolean; onPress(): void;
+function SpaceRow({ space, net, members, monthSpend, divider, onPress }: {
+  space: Space; net?: number; members?: number; /** Personal only: spent there this month. */ monthSpend?: number; divider: boolean; onPress(): void;
 }) {
   const label = net === undefined ? '' : net > 0 ? 'you get back' : net < 0 ? 'you owe' : 'settled';
-  return <ListRow divider={divider} onPress={onPress} leading={<SpaceTile space={space} />} title={space.name} subtitle={spaceSubtitle(space, members)}
-    accessibilityLabel={[space.name, spaceSubtitle(space, members), label && net ? `${label} ${formatMoney(Math.abs(net))}` : label].filter(Boolean).join(', ')}
+  const subtitle = [spaceSubtitle(space, members), monthSpend ? `${formatMoney(monthSpend)} this month` : ''].filter(Boolean).join(' · ');
+  return <ListRow divider={divider} onPress={onPress} leading={<SpaceTile space={space} />} title={space.name} subtitle={subtitle}
+    accessibilityLabel={[space.name, subtitle, label && net ? `${label} ${formatMoney(Math.abs(net))}` : label].filter(Boolean).join(', ')}
     trailing={label ? <View className="items-end">
       <Text variant="caption" tone="muted">{label}</Text>
       {!!net && <Text variant="bodyStrong" weight="extrabold" numeric tone={net > 0 ? 'owed' : 'owe'}>{formatMoney(Math.abs(net))}</Text>}

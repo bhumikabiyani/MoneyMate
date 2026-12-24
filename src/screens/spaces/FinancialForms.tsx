@@ -21,7 +21,7 @@ import { amountError, expenseFields, parsePaise, settlementFields, splitTotalErr
   type SettlementFields } from '../../services/financialInputs';
 import type { SpaceCategory } from '../../services/spaces';
 
-type Person = { id: string; name: string };
+type Person = { id: string; name: string; /** Profile emoji, shown in place of initials. */ avatar?: string | null };
 type FormProps = { disabled: boolean; writing: boolean; onClose(): void };
 
 function People({ label, people, selected, choose }: {
@@ -225,6 +225,7 @@ export function SettlementForm({ disabled, writing, onClose, onSave, accountId, 
   const [error, setError] = useState('');
   const paymentError = amountError(amount);
   const name = (id: string) => people.find((person) => person.id === id)?.name ?? 'Member';
+  const avatarOf = (id: string) => people.find((person) => person.id === id)?.avatar || undefined;
   const full = owed(from, to);
   const isFull = full !== undefined && !paymentError && parsePaise(amount) === parsePaise(full.toFixed(2));
 
@@ -248,9 +249,9 @@ export function SettlementForm({ disabled, writing, onClose, onSave, accountId, 
   return <Modal visible onClose={onClose} title="Settle up" footer={<Button title="Record Settlement" size="lg" loading={writing}
     disabled={disabled || !!paymentError} onPress={() => void save()} />}>
     <View accessible accessibilityLabel={`${name(from)} pays ${name(to)}`} className="flex-row items-center justify-center py-3 mb-2">
-      <View className="items-center w-24"><Avatar name={name(from)} /><Text variant="label" weight="bold" numberOfLines={1} className="mt-1.5">{name(from)}</Text></View>
+      <View className="items-center w-24"><Avatar name={name(from)} emoji={avatarOf(from)} /><Text variant="label" weight="bold" numberOfLines={1} className="mt-1.5">{name(from)}</Text></View>
       <View className="items-center w-20"><Text variant="caption" tone="muted">{from === accountId ? 'pay' : 'pays'}</Text><Icon icon={ArrowRight} size={28} color="primary" /></View>
-      <View className="items-center w-24"><Avatar name={name(to)} /><Text variant="label" weight="bold" numberOfLines={1} className="mt-1.5">{name(to)}</Text></View>
+      <View className="items-center w-24"><Avatar name={name(to)} emoji={avatarOf(to)} /><Text variant="label" weight="bold" numberOfLines={1} className="mt-1.5">{name(to)}</Text></View>
     </View>
     <AmountInput label="Amount" value={amount} error={amountEdited || amount !== '' ? paymentError : undefined}
       onChangeText={(value) => { setAmountEdited(true); setAmount(value); }} />

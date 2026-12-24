@@ -815,7 +815,7 @@ describe('personal and shared spaces', () => {
     const index = indexSpaceData(data);
     assert.deepEqual([...spendByCategory(index, null, range)], [['food', 650], ['travel', 800]]);
     const { balances, ...summary } = dashboardSummary(index, TODAY);
-    assert.deepEqual(summary, { spend: 1450, owe: 350, owed: 800, saved: 180 });
+    assert.deepEqual(summary, { spend: 1450, owe: 350, owed: 800, saved: 180, personalSpend: 250 });
     assert.equal(balances.get(house), -350);
     assert.equal(balances.has(personalId), false);
     assert.equal(analyticsSummary(index, personalId, range, previous, () => '#000').totalSpend, 250);
