@@ -13,6 +13,8 @@ import { MoneyText } from '../../components/ui/MoneyText';
 import { PressableScale } from '../../components/ui/PressableScale';
 import { SavedToast } from '../../components/ui/SavedToast';
 import { SwipeRow } from '../../components/ui/SwipeRow';
+import { SettledCelebration } from '../../components/ui/SettledCelebration';
+import { settledOutcome, type Settled } from '../../services/settleUp';
 import { Segmented } from '../../components/ui/Segmented';
 import { Text } from '../../components/ui/Text';
 import { useTheme } from '../../theme/ThemeProvider';
@@ -55,6 +57,7 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
   const [opened, setOpened] = useState<SpaceTransaction | null>(null);
   const [options, setOptions] = useState(false);
   const [saved, setSaved] = useState<{ id: number; message: string } | null>(null);
+  const [celebration, setCelebration] = useState<(Settled & { id: number }) | null>(null);
   type Form = 'expense' | 'settlement' | EditableExpense | null;
   const [form, setFormState] = useState<Form>(null);
   const editor = useMemo(createExpenseEditorIntent, []);
@@ -354,9 +357,17 @@ export function SpaceDetailsScreen({ spaceId, onBack, shortcut, onShortcut }: {
           .then(() => { if (typeof form !== 'object') void addFlow?.prefs.remember(space.id, fields.p_category_id); })
           .then(() => confirmSaved(typeof form === 'object' ? 'Changes saved' : `${formatMoney(fields.p_amount)} added to ${space.name}`))} />}
     {hasWriteAccess && details && form === 'settlement' && <SettlementForm disabled={!enabled} writing={writing} onClose={closeForm}
-      people={people} accountId={accountId} debts={ledger?.debts} balances={ledger?.balances} onSave={(fields) => apply('settlement', (transport) =>
-        transport.createSettlement(destination, fields)).then(() => confirmSaved(`${formatMoney(fields.p_amount)} settled`))} />}
+      people={people} accountId={accountId} debts={ledger?.debts} balances={ledger?.balances} onSave={(fields) => {
+        // Judged on the debts as they were when saving; the ledger refreshes after the write.
+        const outcome = settledOutcome(ledger?.debts ?? [], fields, accountId, space.name, memberName);
+        return apply('settlement', (transport) => transport.createSettlement(destination, fields)).then(() => {
+          if (outcome && isCurrentAccount()) setCelebration((previous) => ({ id: (previous?.id ?? 0) + 1, ...outcome }));
+          else confirmSaved(`${formatMoney(fields.p_amount)} settled`);
+        });
+      }} />}
     {saved && <SavedToast key={saved.id} message={saved.message} bottom={insets.bottom + 88} onDone={() => setSaved(null)} />}
+    {celebration && <SettledCelebration key={celebration.id} title={celebration.title} subtitle={celebration.subtitle}
+      onDone={() => setCelebration(null)} />}
   </View>;
 }
 
