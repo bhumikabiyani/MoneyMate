@@ -53,6 +53,37 @@ export function spendByCategory(index: SpaceIndex, scope: SpaceScope, range: Dat
   return new Map([...totals].map(([category, amount]) => [category, rupees(amount)]));
 }
 
+/** Whole local days from `from` to `to` (both local dates; times ignored). */
+export function localDayIndex(from: Date, to: Date): number {
+  return Math.round((Date.UTC(to.getFullYear(), to.getMonth(), to.getDate())
+    - Date.UTC(from.getFullYear(), from.getMonth(), from.getDate())) / 86_400_000);
+}
+
+/** Longest range drawn day by day; a longer custom range keeps its total but no daily line. */
+export const MAX_TREND_DAYS = 366;
+
+/**
+ * Your spending on each local day of `range` (index 0 is the range's first day),
+ * counted the same way as spendByCategory: your split of shared expenses, the
+ * full amount of personal ones. Empty for a range over MAX_TREND_DAYS.
+ */
+export function spendByDay(index: SpaceIndex, scope: SpaceScope, range: DateRange): number[] {
+  const days = localDayIndex(range.start, range.end) + 1;
+  if (days < 1 || days > MAX_TREND_DAYS) return [];
+  const buckets = Array.from({ length: days }, () => 0n);
+  const start = range.start.getTime();
+  const end = range.end.getTime();
+  for (const expense of inScope(index.data.expenses, index.expenses, scope)) {
+    const when = index.expenseTimes.get(expense.id)!;
+    if (!(when >= start && when <= end)) continue;
+    const amount = index.mySplits.get(expense.id);
+    if (amount === undefined) continue;
+    const day = localDayIndex(range.start, new Date(when));
+    if (day >= 0 && day < days) buckets[day] += paise(amount);
+  }
+  return buckets.map(rupees);
+}
+
 const sum = (values: Iterable<number>) => {
   let total = 0n;
   for (const value of values) total += paise(value);
@@ -70,7 +101,8 @@ export function analyticsSummary(index: SpaceIndex, scope: SpaceScope, range: Da
     percentage: totalSpend > 0 ? Number((amount * 100 / totalSpend).toFixed(1)) : 0,
   })).sort((a, b) => b.amount - a.amount);
   return { totalSpend, prevMonthSpend: sum(spendByCategory(index, scope, prevRange).values()),
-    chartData, highestCategory: chartData[0] ?? null };
+    chartData, highestCategory: chartData[0] ?? null,
+    daily: spendByDay(index, scope, range), prevDaily: spendByDay(index, scope, prevRange) };
 }
 
 /**

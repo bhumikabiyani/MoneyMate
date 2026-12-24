@@ -1,5 +1,5 @@
 import React from 'react';
-import { View } from 'react-native';
+import { View, type AccessibilityActionEvent, type AccessibilityActionInfo } from 'react-native';
 import { Check } from 'lucide-react-native';
 import { Modal } from '../../components/Modal';
 import { Icon } from '../../components/ui/Icon';
@@ -37,8 +37,10 @@ export function Fact({ label, value }: { label: string; value: string }) {
 }
 
 /** One entry: what it was, who paid, and what it means for you. */
-export function ActivityRow({ item, accountId, memberName, shared, share, category, spaceName, onPress }: {
+export function ActivityRow({ item, accountId, memberName, shared, share, category, spaceName, onPress, accessibilityActions, onAccessibilityAction }: {
   item: SpaceTransaction; accountId: string; memberName(id: string): string; shared: boolean;
+  /** Set by SwipeRow: its actions, for screen readers. */
+  accessibilityActions?: AccessibilityActionInfo[]; onAccessibilityAction?(event: AccessibilityActionEvent): void;
   /** Your part of a shared expense; null when it isn't known, and the full amount shows instead. */
   share: number | null; spaceName?: string;
   category?: { name: string; icon: string }; onPress(): void;
@@ -55,6 +57,7 @@ export function ActivityRow({ item, accountId, memberName, shared, share, catego
     : [`${payer} paid ${item.row.paid_to === accountId ? 'you' : memberName(item.row.paid_to)}`, spaceName]).filter(Boolean).join(' · ');
   const value = mine ? (mine.amount ? `${mine.sign}${formatMoney(mine.amount)}` : '') : formatMoney(item.row.amount);
   return <PressableScale accessibilityRole="button" onPress={onPress} scaleTo={0.985}
+    accessibilityActions={accessibilityActions} onAccessibilityAction={onAccessibilityAction}
     accessibilityLabel={[title, detail, mine ? `${mine.label}${mine.amount ? ` ${formatMoney(mine.amount)}` : ''}` : value].join(', ')}
     className="flex-row items-center py-2.5 min-h-[64px]">
     {item.kind === 'settlement'
