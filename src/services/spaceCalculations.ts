@@ -125,6 +125,16 @@ export function spaceLedger(index: SpaceIndex, spaceId: string) {
   return { expenses, settlements, ...computeGroupBalances(members, expenses, settlements, index.splits.get(spaceId) ?? []) };
 }
 
+export type RecentExpense = Pick<SpaceExpense, 'id' | 'title' | 'amount' | 'category_id' | 'space_id' | 'date'>;
+
+/** Home's "Recent": the newest expenses (by date, then id), at most `count`. Settlements aren't spending. */
+export function recentExpenses(expenses: readonly SpaceExpense[], count = 3): RecentExpense[] {
+  return [...expenses]
+    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime() || (a.id < b.id ? 1 : -1))
+    .slice(0, count)
+    .map(({ id, title, amount, category_id, space_id, date }) => ({ id, title, amount, category_id, space_id, date }));
+}
+
 export function dashboardSummary(index: SpaceIndex, now: Date) {
   const month = monthRange(now.getFullYear(), now.getMonth());
   const balances = new Map<string, number>();
@@ -144,8 +154,12 @@ export function dashboardSummary(index: SpaceIndex, now: Date) {
     return date >= month.start && date <= month.end ? total + paise(saving.amount_saved) : total;
   }, 0n);
   const personal = index.data.spaces.find((space) => space.type === 'personal')?.id;
+  const thisMonth = index.data.expenses.filter((expense) => {
+    const when = new Date(expense.date);
+    return when >= month.start && when <= month.end;
+  });
   return { spend: sum(spendByCategory(index, null, month).values()), owed: rupees(owed), owe: rupees(owe), saved: rupees(saved), balances,
-    personalSpend: personal ? sum(spendByCategory(index, personal, month).values()) : null };
+    personalSpend: personal ? sum(spendByCategory(index, personal, month).values()) : null, recent: recentExpenses(thisMonth) };
 }
 
 export type SpaceHistoryFilters = { search: string; categoryId: string; payerId: string; min: string; max: string };

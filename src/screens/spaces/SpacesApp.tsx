@@ -82,6 +82,7 @@ export function SpacesApp({ accountId, target }: { accountId: string; target: Pu
       <Stack.Screen name="Space">
         {({ navigation, route }) => <SpaceScreen spaceId={route.params.spaceId} shortcut={route.params.shortcut}
           onShortcut={() => navigation.setParams({ shortcut: undefined })}
+          entry={route.params.entry} onEntry={() => navigation.setParams({ entry: undefined })}
           onBack={() => navigation.navigate('Tabs', undefined, { pop: true })} />}
       </Stack.Screen>
       <Stack.Screen name="Account" options={{ animation: reduced ? 'fade' : 'slide_from_bottom' }}>
@@ -155,6 +156,7 @@ function SpacesTabs({ target, navigation, pickRequest }: {
       tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.line, height: 64 + insets.bottom, paddingTop: 6 } }}>
       <Tabs.Screen name="Home" options={{ tabBarIcon: icons.Home }}>
         {({ navigation: tabs }) => <TabScene><DashboardScreen openSpace={openSpace} openAccount={() => { moved(); navigation.navigate('Account'); }}
+          openActivity={() => { moved(); tabs.navigate('Activity'); }}
           joinSpace={() => { moved(); setJoining(true); }} settleUp={index?.data.spaces.some((space) => !space.is_archived && canSettle(space.id)) ? () => start('settlement') : undefined}
           logSaving={() => { moved(); tabs.navigate('Insights', { view: 'saved', add: Date.now() }); }}
           target={target ? {
@@ -173,7 +175,11 @@ function SpacesTabs({ target, navigation, pickRequest }: {
           } : undefined} /></TabScene>}
       </Tabs.Screen>
       <Tabs.Screen name="Activity" options={{ tabBarIcon: icons.Activity }}>
-        {() => <TabScene><HistoryScreen /></TabScene>}
+        {() => <TabScene><HistoryScreen openEntry={(spaceId, entry) => {
+          moved();
+          select(spaceId);
+          navigation.navigate('Space', { spaceId, entry }, { pop: true });
+        }} /></TabScene>}
       </Tabs.Screen>
       <Tabs.Screen name="Add" options={{ tabBarButton: () => <View className="flex-1 items-center">
         <PressableScale accessibilityRole="button" accessibilityLabel="Add expense" accessibilityState={{ disabled: !index }}

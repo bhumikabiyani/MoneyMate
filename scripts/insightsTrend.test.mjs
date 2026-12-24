@@ -5,7 +5,7 @@ import { describe, test } from 'node:test';
 const calc = await import('../src/services/screenCalculations.ts');
 const { createSpaceFixture } = await import('../src/services/spaceFixtures.ts');
 const { analyticsSummary, indexSpaceData, localDayIndex, spendByDay, MAX_TREND_DAYS } = await import('../src/services/spaceCalculations.ts');
-const { buildTrend, dayAt, runningTotals } = await import('../src/services/trend.ts');
+const { buildTrend, dayAt, heatLevels, leadingBlanks, runningTotals } = await import('../src/services/trend.ts');
 
 const TODAY = new Date(2026, 5, 15, 12, 0, 0); // 15 Jun 2026, local time
 const account = 'trend-test-account';
@@ -86,5 +86,29 @@ describe('trend line', () => {
     assert.equal(dayAt(-20, 300, 31), 0);
     assert.equal(dayAt(999, 300, 31), 30);
     assert.equal(dayAt(50, 300, 1), 0);
+  });
+});
+
+describe('spending calendar', () => {
+  test('nothing spent is level 0; spending days split into four shades by quartile', () => {
+    const levels = heatLevels([0, 100, 200, 300, 400, 5000, 0]);
+    assert.deepEqual(levels, [0, 1, 1, 2, 3, 4, 0]);
+  });
+
+  test('one huge day does not wash out the rest', () => {
+    const levels = heatLevels([50, 60, 70, 80, 100000]);
+    assert.ok(levels.slice(0, 4).every((level) => level >= 1));
+    assert.equal(levels[4], 4);
+    assert.ok(new Set(levels.slice(0, 4)).size >= 3, 'ordinary days still differ');
+  });
+
+  test('an empty month is all level 0', () => {
+    assert.deepEqual(heatLevels([0, 0, 0]), [0, 0, 0]);
+  });
+
+  test('weeks start on Monday', () => {
+    assert.equal(leadingBlanks(new Date(2026, 11, 1)), 1, '1 Dec 2026 is a Tuesday');
+    assert.equal(leadingBlanks(new Date(2026, 5, 1)), 0, '1 Jun 2026 is a Monday');
+    assert.equal(leadingBlanks(new Date(2026, 10, 1)), 6, '1 Nov 2026 is a Sunday');
   });
 });
