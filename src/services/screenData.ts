@@ -104,7 +104,11 @@ export function createScreenReads(database: ReadDatabase) {
         }
         const spend = [...spendByCategory(spendIndex, null, range).values()].reduce((total, amount) => total + paise(amount), 0n);
         const saved = savings.reduce((total, row) => total + paise(row.amount_saved), 0n);
-        return { spend: rupees(spend), saved: rupees(saved), owed: rupees(owed), owe: rupees(owe), balances };
+        // Shown on the Personal row: what this month cost there.
+        const personal = spaces.find((space) => space.type === 'personal')?.id;
+        const personalSpend = personal
+          ? rupees([...spendByCategory(spendIndex, personal, range).values()].reduce((total, amount) => total + paise(amount), 0n)) : null;
+        return { spend: rupees(spend), saved: rupees(saved), owed: rupees(owed), owe: rupees(owe), balances, personalSpend };
       });
     },
 

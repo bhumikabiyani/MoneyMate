@@ -81,7 +81,7 @@ function fixture(kind) {
     addSaving(_account, saving) { writes.push(saving.amount_saved); },
   };
   const native = Object.fromEntries(['Text', 'View', 'TextInput', 'TouchableOpacity', 'ScrollView'].map((name) => [name, name]));
-  const shared = { react, 'react-native': native, './ui/Text': { Text: 'Text' }, '../theme/tokens': tokens,
+  const shared = { react, 'react-native': native, './ui/Text': { Text: 'Text' }, '../theme/tokens': tokens, '../services/fastEntry': fastEntry,
     '../theme/ThemeProvider': { useTheme: () => ({ scheme: 'light', colors: tokens.palettes.light }) } };
   const { AmountInput } = loadScreen('../src/components/AmountInput.tsx', shared);
   for (const [name, module] of Object.entries({ AmountInput, Card: 'Card', Button: 'Button', Input: 'Input',

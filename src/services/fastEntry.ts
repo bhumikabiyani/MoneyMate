@@ -89,3 +89,21 @@ export function suggestCategory(title: string, pastNewestFirst: readonly { title
   const keyword = KEYWORDS.find(([id, words]) => offered.has(id) && words.test(typed));
   return keyword ? { categoryId: keyword[0], reason: 'keyword' } : null;
 }
+
+/**
+ * An amount as typed, with Indian digit grouping on the whole part (2428.25 →
+ * 2,428.25; 100000 → 1,00,000) for display. Done on the digits as text, so no
+ * length or precision is lost. Anything that isn't plain digits (with an
+ * optional decimal part) is shown exactly as typed.
+ */
+export function groupDigits(value: string): string {
+  const match = /^(\d+)(\.\d*)?$/.exec(value);
+  if (!match) return value;
+  const [, whole, decimals = ''] = match;
+  if (whole.length <= 3) return value;
+  const head = whole.slice(0, -3).replace(/\B(?=(\d{2})+$)/g, ',');
+  return `${head},${whole.slice(-3)}${decimals}`;
+}
+
+/** What a grouped amount field holds: the same text without the grouping commas. */
+export const ungroupDigits = (text: string) => text.replace(/,/g, '');

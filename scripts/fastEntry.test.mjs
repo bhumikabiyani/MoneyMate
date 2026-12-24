@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-const { amountText, pressKey, quickAmounts, suggestCategory } = await import('../src/services/fastEntry.ts');
+const { amountText, groupDigits, pressKey, quickAmounts, suggestCategory, ungroupDigits } = await import('../src/services/fastEntry.ts');
 const { amountError } = await import('../src/services/financialInputs.ts');
 
 const type = (keys, start = '') => [...keys].reduce((value, key) => pressKey(value, key === '<' ? 'back' : key), start);
@@ -98,5 +98,31 @@ describe('category from the title', () => {
   test('only categories the form offers', () => {
     assert.equal(suggestCategory('Office lunch', past, builtIn).categoryId, 'food', 'deleted custom category: falls back to words');
     assert.equal(suggestCategory('Swiggy', [], [{ id: 'travel' }]), null);
+  });
+});
+
+describe('amount display grouping', () => {
+  test('Indian grouping on the whole part, decimals as typed', () => {
+    assert.equal(groupDigits('2428.25'), '2,428.25');
+    assert.equal(groupDigits('100000'), '1,00,000');
+    assert.equal(groupDigits('12345678.5'), '1,23,45,678.5');
+    assert.equal(groupDigits('1000.'), '1,000.', 'a trailing point stays while typing');
+    assert.equal(groupDigits('999'), '999');
+    assert.equal(groupDigits(''), '');
+  });
+
+  test('anything that is not plain digits is shown exactly as typed', () => {
+    for (const raw of ['-24.99', '2e3', 'abc', '24..99', ' 12', '.5']) assert.equal(groupDigits(raw), raw);
+  });
+
+  test('no digits are lost on very long input', () => {
+    const raw = '999999999999999999999999999999.99';
+    assert.equal(ungroupDigits(groupDigits(raw)), raw);
+  });
+
+  test('grouping and ungrouping never change the value the form saves', () => {
+    for (const raw of ['1', '12', '123', '1234', '12345.6', '1234567.89', '0.5', '10000000000']) {
+      assert.equal(ungroupDigits(groupDigits(raw)), raw);
+    }
   });
 });

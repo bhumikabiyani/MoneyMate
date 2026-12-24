@@ -143,7 +143,9 @@ export function dashboardSummary(index: SpaceIndex, now: Date) {
     const date = new Date(saving.date);
     return date >= month.start && date <= month.end ? total + paise(saving.amount_saved) : total;
   }, 0n);
-  return { spend: sum(spendByCategory(index, null, month).values()), owed: rupees(owed), owe: rupees(owe), saved: rupees(saved), balances };
+  const personal = index.data.spaces.find((space) => space.type === 'personal')?.id;
+  return { spend: sum(spendByCategory(index, null, month).values()), owed: rupees(owed), owe: rupees(owe), saved: rupees(saved), balances,
+    personalSpend: personal ? sum(spendByCategory(index, personal, month).values()) : null };
 }
 
 export type SpaceHistoryFilters = { search: string; categoryId: string; payerId: string; min: string; max: string };
