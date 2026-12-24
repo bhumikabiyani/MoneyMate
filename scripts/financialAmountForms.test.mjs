@@ -4,6 +4,7 @@ import { describe, test } from 'node:test';
 import React from 'react';
 import ts from 'typescript';
 import * as financialInputs from '../src/services/financialInputs.ts';
+import * as fastEntry from '../src/services/fastEntry.ts';
 import * as money from '../src/services/money.ts';
 import * as dateRanges from '../src/services/dateRanges.ts';
 import * as categoryNames from '../src/utils/categoryNames.ts';
@@ -84,7 +85,8 @@ function fixture(kind) {
     '../theme/ThemeProvider': { useTheme: () => ({ scheme: 'light', colors: tokens.palettes.light }) } };
   const { AmountInput } = loadScreen('../src/components/AmountInput.tsx', shared);
   for (const [name, module] of Object.entries({ AmountInput, Card: 'Card', Button: 'Button', Input: 'Input',
-    DatePicker: 'DatePicker', CategorySelector: 'CategorySelector', Modal: 'Modal', Avatar: 'Avatar', NewCategory: 'NewCategory' })) {
+    DatePicker: 'DatePicker', CategorySelector: 'CategorySelector', Modal: 'Modal', Avatar: 'Avatar', NewCategory: 'NewCategory',
+    AmountKeypad: 'AmountKeypad' })) {
     for (const prefix of ['../../components/', '../components/']) {
       shared[prefix + name] = { [name]: module };
     }
@@ -98,6 +100,7 @@ function fixture(kind) {
   Object.assign(shared, ui('../../components/ui/'));
   shared['lucide-react-native'] = new Proxy({}, { get: (_, name) => name });
   shared['../../services/financialInputs'] = financialInputs;
+  shared['../../services/fastEntry'] = fastEntry;
   shared['../services/financialInputs'] = financialInputs;
   const render = (component, props) => {
     hook = 0;
