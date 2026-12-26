@@ -94,7 +94,8 @@ export const AnalyticsScreen: React.FC = () => {
             {/* A whole month (this or last): the same days as a calendar. */}
             {daily && !custom && <View className="rounded-card bg-surface border border-line p-4 mb-4">
               <Text variant="overline" tone="muted" className="mb-2">Spending calendar</Text>
-              <SpendingCalendar daily={daily} start={range.start} />
+              {/* Keyed by month so a day picked in one month isn't carried into the next. */}
+              <SpendingCalendar key={range.start.getTime()} daily={daily} start={range.start} />
             </View>}
             <Text variant="overline" tone="muted" className="mb-2">By category</Text>
             <View className="rounded-card bg-surface border border-line px-4 py-1">
