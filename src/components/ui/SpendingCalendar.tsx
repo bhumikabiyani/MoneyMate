@@ -23,7 +23,9 @@ export function SpendingCalendar({ daily, start, today = new Date() }: { daily: 
   const { colors } = useTheme();
   const levels = useMemo(() => heatLevels(daily), [daily]);
   const elapsed = localDayIndex(start, today); // days after this are in the future
-  const [picked, setPicked] = useState<number | null>(null);
+  const [chosen, setPicked] = useState<number | null>(null);
+  // A pick outside this month's days (the data changed under it) reads as no pick.
+  const picked = chosen !== null && chosen < daily.length ? chosen : null;
   const cells = [...Array.from({ length: leadingBlanks(start) }, () => null), ...daily.map((_, day) => day)];
   const date = (day: number) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + day);
   const busiest = daily.reduce((best, amount, day) => (amount > (daily[best] ?? 0) ? day : best), 0);
