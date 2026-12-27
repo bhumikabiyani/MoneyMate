@@ -51,6 +51,7 @@ run only its own script.
 | `firebase.json`, `.firebaserc` | Hosting config for the `invite` target in `money-mate-3a330`. |
 | `hosting/invite/.well-known/assetlinks.json` | App Link verification: package and signing certificates. |
 | `hosting/invite/invite.html` | The blank redirect page for `/invite` and `/invite/*`. |
+| `hosting/invite/privacy/index.html`, `hosting/invite/delete-account/index.html`, `hosting/invite/legal.css` | The privacy policy (`/privacy/`) and account deletion page (`/delete-account/`) that Google Play and the Google sign-in consent screen link to. Static, no scripts. Placeholders marked `[...]` must be filled in before deploying. |
 | `src/navigation/inviteLinks.ts` | Builds and parses the links and the referrer. |
 | `src/services/installReferrer.ts` | Reads the Play install referrer once. |
 | `app.config.js` | Adds the verified App Link when `EXPO_PUBLIC_INVITE_LINK_HOST` is set. |
