@@ -1,0 +1,63 @@
+/* Shared by /privacy/ and /delete-account/. No scripts, no web fonts, no third-party requests. */
+:root {
+  color-scheme: light dark;
+  --ink: #10272c;
+  --muted: #4b6268;
+  --canvas: #f6f8f7;
+  --surface: #ffffff;
+  --line: #dbe3e1;
+  --primary: #0e5e63;
+  --warn-bg: #fff4dd;
+  --warn-line: #e9c46a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #e8f1ef;
+    --muted: #a3b7b3;
+    --canvas: #0b1f24;
+    --surface: #10292f;
+    --line: #22414a;
+    --primary: #6fe0d2;
+    --warn-bg: #3a2f12;
+    --warn-line: #8a6d1d;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--ink);
+  font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+main { max-width: 720px; margin: 0 auto; padding: 32px 20px 64px; }
+header { margin-bottom: 28px; }
+.brand { font-weight: 800; letter-spacing: .02em; color: var(--primary); text-decoration: none; }
+h1 { font-size: 30px; line-height: 1.2; margin: 12px 0 6px; }
+h2 { font-size: 20px; margin: 36px 0 8px; }
+h3 { font-size: 16px; margin: 20px 0 4px; }
+p, li { color: var(--ink); }
+.meta { color: var(--muted); font-size: 14px; margin: 0; }
+a { color: var(--primary); }
+ul, ol { padding-left: 22px; }
+li { margin: 4px 0; }
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 16px 20px;
+  margin: 16px 0;
+}
+.card > :first-child { margin-top: 0; }
+.card > :last-child { margin-bottom: 0; }
+table { width: 100%; border-collapse: collapse; font-size: 15px; }
+th, td { text-align: left; vertical-align: top; padding: 10px 8px; border-top: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; border-top: 0; }
+.todo {
+  background: var(--warn-bg);
+  border: 1px dashed var(--warn-line);
+  border-radius: 6px;
+  padding: 0 4px;
+  font-weight: 600;
+}
+footer { margin-top: 48px; color: var(--muted); font-size: 14px; }

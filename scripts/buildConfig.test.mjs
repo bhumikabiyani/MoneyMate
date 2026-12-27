@@ -204,11 +204,59 @@ describe('Firebase Hosting for invitation links (#44)', () => {
 
   test('the page may run only its own script', () => {
     const hash = 'sha256-' + createHash('sha256').update(script).digest('base64');
-    const policies = hosting.headers.flatMap((rule) => rule.headers).filter((h) => h.key === 'Content-Security-Policy');
+    const policies = hosting.headers.filter((rule) => rule.source.startsWith('/invite'))
+      .flatMap((rule) => rule.headers).filter((h) => h.key === 'Content-Security-Policy');
     assert.ok(policies.length >= 1);
     for (const { value } of policies) {
       assert.match(value, /default-src 'none'/);
       assert.ok(value.includes(`script-src '${hash}'`), 'update the hash in firebase.json after editing invite.html');
     }
+  });
+});
+
+describe('Privacy policy and account deletion pages (Google Play)', () => {
+  const read = (file) => readFileSync(path.join(ROOT, file), 'utf8');
+  const hosting = JSON.parse(read('firebase.json')).hosting;
+  const pages = { '/privacy': 'hosting/invite/privacy/index.html', '/delete-account': 'hosting/invite/delete-account/index.html' };
+
+  test('are served from the hosting folder without scripts, under a policy that allows only their own stylesheet', () => {
+    for (const [route, file] of Object.entries(pages)) {
+      const page = read(file);
+      assert.doesNotMatch(page, /<script|<iframe|<form|\son[a-z]+=/i, `${file} must stay static`);
+      assert.doesNotMatch(page, /noindex/, `${file} must be readable by Play's reviewers`);
+      assert.match(page, /<link rel="stylesheet" href="\/legal.css">/);
+      const rule = hosting.headers.find((entry) => entry.source === `${route}{,/**}`);
+      assert.ok(rule, `firebase.json needs headers for ${route}`);
+      const csp = rule.headers.find((h) => h.key === 'Content-Security-Policy').value;
+      assert.equal(csp, "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+      // Routes come from the folder's index.html, not from a rewrite or redirect.
+      assert.ok(!(hosting.rewrites ?? []).some((entry) => entry.source.startsWith(route)));
+      assert.ok(!(hosting.redirects ?? []).some((entry) => (entry.source ?? '').startsWith(route)));
+    }
+    assert.ok(readFileSync(path.join(ROOT, 'hosting/invite/legal.css')).length > 0);
+  });
+
+  test('link to each other, and the deletion page says how to delete with and without the app', () => {
+    assert.match(read(pages['/privacy']), /href="\/delete-account\/"/);
+    const deletion = read(pages['/delete-account']);
+    assert.match(deletion, /href="\/privacy\/"/);
+    assert.match(deletion, /com\.moneymate\.app/);
+    assert.match(deletion, /Delete account/);
+    assert.match(deletion, /Without the app/);
+    assert.match(deletion, /What is deleted/);
+    assert.match(deletion, /What is kept/);
+  });
+
+  test('describe the same deletion the app does', () => {
+    const deletion = read(pages['/delete-account']);
+    // The in-app button labels the page walks through.
+    const account = read('src/screens/AccountScreen.tsx');
+    for (const label of ['Delete account', 'Delete my account']) {
+      assert.ok(account.includes(`"${label}"`) || account.includes(`'${label}'`), `AccountScreen no longer says "${label}"`);
+      assert.ok(deletion.includes(label));
+    }
+    // Both the app's explanation and the page name what others see afterwards.
+    assert.ok(read('src/screens/accountDeletionController.ts').includes('Deleted user'));
+    assert.ok(deletion.includes('Deleted user'));
   });
 });
