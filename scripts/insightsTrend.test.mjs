@@ -4,7 +4,7 @@ import { describe, test } from 'node:test';
 
 const calc = await import('../src/services/screenCalculations.ts');
 const { createSpaceFixture } = await import('../src/services/spaceFixtures.ts');
-const { analyticsSummary, indexSpaceData, localDayIndex, spendByDay, MAX_TREND_DAYS } = await import('../src/services/spaceCalculations.ts');
+const { analyticsSummary, indexSpaceData, localDayIndex, recentExpenses, spaceHistory, spendByDay, MAX_TREND_DAYS } = await import('../src/services/spaceCalculations.ts');
 const { buildTrend, dayAt, heatLevels, leadingBlanks, runningTotals } = await import('../src/services/trend.ts');
 
 const TODAY = new Date(2026, 5, 15, 12, 0, 0); // 15 Jun 2026, local time
@@ -110,5 +110,25 @@ describe('spending calendar', () => {
     assert.equal(leadingBlanks(new Date(2026, 11, 1)), 1, '1 Dec 2026 is a Tuesday');
     assert.equal(leadingBlanks(new Date(2026, 5, 1)), 0, '1 Jun 2026 is a Monday');
     assert.equal(leadingBlanks(new Date(2026, 10, 1)), 6, '1 Nov 2026 is a Sunday');
+  });
+});
+
+describe('Home Recent', () => {
+  const expense = (id, date) => ({ id, date, title: id, amount: 10, category_id: 'food', space_id: 's1', paid_by: account, notes: null });
+
+  test('newest first, and on the same day in the order Activity shows (id ascending)', () => {
+    const rows = [expense('b', '2026-06-14'), expense('c', '2026-06-15'), expense('a', '2026-06-15'), expense('d', '2026-06-10')];
+    assert.deepEqual(recentExpenses(rows).map((row) => row.id), ['a', 'c', 'b']);
+    assert.deepEqual(recentExpenses(rows, 10).map((row) => row.id), ['a', 'c', 'b', 'd']);
+  });
+
+  test('matches the top of Activity for the same expenses', async () => {
+    const data = await createSpaceFixture(account, TODAY).load(account);
+    // Activity keeps the server's load order (date desc, id asc) within a day.
+    const loaded = [...data.expenses].sort((a, b) => Date.parse(b.date) - Date.parse(a.date) || (a.id < b.id ? -1 : 1));
+    const activityFromLoaded = spaceHistory(indexSpaceData({ ...data, expenses: loaded }), null, { search: '', categoryId: '', payerId: '', min: '', max: '' })
+      .filter((item) => item.kind === 'expense').map((item) => item.row.id);
+    assert.ok(activityFromLoaded.length >= 3);
+    assert.deepEqual(recentExpenses(loaded).map((row) => row.id), activityFromLoaded.slice(0, 3));
   });
 });

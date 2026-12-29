@@ -127,10 +127,14 @@ export function spaceLedger(index: SpaceIndex, spaceId: string) {
 
 export type RecentExpense = Pick<SpaceExpense, 'id' | 'title' | 'amount' | 'category_id' | 'space_id' | 'date'>;
 
-/** Home's "Recent": the newest expenses (by date, then id), at most `count`. Settlements aren't spending. */
+/**
+ * Home's "Recent": the newest expenses, at most `count`. Settlements aren't spending.
+ * Same order as Activity and the server (date newest first, then id ascending), so the
+ * rows Home shows are the ones at the top of Activity.
+ */
 export function recentExpenses(expenses: readonly SpaceExpense[], count = 3): RecentExpense[] {
   return [...expenses]
-    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime() || (a.id < b.id ? 1 : -1))
+    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .slice(0, count)
     .map(({ id, title, amount, category_id, space_id, date }) => ({ id, title, amount, category_id, space_id, date }));
 }
