@@ -71,21 +71,37 @@ version matches its native fingerprint.
 ## 3. Preview OTA update
 
 ```bash
-eas update --channel preview --environment preview --platform android --message "Describe the change"
+npm run update:preview -- --check                       # every check, publishes nothing
+npm run update:preview -- -m "Describe the change"
 ```
 
-`--environment` is required for Expo SDK 55+ (it loads that environment's variables
-into the bundle). On the phone: open the app (it downloads the update in the
-background), close it fully, open again: the update is now running.
+`scripts/publish-update.mjs` runs `eas update` only when the update can reach someone.
+It stops if there are uncommitted changes, `google-services.json` is missing (the
+fingerprint would be wrong), `node_modules` is out of date, or no build on the channel
+has the same fingerprint. It lists the builds the update reaches. It ignores your local
+`.env`; values come from the EAS environment only.
+
+### What people see
+
+- At every cold start the app looks for an update and downloads it in the background.
+  It also looks when it returns to the front, at most every 15 minutes.
+- Once downloaded, Home shows **Update ready** with a Restart button. Without a tap, the
+  update starts the next time the app is fully closed and opened. The app never restarts
+  by itself, so nobody loses a half-typed expense.
+- The end of Account shows the version and, when an update is running, the first 8
+  characters of its id. Compare it with `eas update:list --branch <channel>`.
+
+Development builds and Expo Go don't receive updates.
 
 ## 4. Production
 
 ```bash
 eas build --platform android --profile production      # .aab; versionCode auto-incremented remotely
-eas update --channel production --environment production --platform android --message "..."
-# staged rollout:
-eas update --channel production --environment production --platform android --message "..." --rollout-percentage 10
+npm run update:production -- -m "..."
+npm run update:production -- -m "..." --rollout 10     # staged rollout: 10% of users first
 ```
+
+A production update must already be merged into `main` or `main-revamp`.
 
 Submitting to Google Play is a separate, manual step (`eas submit` is not configured).
 
@@ -102,10 +118,16 @@ eas fingerprint:compare --build-id <build-id>   # current project vs that build
 
 If they differ, the update would not reach that build: make a new build instead.
 
+`fingerprint.config.js` leaves the npm scripts and `.gitignore` out of the fingerprint:
+they don't change the native app. Changing that file changes the fingerprint.
+`EXPO_PUBLIC_INVITE_LINK_HOST` is part of the fingerprint, because it sets the Android
+link filter: changing it needs a new build.
+
 ### OTA is enough for
 
 JS/TS changes (screens, services, parsing, styles), images and other assets bundled
-by Metro, `EXPO_PUBLIC_*` value changes for that environment.
+by Metro, `EXPO_PUBLIC_*` value changes for that environment (except
+`EXPO_PUBLIC_INVITE_LINK_HOST`).
 
 ### A new native build is required for
 
@@ -119,7 +141,7 @@ config, backup settings, or anything else under `expo.android` / `plugins` in
 
 1. Build (or reuse) a **preview** APK from the same commit as production.
 2. Publish the change to `preview` and verify it on a device (close/reopen twice).
-3. Publish the **same commit** to `production` with `--environment production`
+3. Publish the **same commit** to `production` with `npm run update:production`
    (don't republish the preview bundle to production: it contains preview's
    `EXPO_PUBLIC_*` values). Prefer a staged rollout.
 
