@@ -19,6 +19,7 @@ import { Segmented } from '../../components/ui/Segmented';
 import { Text } from '../../components/ui/Text';
 import { amountError, expenseFields, parsePaise, settlementFields, splitTotalError, type EditableExpense, type ExpenseFields,
   type SettlementFields } from '../../services/financialInputs';
+import { fillShares, leaveShare, typeShare, type SplitShare } from '../../services/splitFill';
 import type { SpaceCategory } from '../../services/spaces';
 
 type Person = { id: string; name: string; /** Profile emoji, shown in place of initials. */ avatar?: string | null };
@@ -52,7 +53,7 @@ function equalSplitHint(amount: string, count: number, payerName?: string): stri
 /** What has been typed into an expense form, kept by the screen so a remount doesn't lose it. */
 export type ExpenseDraft = {
   title: string; amount: string; amountTouched: boolean; categoryId: string; payer: string; date: Date; notes: string;
-  equal: boolean; shares: { id: string; amount: string }[];
+  equal: boolean; shares: SplitShare[];
 };
 
 export function ExpenseForm({ disabled, writing, onClose, onSave, baseline, detected, personalOwner, categories, people, newCategory,
@@ -83,8 +84,8 @@ export function ExpenseForm({ disabled, writing, onClose, onSave, baseline, dete
   const [date, setDate] = useState(draft?.date ?? (baseline ? new Date(baseline.date) : detected?.date ?? new Date()));
   const [notes, setNotes] = useState(draft?.notes ?? baseline?.notes ?? '');
   const [equal, setEqual] = useState(draft?.equal ?? !baseline);
-  const [shares, setShares] = useState(() => draft?.shares ?? (baseline
-    ? baseline.expense_splits.map((row) => ({ id: row.user_id, amount: row.amount_owed.toFixed(2) }))
+  const [shares, setShares] = useState<SplitShare[]>(() => draft?.shares ?? (baseline
+    ? baseline.expense_splits.map((row) => ({ id: row.user_id, amount: row.amount_owed.toFixed(2), manual: true }))
     : people.map(({ id }) => ({ id, amount: '' }))));
   useEffect(() => {
     onDraftChange?.({ title, amount, amountTouched, categoryId, payer, date, notes, equal, shares });
@@ -112,7 +113,8 @@ export function ExpenseForm({ disabled, writing, onClose, onSave, baseline, dete
   const [addingCategory, setAddingCategory] = useState(false);
   const [created, setCreated] = useState<string | null>(null);
   const paymentError = amountError(amount);
-  const customShares = !personalOwner && !equal ? shares : [];
+  const filled = fillShares(amount, shares, payer);
+  const customShares = !personalOwner && !equal ? filled : [];
   const hasInvalidShare = customShares.some(({ amount: share }) => amountError(share, true));
   const totalError = customShares.length && !paymentError && !hasInvalidShare
     ? splitTotalError(parsePaise(amount), customShares.map(({ amount: share }) => parsePaise(share, true)))
@@ -140,7 +142,7 @@ export function ExpenseForm({ disabled, writing, onClose, onSave, baseline, dete
   async function save() {
     setError('');
     try {
-      await onSave(expenseFields({ title, amount, categoryId, payer, date, notes, equal, shares }, {
+      await onSave(expenseFields({ title, amount, categoryId, payer, date, notes, equal, shares: filled }, {
         active: people.map(({ id }) => id), personalOwner, categories,
       }));
     } catch (err) { setError(err instanceof Error ? err.message : 'Could not save the expense.'); }
@@ -184,10 +186,13 @@ export function ExpenseForm({ disabled, writing, onClose, onSave, baseline, dete
       {shares.filter(({ id }) => !people.some((person) => person.id === id)).map(({ id }, i) => <Button
         key={id} title={`Remove unavailable share ${i + 1}`} size="sm" variant="outline" className="mb-2"
         onPress={() => setShares((current) => current.filter((share) => share.id !== id))} />)}
-      {!equal && shares.filter(({ id }) => people.some((person) => person.id === id)).map(({ id, amount: share }) =>
+      {!equal && shares.length > 1 && <Text variant="caption" tone="muted" className="mb-3">
+        {shares.length === 2 ? 'Enter one amount and the other fills in.' : 'Enter the amounts you know. The rest is split equally.'}</Text>}
+      {!equal && filled.filter(({ id }) => people.some((person) => person.id === id)).map(({ id, amount: share, manual }) =>
         <Input key={id} label={people.find((person) => person.id === id)?.name} placeholder="0.00" value={share} keyboardType="decimal-pad"
-          error={amountError(share, true)}
-          onChangeText={(value) => setShares((current) => current.map((entry) => entry.id === id ? { id, amount: value } : entry))} />)}
+          error={manual || share !== '' ? amountError(share, true) : undefined} selectTextOnFocus={!manual}
+          onFocus={() => setKeypad(false)} onBlur={() => setShares((current) => leaveShare(current, id))}
+          onChangeText={(value) => setShares((current) => typeShare(current, id, value))} />)}
       {totalError && <FormError message={totalError} />}
     </>}
     <DatePicker label="Date" value={date} onChange={setDate} />
