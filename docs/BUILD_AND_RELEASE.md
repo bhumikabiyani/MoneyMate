@@ -101,7 +101,7 @@ npm run update:production -- -m "..."
 npm run update:production -- -m "..." --rollout 10     # staged rollout: 10% of users first
 ```
 
-A production update must already be merged into `main` or `main-revamp`.
+A production update must already be merged into `main`.
 
 Submitting to Google Play is a separate, manual step (`eas submit` is not configured).
 

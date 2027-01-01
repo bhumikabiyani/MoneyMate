@@ -14,8 +14,8 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 export const CHANNELS = ['preview', 'production'];
-/** Production updates must already be merged into one of these. */
-export const RELEASE_BRANCHES = ['origin/main', 'origin/main-revamp'];
+/** Production updates must already be merged into this branch. */
+export const RELEASE_BRANCH = 'origin/main';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export function parseOptions(argv) {
@@ -37,7 +37,7 @@ export function parseOptions(argv) {
 /** Why this checkout can't be published, or null. */
 export function checkoutProblem({ channel, dirty, merged, hasGoogleServices, dependenciesMatch }) {
   if (dirty) return 'There are uncommitted changes. Commit them first, so the update matches a commit.';
-  if (channel === 'production' && !merged) return `This commit isn't on ${RELEASE_BRANCHES.join(' or ')}. Merge it before sending it to production.`;
+  if (channel === 'production' && !merged) return `This commit isn't on ${RELEASE_BRANCH}. Merge it before sending it to production.`;
   if (!hasGoogleServices) return 'google-services.json is missing. Without it the fingerprint is wrong and the update reaches nobody.';
   if (!dependenciesMatch) return 'node_modules does not match package-lock.json. Run: npm ci';
   return null;
@@ -72,7 +72,7 @@ function main() {
   const problem = checkoutProblem({
     channel: options.channel,
     dirty: output('git', ['status', '--porcelain']).trim() !== '',
-    merged: RELEASE_BRANCHES.some((branch) => run('git', ['merge-base', '--is-ancestor', 'HEAD', branch]).status === 0),
+    merged: run('git', ['merge-base', '--is-ancestor', 'HEAD', RELEASE_BRANCH]).status === 0,
     hasGoogleServices: Boolean(process.env.GOOGLE_SERVICES_JSON) || existsSync(path.join(ROOT, 'google-services.json')),
     dependenciesMatch: run('npm', ['ls', '--depth=0']).status === 0,
   });
