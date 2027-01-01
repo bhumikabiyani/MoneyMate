@@ -28,10 +28,11 @@ export async function createExpenseFromInbox<T>(
     try {
       claim = await InboxService.claimForAdd(inboxItemId);
     } catch {
-      claim = 'missing' as const; // storage unavailable: don't block creating the expense
+      return { status: 'failed', error: new Error('The Inbox claim could not be saved.') };
     }
     if (claim === 'already-added' || claim === 'in-progress') return { status: 'duplicate', reason: claim };
-    claimed = claim === 'claimed';
+    if (claim !== 'claimed') return { status: 'failed', error: new Error('The Inbox claim is unavailable.') };
+    claimed = true;
   }
 
   let value: T;

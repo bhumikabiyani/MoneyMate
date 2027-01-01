@@ -24,30 +24,55 @@ class ExpenseInboxModule : Module() {
       true
     }
 
+    /** Binds the account new captures belong to; null (signed out) stops capture. */
+    AsyncFunction("setCaptureOwner") { owner: String? ->
+      val ctx = appContext.reactContext ?: return@AsyncFunction false
+      InboxEventStore.store(ctx).setCaptureOwner(owner)
+    }
+
+    /** Authorises capture for the bound account until `untilMs` (capped natively). */
+    AsyncFunction("renewCaptureLease") { owner: String, untilMs: Double ->
+      val ctx = appContext.reactContext ?: return@AsyncFunction false
+      InboxEventStore.store(ctx).renewLease(owner, untilMs.toLong())
+    }
+
+    AsyncFunction("getCaptureOwner") {
+      val ctx = appContext.reactContext ?: return@AsyncFunction null
+      InboxEventStore.store(ctx).captureOwner()
+    }
+
+    /** { owner, state: on | off | paused } for the home-screen widget; null when signed out. */
+    AsyncFunction("getCaptureStatus") {
+      val ctx = appContext.reactContext ?: return@AsyncFunction null
+      InboxEventStore.store(ctx).status()?.let { mapOf("owner" to it.owner, "state" to it.state) }
+    }
+
+    AsyncFunction("setAccountCaptureConsent") { owner: String, allowed: Boolean ->
+      val ctx = appContext.reactContext ?: return@AsyncFunction false
+      InboxEventStore.store(ctx).setConsent(owner, allowed)
+    }
+
     /**
-     * Two-phase drain: returns { batchId, events }. The events stay on disk until
-     * ackDrain(batchId) is called after JS has persisted them; an un-acked batch
-     * is returned again on the next call (e.g. after the app was killed).
+     * Two-phase drain of one account's queue: returns { batchId, events }. The
+     * events stay on disk until ackOwnedDrain(owner, batchId). Only the current
+     * capture owner can drain; the pre-account device-wide queue is never drained.
      */
-    AsyncFunction("beginDrain") {
+    AsyncFunction("beginOwnedDrain") { owner: String ->
       val ctx = appContext.reactContext
         ?: return@AsyncFunction mapOf("batchId" to null, "events" to emptyList<Map<String, Any?>>())
-      val batch = InboxEventStore.log(ctx).beginDrain()
+      val batch = InboxEventStore.store(ctx).beginDrain(owner)
       mapOf("batchId" to batch.batchId, "events" to batch.events.map { InboxEventLog.toMap(it) })
     }
 
-    AsyncFunction("ackDrain") { batchId: String ->
+    AsyncFunction("ackOwnedDrain") { owner: String, batchId: String ->
       val ctx = appContext.reactContext ?: return@AsyncFunction false
-      InboxEventStore.log(ctx).ack(batchId)
+      InboxEventStore.store(ctx).ack(owner, batchId)
     }
 
-    /** Legacy one-shot drain (begin + immediate ack). Kept for compatibility. */
-    AsyncFunction("drainEvents") {
-      val ctx = appContext.reactContext ?: return@AsyncFunction emptyList<Map<String, Any?>>()
-      val log = InboxEventStore.log(ctx)
-      val batch = log.beginDrain()
-      batch.batchId?.let { log.ack(it) }
-      batch.events.map { InboxEventLog.toMap(it) }
+    /** Deletes a deleted account's queue and consent (#15). Refused while it is bound. */
+    AsyncFunction("forgetOwner") { owner: String ->
+      val ctx = appContext.reactContext ?: return@AsyncFunction false
+      InboxEventStore.store(ctx).forgetOwner(owner)
     }
   }
 }

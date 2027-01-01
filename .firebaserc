@@ -1,0 +1,15 @@
+{
+  "projects": {
+    "default": "money-mate-3a330"
+  },
+  "targets": {
+    "money-mate-3a330": {
+      "hosting": {
+        "invite": [
+          "moneymate-invite"
+        ]
+      }
+    }
+  },
+  "etags": {}
+}

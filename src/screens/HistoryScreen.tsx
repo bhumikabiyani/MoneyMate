@@ -1,381 +1,221 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import {
-  View,
-  Text,
-  FlatList,
-  TouchableOpacity,
-  ActivityIndicator,
-  Alert
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, FlatList, RefreshControl, View } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
+import { Pencil, ReceiptText, Search, SearchX, Share2, SlidersHorizontal, Trash2 } from 'lucide-react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
-import { useUser } from '../hooks/useUser';
-import { DBService } from '../services/db';
-import { Expense } from '../types';
-import { Card } from '../components/Card';
-import { Input } from '../components/Input';
 import { Button } from '../components/Button';
+import { Input } from '../components/Input';
 import { Modal } from '../components/Modal';
-import { useIsFocused } from '@react-navigation/native';
-import { LoadErrorCard, StaleDataBanner } from '../components/LoadError';
-import { useLatestLoad } from '../hooks/useLatestLoad';
-import { deriveLoadView } from '../utils/latestLoad';
-import { buildHistoryCsv, filterHistoryExpenses, hasActiveHistoryFilters } from '../services/screenCalculations';
-import { EMPTY_HISTORY, fetchHistoryData, HistoryData } from '../services/screenData';
+import { Chip } from '../components/ui/Chip';
+import { EmptyState } from '../components/ui/EmptyState';
+import { Icon } from '../components/ui/Icon';
+import { PressableScale } from '../components/ui/PressableScale';
+import { Text } from '../components/ui/Text';
+import { useTheme } from '../theme/ThemeProvider';
+import { distinctCategoryNames } from '../utils/categoryNames';
+import { buildSpaceHistoryCsv, emptyHistoryFilters, spaceHistory, type SpaceHistoryFilters, type SpaceTransaction } from '../services/spaceCalculations';
+import { SpaceLoadContent, SpaceSwitcher } from './spaces/SpaceControls';
+import { ActivityRow, DayHeader, TransactionSheet } from './spaces/activity';
+import { dayTotals } from '../services/dayTotals';
+import { CategoryGlyph } from '../components/ui/CategoryGlyph';
+import { SwipeRow } from '../components/ui/SwipeRow';
+import type { SpaceEntryAction } from '../navigation/types';
+import Animated from 'react-native-reanimated';
+import { useStaggerIn } from '../components/ui/stagger';
+import { useSpaces } from './spaces/SpaceWorkspace';
+import { useHistoryPages, useSpaceRead } from './spaces/useSpaceRead';
+import type { ScreenReads } from '../services/screenData';
+import { SpaceAccessError } from '../services/spaces';
 
-// Created once: constructing Intl formatters per row is expensive on Hermes.
-const ROW_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
-const CSV_DATE_FMT = new Intl.DateTimeFormat('en-IN');
-const formatCsvDate = (d: Date) => CSV_DATE_FMT.format(d);
-
-export const HistoryScreen: React.FC = () => {
-  const { user } = useUser();
-  const isFocused = useIsFocused();
-
-  // Data
-  const { state: loadState, run } = useLatestLoad<HistoryData>();
-  const userId = user?.id;
-  const loadKey = `history:${userId ?? ''}`;
-  const view = deriveLoadView(loadState, loadKey);
-  const data = view.kind === 'content' ? view.data : EMPTY_HISTORY;
-  const { expenses, settlements, savings, groups, categories, members } = data;
-
-  // Search & Filter states
-  const [searchQuery, setSearchQuery] = useState('');
-  const [filterModalVisible, setFilterModalVisible] = useState(false);
-  
-  // Active filters
-  const [selectedGroupId, setSelectedGroupId] = useState('all');
-  const [selectedCategoryId, setSelectedCategoryId] = useState('all');
-  const [selectedPayerId, setSelectedPayerId] = useState('all');
-  const [minAmount, setMinAmount] = useState('');
-  const [maxAmount, setMaxAmount] = useState('');
-
-  const loadHistoryData = useCallback(
-    (force = false) => {
-      if (!userId) return Promise.resolve();
-      return run(`history:${userId}`, () => fetchHistoryData(userId), { force });
-    },
-    [userId, run]
-  );
-
-  useEffect(() => {
-    if (userId && isFocused) {
-      loadHistoryData();
-    }
-  }, [userId, isFocused, loadHistoryData]);
-
-  const filters = { searchQuery, groupId: selectedGroupId, categoryId: selectedCategoryId, payerId: selectedPayerId, minAmount, maxAmount };
-  const filtersActive = hasActiveHistoryFilters(filters);
-
-  const filteredExpenses = useMemo(
-    () => filterHistoryExpenses(expenses, filters),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [expenses, searchQuery, selectedGroupId, selectedCategoryId, selectedPayerId, minAmount, maxAmount]
-  );
-
-  // O(1) lookups instead of Array.find per rendered row
-  const groupNameById = useMemo(() => new Map(groups.map((g) => [g.id, g.name])), [groups]);
-  const categoryIconById = useMemo(() => new Map(categories.map((c) => [c.id, c.icon])), [categories]);
-  const memberNameById = useMemo(() => new Map(members.map((m) => [m.id, m.name])), [members]);
-
-  const resetFilters = () => {
-    setSelectedGroupId('all');
-    setSelectedCategoryId('all');
-    setSelectedPayerId('all');
-    setMinAmount('');
-    setMaxAmount('');
-    setSearchQuery('');
+export function HistoryScreen({ openEntry }: {
+  /** Opens the entry's space and starts its edit or delete there, with that space's checks. */
+  openEntry?(spaceId: string, entry: SpaceEntryAction): void;
+} = {}) {
+  const { accountId, index, scope, reads, canExport, isCurrentSnapshot, refresh, refreshing, invalidateAccess, financialRevision } = useSpaces();
+  // Who may change an entry: its author, or an owner or admin of its (active, not archived) space.
+  const canChange = (spaceId: string, createdBy: string | null | undefined) => {
+    const space = index?.spaces.get(spaceId);
+    const me = index?.members.get(spaceId)?.find((member) => member.user_id === accountId && member.status === 'active');
+    return !!space && !space.is_archived && !!me && !!createdBy && (createdBy === accountId || me.role === 'owner' || me.role === 'admin');
   };
+  const { colors } = useTheme();
+  const [opened, setOpened] = useState<SpaceTransaction | null>(null);
+  const [modalVisible, setModalVisible] = useState(false);
+  const [filters, setFilters] = useState(emptyHistoryFilters);
+  const [exporting, setExporting] = useState(false);
+  const exportLock = useRef(false);
+  const update = (key: keyof SpaceHistoryFilters, value: string) => setFilters((previous) => ({ ...previous, [key]: value }));
+  const choices = useMemo(() => {
+    if (!index) return { categories: [], profiles: [] };
+    if (scope === null) return { categories: distinctCategoryNames(index.data.categories, (id) => index.spaces.get(id)?.name), profiles: index.data.profiles };
+    const memberIds = new Set((index.members.get(scope) ?? []).map((member) => member.user_id));
+    return {
+      categories: index.data.categories.filter((category) => category.space_id === null || category.space_id === scope),
+      profiles: index.data.profiles.filter((profile) => memberIds.has(profile.id)),
+    };
+  }, [index, scope]);
+  const applied = useMemo(() => ({
+    ...filters,
+    categoryId: choices.categories.some((category) => category.id === filters.categoryId) ? filters.categoryId : '',
+    payerId: choices.profiles.some((profile) => profile.id === filters.payerId) ? filters.payerId : '',
+  }), [filters, choices]);
+  const hasFilters = Object.values(applied).some((value) => value.trim() !== '');
+  const filterCount = [applied.categoryId, applied.payerId, applied.min.trim() || applied.max.trim()].filter(Boolean).length;
+  const fetchHistory = useCallback((reader: ScreenReads, id: string) => reader.history(id, scope, applied), [scope, applied]);
+  const filterKey = JSON.stringify(['history', scope, applied]);
+  const currentFilter = useRef(filterKey);
+  currentFilter.current = filterKey;
+  // Opening a space changes the scope under this tab too. Don't load that until the tab is on screen.
+  const visible = useIsFocused();
+  const request = useSpaceRead(visible || scope === null ? filterKey : null, fetchHistory, financialRevision('history', scope));
+  const pager = useHistoryPages(request.data ?? undefined, request.key, (cursor) => {
+    if (!reads) throw new Error('History reads are unavailable.');
+    return reads.history(accountId, scope, applied, cursor);
+  });
+  const fixtureRows = useMemo(() => !reads && index ? spaceHistory(index, scope, applied) : [], [reads, index, scope, applied]);
+  const rows = reads ? pager.rows ?? request.held?.rows ?? [] : fixtureRows;
+  // Each day's expenses as listed (rows show full amounts here; settlements left out).
+  // Rows rise in when the list first shows, or for another space or search; never while scrolling or paging.
+  const enterRow = useStaggerIn(rows.length ? JSON.stringify([scope, applied]) : null);
+  const totals = useMemo(() => dayTotals(rows, (item) => item.row.amount, reads ? pager.hasMore : false), [rows, reads, pager.hasMore]);
+  const memberName = (id: string) => {
+    const profile = index?.profiles.get(id);
+    return id === accountId ? 'You' : profile?.deleted_at ? 'Deleted user' : profile?.display_name ?? 'Unknown member';
+  };
+  const hasSavings = reads ? !!(request.data ?? request.held)?.hasSavings : scope === null && !hasFilters && !!index?.data.savings.length;
+  const canShare = canExport && (!reads || (request.view?.kind === 'content' && !request.view.staleError));
 
-  // ==========================================
-  // EXPORT TO CSV ENGINE (MILESTONE 13)
-  // ==========================================
-  const handleExportCSV = async () => {
-    if (view.kind !== 'content') {
-      // Never export an empty/partial file because the data failed to load
-      Alert.alert('Not Loaded Yet', 'Your transactions have not loaded. Please try again in a moment.');
+  async function exportCsv(includeSavings: boolean) {
+    const isCurrentExport = () => isCurrentSnapshot() && currentFilter.current === filterKey;
+    if (!index || !canShare || exportLock.current || !isCurrentExport()) return;
+    if (!rows.length && !(includeSavings && hasSavings)) {
+      Alert.alert('No data', 'There are no matching transactions to export.');
       return;
     }
-    if (expenses.length === 0 && settlements.length === 0 && savings.length === 0) {
-      Alert.alert('No Data', 'There is no tracking data to export.');
-      return;
-    }
-
+    exportLock.current = true;
+    setExporting(true);
+    let uri: string | undefined;
     try {
-      const csvContent = buildHistoryCsv({
-        expenses,
-        settlements,
-        savings,
-        groups,
-        members,
-        categories,
-        formatDate: formatCsvDate,
-      });
-
-      // Write file locally
-      const fileUri = `${FileSystem.cacheDirectory}MoneyMate_Export.csv`;
-      await FileSystem.writeAsStringAsync(fileUri, csvContent, {
+      const supported = await Sharing.isAvailableAsync();
+      if (!isCurrentExport()) return;
+      if (!supported || !FileSystem.cacheDirectory) {
+        Alert.alert('Sharing unavailable', 'This device cannot share a CSV file.');
+        return;
+      }
+      const full = reads ? await reads.historyExport(accountId, scope, applied, includeSavings && hasSavings) : null;
+      if (!isCurrentExport()) return;
+      uri = `${FileSystem.cacheDirectory}MoneyMate_Export_${Date.now()}.csv`;
+      await FileSystem.writeAsStringAsync(uri, buildSpaceHistoryCsv(full?.index ?? index, scope, full?.transactions ?? rows, includeSavings && hasSavings), {
         encoding: FileSystem.EncodingType.UTF8,
       });
-
-      // Check if sharing is available
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(fileUri, {
-          mimeType: 'text/csv',
-          dialogTitle: 'Export MoneyMate Data',
-          UTI: 'public.comma-separated-values-text',
-        });
-      } else {
-        Alert.alert('Sharing Unavailable', 'No sharing support found on this device.');
-      }
-
+      if (isCurrentExport()) await Sharing.shareAsync(uri, {
+        mimeType: 'text/csv', dialogTitle: 'Export MoneyMate data', UTI: 'public.comma-separated-values-text',
+      });
     } catch (error) {
-      console.error(error);
-      Alert.alert('Error', 'Failed to generate CSV export.');
+      if (isCurrentExport()) {
+        if (error instanceof SpaceAccessError) invalidateAccess();
+        Alert.alert('Export failed', 'Could not generate the CSV. Please try again.');
+      }
+    } finally {
+      if (uri) await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
+      exportLock.current = false;
+      setExporting(false);
     }
-  };
+  }
 
-  const renderExpense = useCallback(
-    ({ item: exp }: { item: Expense }) => {
-      const dateString = ROW_DATE_FMT.format(new Date(exp.date));
-      const gpName = groupNameById.get(exp.group_id) || 'Unknown';
-      const payerName = exp.paid_by === userId ? 'You' : memberNameById.get(exp.paid_by) || 'Unknown';
+  function chooseExport() {
+    if (!canShare || exportLock.current || !isCurrentSnapshot()) return;
+    if (!hasSavings) {
+      void exportCsv(false);
+      return;
+    }
+    Alert.alert('Export CSV', 'Choose whether to include your private Saved Instead entries in this file.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Transactions only', onPress: () => void exportCsv(false) },
+      { text: 'Include savings', onPress: () => void exportCsv(true) },
+    ]);
+  }
 
-      return (
-        <Card variant="outline" className="bg-white border-slate-200/50 mb-3 p-4">
-          <View className="flex-row items-center">
-            <View className="w-10 h-10 rounded-full bg-slate-100 items-center justify-center mr-3.5">
-              <Text className="text-lg">{categoryIconById.get(exp.category_id) || '🏷️'}</Text>
-            </View>
-            <View className="flex-1 mr-2">
-              <Text className="text-slate-800 text-sm font-bold">{exp.title}</Text>
-              <Text className="text-slate-400 text-[10px] mt-0.5 font-semibold">
-                Group: {gpName}
-              </Text>
-              <Text className="text-slate-400 text-[10px] mt-0.5 font-medium">
-                Paid by {payerName} • {dateString}
-              </Text>
-              {exp.notes ? (
-                <Text
-                  className="text-slate-500 text-[10px] mt-1 font-normal italic bg-slate-50 px-1.5 py-0.5 rounded border border-slate-100 self-start"
-                  numberOfLines={1}
-                >
-                  {exp.notes.length > 50 ? `${exp.notes.substring(0, 50)}...` : exp.notes}
-                </Text>
-              ) : null}
-            </View>
-            <View className="items-end">
-              <Text className="text-slate-800 text-sm font-black">₹{exp.amount.toLocaleString('en-IN')}</Text>
-            </View>
-          </View>
-        </Card>
-      );
-    },
-    [groupNameById, categoryIconById, memberNameById, userId]
-  );
-
-  return (
-    <SafeAreaView className="flex-1 bg-slate-50">
-      {/* Header */}
-      <View className="px-6 pt-4 pb-3 bg-white border-b border-slate-100 flex-row justify-between items-center">
-        <View>
-          <Text className="text-slate-500 text-xs font-semibold uppercase tracking-wider">Transactions</Text>
-          <Text className="text-2xl font-black text-slate-800 tracking-tight">Search & Export</Text>
-        </View>
-        <TouchableOpacity
-          onPress={handleExportCSV}
-          className="bg-primary-100 px-4 py-2 rounded-xl"
-        >
-          <Text className="text-primary-700 text-xs font-bold uppercase">Export CSV</Text>
-        </TouchableOpacity>
+  return <View className="flex-1 bg-canvas">
+    <View className="px-5 pt-3 pb-3 flex-row justify-between items-center">
+      <Text variant="title" accessibilityRole="header">Activity</Text>
+      <PressableScale accessibilityRole="button" accessibilityLabel="Export CSV" accessibilityState={{ disabled: !canShare, busy: exporting }}
+        disabled={!canShare || exporting} onPress={chooseExport}
+        className={`h-11 px-4 rounded-full bg-surface border border-line flex-row items-center ${canShare ? '' : 'opacity-50'}`}>
+        {exporting ? <ActivityIndicator size="small" color={colors.primary} /> : <Icon icon={Share2} size={18} />}
+        <Text variant="label" weight="bold" className="ml-2">Export</Text>
+      </PressableScale>
+    </View>
+    <View className="px-5 pb-2 flex-row items-center">
+      <Input placeholder="Search titles and notes" accessibilityLabel="Search activity" value={filters.search} returnKeyType="search"
+        onChangeText={(value) => update('search', value)} containerClassName="mb-0 flex-1 mr-2" icon={<Icon icon={Search} size={18} color="muted" />} />
+      <PressableScale accessibilityRole="button" accessibilityLabel={filterCount ? `Filters, ${filterCount} on` : 'Filters'} onPress={() => setModalVisible(true)}
+        className={`w-12 h-12 rounded-control border items-center justify-center ${filterCount ? 'bg-primary-soft border-primary' : 'bg-surface border-line'}`}>
+        <Icon icon={SlidersHorizontal} size={20} color={filterCount ? 'primary' : 'ink'} />
+      </PressableScale>
+    </View>
+    <SpaceSwitcher onSwitch={() => setFilters((previous) => ({ ...previous, categoryId: '', payerId: '' }))} />
+    <SpaceLoadContent title="Couldn't load your activity" readView={request.view} held={request.held} retryRead={() => void request.load(true)}>
+      <FlatList data={rows} keyExtractor={({ kind, row }) => `${kind}:${row.id}`} className="flex-1"
+        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 4, paddingBottom: 40 }} showsVerticalScrollIndicator={false}
+        initialNumToRender={12} maxToRenderPerBatch={12} windowSize={7} keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl refreshing={refreshing} colors={[colors.primary]} tintColor={colors.primary}
+          onRefresh={() => void refresh({ force: true, refreshing: true })} />}
+        renderItem={({ item, index: position }) => {
+          const space = index?.spaces.get(item.row.space_id);
+          return <Animated.View entering={enterRow(position)}>
+            <DayHeader date={item.row.date} previous={rows[position - 1]?.row.date} totals={totals} />
+            <SwipeRow background={colors.canvas} actions={openEntry && canChange(item.row.space_id, item.row.created_by) ? [
+              ...(item.kind === 'expense' ? [{ label: 'Edit', icon: Pencil, tone: 'primary' as const,
+                onPress: () => openEntry(item.row.space_id, { kind: 'expense', id: item.row.id, action: 'edit' }) }] : []),
+              { label: 'Delete', icon: Trash2, tone: 'owe' as const,
+                onPress: () => openEntry(item.row.space_id, { kind: item.kind, id: item.row.id, action: 'delete' }) },
+            ] : []}>
+              <ActivityRow item={item} accountId={accountId} memberName={memberName} shared={space?.type === 'shared'} share={null}
+                category={item.kind === 'expense' ? index?.categories.get(item.row.category_id) : undefined}
+                spaceName={scope === null ? space?.name : undefined} onPress={() => setOpened(item)} />
+            </SwipeRow>
+          </Animated.View>;
+        }}
+        ListEmptyComponent={hasFilters
+          ? <EmptyState icon={<Icon icon={SearchX} size={28} color="primary" />} title="No matches" hint="Try a different search or fewer filters."
+            action={<Button title="Clear search and filters" variant="outline" size="sm" onPress={() => setFilters(emptyHistoryFilters)} />} />
+          : <EmptyState icon={<Icon icon={ReceiptText} size={28} color="primary" />} title="Nothing here yet" hint="Expenses and settlements show up here." />}
+        onEndReached={pager.error ? undefined : pager.loadMore}
+        ListFooterComponent={pager.hasMore ? <Button title={pager.error ? 'Retry loading activity' : 'Load more'}
+          variant="outline" size="sm" className="mt-3" loading={pager.pending} onPress={pager.loadMore} /> : null} />
+    </SpaceLoadContent>
+    {opened && <TransactionSheet item={opened} memberName={memberName} share={null} onClose={() => setOpened(null)}
+      spaceName={index?.spaces.get(opened.row.space_id)?.name}
+      category={opened.kind === 'expense' ? index?.categories.get(opened.row.category_id) : undefined} />}
+    <Modal visible={modalVisible} onClose={() => setModalVisible(false)} title="Filters" footer={<View className="flex-row gap-3">
+      <Button title="Clear" variant="outline" className="flex-1" disabled={!filterCount}
+        onPress={() => setFilters((previous) => ({ ...emptyHistoryFilters, search: previous.search }))} />
+      <Button title="Show results" className="flex-1" onPress={() => setModalVisible(false)} />
+    </View>}>
+      <FilterChoices title="Paid by" selected={applied.payerId} onSelect={(value) => update('payerId', value)}
+        options={[{ id: '', label: 'Everyone' }, ...choices.profiles.map((profile) => ({ id: profile.id, label: memberName(profile.id) }))]} />
+      <FilterChoices title="Category" selected={applied.categoryId} onSelect={(value) => update('categoryId', value)}
+        options={[{ id: '', label: 'All categories' }, ...choices.categories.map((category) => ({ id: category.id, label: category.name, icon: category.icon }))]} />
+      <View className="flex-row gap-3">
+        <Input label="From ₹" placeholder="Any" value={filters.min} onChangeText={(value) => update('min', value)} keyboardType="decimal-pad" containerClassName="flex-1" />
+        <Input label="Up to ₹" placeholder="Any" value={filters.max} onChangeText={(value) => update('max', value)} keyboardType="decimal-pad" containerClassName="flex-1" />
       </View>
+    </Modal>
+  </View>;
+}
 
-      {/* Search Input Bar */}
-      <View className="bg-white border-b border-slate-200/50 px-5 py-3 flex-row items-center">
-        <Input
-          placeholder="Search by description (e.g. pizza)..."
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-          containerClassName="mb-0 flex-1 mr-3"
-          className="bg-slate-50 border border-slate-200 py-2.5 rounded-xl text-xs"
-        />
-        <TouchableOpacity
-          onPress={() => setFilterModalVisible(true)}
-          className={`h-11 px-3.5 rounded-xl border items-center justify-center flex-row ${
-            filtersActive
-              ? 'bg-primary-50 border-primary-500'
-              : 'bg-slate-50 border-slate-200'
-          }`}
-        >
-          <Text className="text-base mr-1">⚙️</Text>
-          <Text className="text-xs text-slate-600 font-bold">Filter</Text>
-        </TouchableOpacity>
-      </View>
-
-      {view.kind === 'loading' ? (
-        <View className="flex-1 justify-center items-center">
-          <ActivityIndicator size="large" color="#22c55e" />
-        </View>
-      ) : view.kind === 'error' ? (
-        <View className="flex-grow px-5 pt-4">
-          <LoadErrorCard
-            title="Couldn't load your transactions"
-            error={view.error}
-            onRetry={() => loadHistoryData(true)}
-          />
-        </View>
-      ) : (
-        <FlatList
-          data={filteredExpenses}
-          keyExtractor={(item) => item.id}
-          renderItem={renderExpense}
-          showsVerticalScrollIndicator={false}
-          className="flex-grow px-5 pt-4"
-          initialNumToRender={12}
-          maxToRenderPerBatch={12}
-          windowSize={7}
-          keyboardShouldPersistTaps="handled"
-          ListHeaderComponent={
-            <>
-              {view.staleError != null && <StaleDataBanner onRetry={() => loadHistoryData(true)} />}
-
-              {/* Active Filter Indicators Pill Box */}
-              {filtersActive && (
-                <View className="flex-row justify-between items-center bg-slate-200/50 border border-slate-200 p-3 rounded-2xl mb-4">
-                  <Text className="text-slate-600 text-[10px] font-bold uppercase">Active Filters</Text>
-                  <TouchableOpacity onPress={resetFilters}>
-                    <Text className="text-primary-600 text-[10px] font-bold uppercase">Clear All</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-            </>
-          }
-          ListEmptyComponent={
-            <Card variant="outline" className="items-center justify-center py-12 bg-white border-slate-200 border-dashed">
-              <Text className="text-4xl mb-2">🔍</Text>
-              <Text className="text-slate-700 font-bold text-sm">No transactions found</Text>
-              <Text className="text-slate-400 text-xs text-center mt-1 px-8">
-                Try expanding your search query or removing active filters.
-              </Text>
-            </Card>
-          }
-          ListFooterComponent={<View className="h-10" />}
-        />
-      )}
-
-      {/* FILTER BUILDER MODAL */}
-      <Modal
-        visible={filterModalVisible}
-        onClose={() => setFilterModalVisible(false)}
-        title="Filter Transactions"
-      >
-        {/* Group Selector dropdown list */}
-        <Text className="text-slate-600 text-xs font-semibold mb-2 uppercase tracking-wider">Group</Text>
-        <View className="flex-row flex-wrap mb-4">
-          <TouchableOpacity
-            onPress={() => setSelectedGroupId('all')}
-            className={`px-3 py-2 rounded-xl mr-2 mb-2 ${
-              selectedGroupId === 'all' ? 'bg-primary-100 border border-primary-500' : 'bg-slate-100'
-            }`}
-          >
-            <Text className="text-xs font-semibold text-slate-700">All Groups</Text>
-          </TouchableOpacity>
-          {groups.map((g) => (
-            <TouchableOpacity
-              key={g.id}
-              onPress={() => setSelectedGroupId(g.id)}
-              className={`px-3 py-2 rounded-xl mr-2 mb-2 ${
-                selectedGroupId === g.id ? 'bg-primary-100 border border-primary-500' : 'bg-slate-100'
-              }`}
-            >
-              <Text className="text-xs font-semibold text-slate-700" numberOfLines={1}>
-                {g.name}{g.is_archived ? ' (Archived)' : ''}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        {/* Category Selector list */}
-        <Text className="text-slate-600 text-xs font-semibold mb-2 uppercase tracking-wider">Category</Text>
-        <View className="flex-row flex-wrap mb-4">
-          <TouchableOpacity
-            onPress={() => setSelectedCategoryId('all')}
-            className={`px-3 py-2 rounded-xl mr-2 mb-2 ${
-              selectedCategoryId === 'all' ? 'bg-primary-100 border border-primary-500' : 'bg-slate-100'
-            }`}
-          >
-            <Text className="text-xs font-semibold text-slate-700">All Categories</Text>
-          </TouchableOpacity>
-          {categories.map((c) => (
-            <TouchableOpacity
-              key={c.id}
-              onPress={() => setSelectedCategoryId(c.id)}
-              className={`px-3 py-2 rounded-xl mr-2 mb-2 ${
-                selectedCategoryId === c.id ? 'bg-primary-100 border border-primary-500' : 'bg-slate-100'
-              }`}
-            >
-              <Text className="text-xs font-semibold text-slate-700">
-                {c.icon} {c.name}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        {/* Paid By selector list */}
-        <Text className="text-slate-600 text-xs font-semibold mb-2 uppercase tracking-wider">Paid By</Text>
-        <View className="flex-row flex-wrap mb-4">
-          <TouchableOpacity
-            onPress={() => setSelectedPayerId('all')}
-            className={`px-3 py-2 rounded-xl mr-2 mb-2 ${
-              selectedPayerId === 'all' ? 'bg-primary-100 border border-primary-500' : 'bg-slate-100'
-            }`}
-          >
-            <Text className="text-xs font-semibold text-slate-700">Everyone</Text>
-          </TouchableOpacity>
-          {members.map((m) => (
-            <TouchableOpacity
-              key={m.id}
-              onPress={() => setSelectedPayerId(m.id)}
-              className={`px-3 py-2 rounded-xl mr-2 mb-2 ${
-                selectedPayerId === m.id ? 'bg-primary-100 border border-primary-500' : 'bg-slate-100'
-              }`}
-            >
-              <Text className="text-xs font-semibold text-slate-700">
-                {m.id === user?.id ? 'You' : m.name}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        {/* Amount range picker input */}
-        <Text className="text-slate-600 text-xs font-semibold mb-2.5 uppercase tracking-wider">Amount Range (₹)</Text>
-        <View className="flex-row justify-between mb-6">
-          <Input
-            placeholder="Min amount"
-            value={minAmount}
-            onChangeText={setMinAmount}
-            keyboardType="numeric"
-            containerClassName="w-[47%] mb-0"
-            className="bg-slate-50 border border-slate-200 rounded-xl"
-          />
-          <Input
-            placeholder="Max amount"
-            value={maxAmount}
-            onChangeText={setMaxAmount}
-            keyboardType="numeric"
-            containerClassName="w-[47%] mb-0"
-            className="bg-slate-50 border border-slate-200 rounded-xl"
-          />
-        </View>
-
-        <Button
-          title="Apply Filters"
-          onPress={() => setFilterModalVisible(false)}
-          variant="primary"
-        />
-      </Modal>
-    </SafeAreaView>
-  );
-};
+function FilterChoices({ title, options, selected, onSelect }: {
+  title: string; options: { id: string; label: string; icon?: string }[]; selected: string; onSelect(id: string): void;
+}) {
+  const { colors } = useTheme();
+  return <View className="mb-5">
+    <Text variant="overline" tone="muted" className="mb-2">{title}</Text>
+    <View className="flex-row flex-wrap gap-2">
+      {options.map(({ id, label, icon }) => <Chip key={id} label={label} selected={selected === id} onPress={() => onSelect(id)}
+        leading={icon === undefined ? undefined
+          : <CategoryGlyph categoryId={id} icon={icon} size={16} color={selected === id ? colors.onPrimary : undefined} />} />)}
+    </View>
+  </View>;
+}

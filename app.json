@@ -7,15 +7,15 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "ios": {
-      "bundleIdentifier": "com.bhumikabiyani.moneymate"
+      "bundleIdentifier": "com.moneymate.app"
     },
     "android": {
-      "package": "com.bhumikabiyani.moneymate",
+      "package": "com.moneymate.app",
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#0B2B33",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
@@ -32,19 +32,64 @@
     "plugins": [
       "expo-secure-store",
       "@react-native-community/datetimepicker",
-      "expo-notifications",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#0E5E63"
+        }
+      ],
       "expo-sharing",
+      [
+        "react-native-android-widget",
+        {
+          "fonts": [
+            "./node_modules/@expo-google-fonts/plus-jakarta-sans/500Medium/PlusJakartaSans_500Medium.ttf",
+            "./node_modules/@expo-google-fonts/plus-jakarta-sans/600SemiBold/PlusJakartaSans_600SemiBold.ttf",
+            "./node_modules/@expo-google-fonts/plus-jakarta-sans/700Bold/PlusJakartaSans_700Bold.ttf",
+            "./node_modules/@expo-google-fonts/plus-jakarta-sans/800ExtraBold/PlusJakartaSans_800ExtraBold.ttf"
+          ],
+          "widgets": [
+            {
+              "name": "GroupBalanceWidget",
+              "label": "MoneyMate",
+              "description": "Open your space and add an expense",
+              "minWidth": "180dp",
+              "minHeight": "110dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 2,
+              "resizeMode": "horizontal",
+              "widgetFeatures": "reconfigurable",
+              "updatePeriodMillis": 1800000
+            },
+            {
+              "name": "ExpenseInboxWidget",
+              "label": "Expense Inbox",
+              "description": "See payments waiting for review and add them",
+              "minWidth": "160dp",
+              "minHeight": "40dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 2,
+              "resizeMode": "horizontal|vertical",
+              "widgetFeatures": "reconfigurable",
+              "updatePeriodMillis": 21600000
+            }
+          ]
+        }
+      ],
       "expo-status-bar",
       [
         "expo-splash-screen",
         {
           "image": "./assets/splash-icon.png",
           "resizeMode": "contain",
-          "backgroundColor": "#E6F4FE",
+          "backgroundColor": "#0B2B33",
           "imageWidth": 200
         }
       ],
-      "./plugins/withNoBackup"
+      "./plugins/withNetworkTimeouts",
+      "./plugins/withNoBackup",
+      "./plugins/withMoneyMateDebugSigning"
     ],
     "extra": {
       "eas": {

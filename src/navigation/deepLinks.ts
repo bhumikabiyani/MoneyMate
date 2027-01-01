@@ -1,3 +1,6 @@
+import { validInviteToken } from '../services/invitations';
+import { INVITE_LINK_HOST, tokenFromHttpsInvite } from './inviteLinks';
+
 /**
  * Pure parsing for MoneyMate deep links and notification payloads, so the
  * routing rules can be unit-tested without React Navigation.
@@ -19,19 +22,30 @@ export function appLink(path: string): string {
 export type DeepLinkTarget =
   | { type: 'add-expense' }
   | { type: 'group'; groupId: string }
-  | { type: 'saved' };
+  | { type: 'saved' }
+  | { type: 'invite'; token: string };
 
 /**
  * <scheme>://add-expense   -> first active group with the add-expense modal
  * <scheme>://group/<id>    -> that group (subject to the membership check in GroupScreen)
+ * <scheme>://invite/<token> -> invitation preview after sign-in and onboarding
  * <scheme>://saved         -> Saved Instead tab with the add modal
+ * https://<invite host>/invite#<token> -> the same invitation preview (#44), only
+ *   on the host this build was configured with
  * Anything else (other schemes included) -> null (ignored)
  */
-export function parseDeepLink(url: string | null | undefined): DeepLinkTarget | null {
+export function parseDeepLink(url: string | null | undefined, inviteHost: string | null = INVITE_LINK_HOST): DeepLinkTarget | null {
   if (!url || typeof url !== 'string') return null;
+  const httpsToken = tokenFromHttpsInvite(url, inviteHost);
+  if (httpsToken) return { type: 'invite', token: httpsToken };
   const prefix = `${APP_SCHEME}://`;
   if (!url.toLowerCase().startsWith(prefix)) return null;
-  const routeUrl = url.slice(prefix.length).replace(/^\/+/, ''); // also accepts scheme:///path
+  const route = url.slice(prefix.length);
+  if (route.startsWith('invite/')) {
+    const token = route.slice('invite/'.length);
+    return validInviteToken(token) ? { type: 'invite', token } : null;
+  }
+  const routeUrl = route.replace(/^\/+/, ''); // also accepts scheme:///path
   const [path] = routeUrl.split(/[?#]/);
 
   if (path === 'add-expense') return { type: 'add-expense' };

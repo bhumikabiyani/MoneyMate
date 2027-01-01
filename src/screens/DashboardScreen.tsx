@@ -1,474 +1,215 @@
-import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import {
-  View,
-  Text,
-  ScrollView,
-  TouchableOpacity,
-  Share,
-  Alert,
-  ActivityIndicator,
-  RefreshControl
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useUser } from '../hooks/useUser';
-import { DBService } from '../services/db';
-import { InboxService } from '../services/inbox';
-import type { DashboardSummary } from '../services/dataLayerCore';
-import { Card } from '../components/Card';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { RefreshControl, ScrollView, View } from 'react-native';
+import Animated from 'react-native-reanimated';
+import { ArrowDownLeft, ArrowUpRight, ChevronDown, ChevronUp, HandCoins, PiggyBank, UserPlus, type LucideIcon } from 'lucide-react-native';
 import { Button } from '../components/Button';
-import { Input } from '../components/Input';
-import { Modal } from '../components/Modal';
-import { Avatar } from '../components/Avatar';
-import { LoadErrorCard, StaleDataBanner } from '../components/LoadError';
-import { useLatestLoad } from '../hooks/useLatestLoad';
-import { deriveLoadView, RunOptions } from '../utils/latestLoad';
-import { useNavigation, useIsFocused } from '@react-navigation/native';
-import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { RootStackParamList } from '../navigation/types';
-type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
+import { Card } from '../components/Card';
+import { EmptyState } from '../components/ui/EmptyState';
+import { Icon } from '../components/ui/Icon';
+import { CategoryTile, ListRow } from '../components/ui/ListRow';
+import { formatDay } from './spaces/activity';
+import { MoneyText } from '../components/ui/MoneyText';
+import { PressableScale } from '../components/ui/PressableScale';
+import { ProgressBar } from '../components/ui/Progress';
+import { Text } from '../components/ui/Text';
+import { useLaunchReady } from '../navigation/LaunchScreen';
+import type { SpaceShortcut } from '../navigation/types';
+import { paise, rupees } from '../services/money';
+import { dashboardSummary } from '../services/spaceCalculations';
+import type { ScreenReads } from '../services/screenData';
+import type { Space } from '../services/spaces';
+import { useTheme } from '../theme/ThemeProvider';
+import { type Palette } from '../theme/tokens';
+import { SpaceEditor, SpaceLoadContent, formatMoney } from './spaces/SpaceControls';
+import { SpaceTile, spaceSubtitle } from './spaces/spaceDisplay';
+import { staggerEntering } from '../components/ui/stagger';
+import { useSpaces } from './spaces/SpaceWorkspace';
+import { useSpaceRead } from './spaces/useSpaceRead';
 
-export const DashboardScreen: React.FC = () => {
-  const { user, clearUserProfile } = useUser();
-  const navigation = useNavigation<NavigationProp>();
-  const isFocused = useIsFocused();
-
-  // Dashboard figures: one batched load (see DBService.getDashboardData)
-  const { state: loadState, run } = useLatestLoad<DashboardSummary>();
-  const [inboxCount, setInboxCount] = useState(0);
-
-  // Group creation state
-  const [createModalVisible, setCreateModalVisible] = useState(false);
-  const [newGroupName, setNewGroupName] = useState('');
-  const [isPersonal, setIsPersonal] = useState(false);
+/** Home: this month's spending, what you get back or owe, and your spaces. */
+export function DashboardScreen({ target, openSpace, openAccount, joinSpace, settleUp, logSaving, openActivity }: {
+  target?: { spaceId: string | null; shortcut?: 'add-expense' | 'saved' | 'inbox'; isCurrent(): boolean; dismiss(): void; opened(): void };
+  openSpace(id: string, shortcut?: SpaceShortcut): void; openAccount(): void; joinSpace(): void; settleUp?: () => void; logSaving(): void;
+  /** "See all" under Recent: the Activity tab. */ openActivity?(): void;
+}) {
+  const { accountId, adapter, index, canWrite, refresh, refreshing, mutate, reads, financialRevision, pending, isCurrentSnapshot, view } = useSpaces();
+  const { colors, scheme } = useTheme();
+  const [creating, setCreating] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
+  const now = new Date();
+  const month = now.getMonth();
+  const year = now.getFullYear();
+  const fetchDashboard = useCallback((reader: ScreenReads, id: string) => reader.dashboard(id, year, month), [year, month]);
+  const request = useSpaceRead(`dashboard:${year}:${month}`, fetchDashboard, financialRevision('dashboard'));
+  const fixtureSummary = useMemo(() => !reads && index ? dashboardSummary(index, new Date(year, month, 1)) : null, [index, month, reads, year]);
+  // Content or an error: either way there is something to show.
+  useLaunchReady(index ? !reads || (request.view !== null && request.view.kind !== 'loading') : view.kind !== 'loading' && !pending);
+  const summary = reads ? request.data ?? request.held : fixtureSummary;
+  // Optional: Home never waits for budgets, and leaves the bar out if there are none or they can't be read.
+  const fetchBudgets = useCallback((reader: ScreenReads, id: string) => reader.budgets(id, year, month), [year, month]);
+  const budgetRequest = useSpaceRead(`budgets:${year}:${month}`, fetchBudgets, financialRevision('budgets'));
+  const budgetRead = budgetRequest.data ?? budgetRequest.held;
+  const budget = useMemo(() => {
+    if (!budgetRead?.budgets.length) return null;
+    const limit = rupees(budgetRead.budgets.reduce((sum, row) => sum + paise(row.monthly_limit), 0n));
+    const spent = rupees(budgetRead.budgets.reduce((sum, row) => sum + paise(budgetRead.spend.get(row.category_id) ?? 0), 0n));
+    return limit > 0 ? { limit, spent } : null;
+  }, [budgetRead]);
+  const spaces = useMemo(() => ({
+    active: index?.data.spaces.filter((space) => !space.is_archived) ?? [],
+    archived: index?.data.spaces.filter((space) => space.is_archived) ?? [],
+  }), [index]);
+  const name = index?.profiles.get(accountId)?.display_name?.trim().split(/\s+/)[0];
 
-  const userId = user?.id;
-  const loadKey = `dashboard:${userId ?? ''}`;
-
-  const loadDashboardData = useCallback(
-    (opts?: RunOptions) => {
-      if (!userId) return Promise.resolve();
-      return run(`dashboard:${userId}`, () => DBService.getDashboardData(userId), opts);
-    },
-    [userId, run]
-  );
-
-  // Inbox: refreshed in the background so it never delays the financial figures.
-  const mountedRef = useRef(true);
   useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-  const refreshInboxCount = useCallback(() => {
-    const apply = (n: number) => {
-      if (mountedRef.current) setInboxCount(n);
-    };
-    InboxService.getPendingCount().then(apply).catch(() => {});
-    // Pull any payments captured by the notification listener into the inbox queue
-    InboxService.syncNow()
-      .then(() => InboxService.getPendingCount())
-      .then(apply)
-      .catch(() => {});
-  }, []);
-
-  // Load dashboard data when the tab gains focus (an in-flight load is reused)
-  useEffect(() => {
-    if (userId && isFocused) {
-      loadDashboardData();
-      refreshInboxCount();
+    // The Inbox is kept on this phone, so it opens without waiting for the spaces.
+    if (target?.shortcut === 'inbox' && target.isCurrent()) {
+      target.opened();
+      return;
     }
-  }, [userId, isFocused, loadDashboardData, refreshInboxCount]);
-
-  const view = deriveLoadView(loadState, loadKey);
-  const summary = view.kind === 'content' ? view.data : null;
-  const groups = summary?.groups ?? [];
-  const groupBalances = summary?.groupBalances ?? {};
-  const totalMonthSpend = summary?.totalMonthSpend ?? 0;
-  const netOwed = summary?.netOwed ?? 0;
-  const netOwe = summary?.netOwe ?? 0;
-  const totalSavedMonth = summary?.totalSavedMonth ?? 0;
-  const refreshing = loadState.refreshing;
-  const { activeGroups, archivedGroups } = useMemo(
-    () => ({
-      activeGroups: groups.filter((g) => !g.is_archived),
-      archivedGroups: groups.filter((g) => !!g.is_archived),
-    }),
-    [groups]
-  );
-
-  const handleRefresh = () => {
-    loadDashboardData({ force: true, refreshing: true });
-    refreshInboxCount();
-  };
-
-  // Create Group Action
-  const handleCreateGroup = async () => {
-    if (!newGroupName.trim() || !user?.id) return;
-    try {
-      const groupName = isPersonal ? `${newGroupName.trim()} (Personal)` : newGroupName.trim();
-      await DBService.createGroup(groupName, user.id, isPersonal);
-      setCreateModalVisible(false);
-      setNewGroupName('');
-      setIsPersonal(false);
-      loadDashboardData({ force: true });
-    } catch (e) {
-      Alert.alert('Error', 'Failed to create group');
+    if (!target || !target.isCurrent() || !index || pending || !isCurrentSnapshot()) return;
+    if (target.shortcut === 'saved') {
+      target.opened();
+      return;
     }
-  };
+    const id = target.spaceId ?? index.data.spaces.find((space) => space.type === 'personal')?.id;
+    if (!id || !index.spaces.has(id)) {
+      target.dismiss();
+      return;
+    }
+    openSpace(id, target.shortcut === 'add-expense' ? 'expense' : undefined);
+    target.opened();
+  }, [target, index, pending, isCurrentSnapshot, openSpace]);
 
-  const getMonthName = () => {
-    return new Date().toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
-  };
+  const row = (space: Space, position: number) => <Animated.View key={space.id}
+    entering={staggerEntering(position)}>
+    <SpaceRow space={space} divider={position > 0} net={space.is_archived ? undefined : summary?.balances.get(space.id)}
+      monthSpend={space.type === 'personal' ? summary?.personalSpend ?? undefined : undefined}
+      members={index?.members.get(space.id)?.filter((member) => member.status === 'active').length} onPress={() => openSpace(space.id)} />
+  </Animated.View>;
 
-  return (
-    <SafeAreaView className="flex-1 bg-slate-50">
-      {/* Header */}
-      <View className="px-6 pt-4 pb-3 flex-row justify-between items-center bg-white border-b border-slate-100">
-        <View>
-          <Text className="text-slate-500 text-xs font-semibold uppercase tracking-wider">{getMonthName()}</Text>
-          <Text className="text-2xl font-black text-slate-800 tracking-tight">MoneyMate</Text>
-        </View>
-        <TouchableOpacity
-          onPress={() => {
-            Alert.alert(
-              'Profile Info',
-              `Name: ${user?.name}\nDevice ID: ${user?.device_id}`,
-              [
-                { text: 'Cancel', style: 'cancel' },
-                {
-                  text: 'Sign Out / Switch Profile',
-                  style: 'destructive',
-                  onPress: async () => {
-                    await clearUserProfile();
-                  },
-                },
-              ]
-            );
-          }}
-        >
-          <Avatar emoji={user?.avatar} size="sm" />
-        </TouchableOpacity>
+  return <View className="flex-1 bg-canvas">
+    <View className="flex-row items-center justify-between px-5 pt-3 pb-2">
+      <View className="flex-1 mr-3">
+        <Text variant="overline" tone="muted">{now.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}</Text>
+        <Text variant="title" accessibilityRole="header" numberOfLines={1}>{name ? `Hi, ${name}` : index ? 'Hi there' : ' '}</Text>
       </View>
-
-      {view.kind === 'loading' ? (
-        <View className="flex-1 justify-center items-center">
-          <ActivityIndicator size="large" color="#22c55e" />
-        </View>
-      ) : view.kind === 'error' ? (
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          className="flex-grow px-5 pt-4"
-          refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} colors={['#22c55e']} />
-          }
-        >
-          <LoadErrorCard
-            title="Couldn't load your dashboard"
-            error={view.error}
-            onRetry={() => loadDashboardData({ force: true })}
-          />
-        </ScrollView>
-      ) : (
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          className="flex-grow px-5 pt-4"
-          refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} colors={['#22c55e']} />
-          }
-        >
-          {view.staleError != null && (
-            <StaleDataBanner onRetry={() => loadDashboardData({ force: true })} />
-          )}
-
-          <View className="bg-emerald-600 mb-4 rounded-3xl p-6 shadow-md shadow-emerald-600/20">
-            <Text className="text-emerald-100 text-xs font-bold uppercase tracking-wider">Total Month Spending</Text>
-            <Text className="text-white text-4xl font-black mt-1">₹{totalMonthSpend.toLocaleString('en-IN')}</Text>
-          </View>
-
-          {/* Saved Instead Self-Control Insight Card */}
-          {totalSavedMonth > 0 && (
-            <Card variant="flat" className="bg-emerald-950 mb-4 rounded-3xl p-5 border border-emerald-900/20">
-              <Text className="text-emerald-100 text-[10px] font-bold uppercase tracking-wider">Saved Instead 💰</Text>
-              <Text className="text-white text-base font-extrabold mt-1">
-                You saved ₹{totalSavedMonth.toLocaleString('en-IN')} this month!
-              </Text>
-              <Text className="text-emerald-200 text-[11px] mt-1 font-semibold leading-relaxed">
-                Your self-control saved you ₹{totalSavedMonth.toLocaleString('en-IN')}. Keep it up! 🌟
-              </Text>
-            </Card>
-          )}
-
-          {/* Balances Card */}
-          <View className="flex-row justify-between mb-6">
-            <Card variant="outline" className="w-[48%] bg-white rounded-3xl p-4 border-slate-100">
-              <Text className="text-slate-400 text-[10px] font-bold uppercase tracking-wider">You are owed</Text>
-              <Text className="text-brand-emerald text-lg font-black mt-0.5">₹{netOwed.toLocaleString('en-IN')}</Text>
-            </Card>
-            <Card variant="outline" className="w-[48%] bg-white rounded-3xl p-4 border-slate-100">
-              <Text className="text-slate-400 text-[10px] font-bold uppercase tracking-wider">You owe</Text>
-              <Text className="text-brand-rose text-lg font-black mt-0.5">₹{netOwe.toLocaleString('en-IN')}</Text>
-            </Card>
-          </View>
-
-          {/* Expense Inbox nudge */}
-          {inboxCount > 0 && (
-            <TouchableOpacity
-              onPress={() => navigation.navigate('Inbox')}
-              className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 mb-4 flex-row items-center justify-between"
-            >
-              <View className="flex-row items-center flex-1 mr-2">
-                <Text className="text-lg mr-2">📥</Text>
-                <Text className="text-emerald-900 text-xs font-bold flex-1">
-                  {inboxCount} payment{inboxCount > 1 ? 's' : ''} waiting in your Inbox
-                </Text>
+      <PressableScale accessibilityRole="button" accessibilityLabel="Account" onPress={openAccount} hitSlop={4}
+        className="w-11 h-11 rounded-full bg-raised border-2 border-aqua items-center justify-center">
+        <Text variant="bodyStrong" weight="extrabold">{(name ?? (index ? '?' : ' ')).charAt(0).toUpperCase()}</Text>
+      </PressableScale>
+    </View>
+    <SpaceLoadContent skeleton="home" title="Couldn't load your spaces" readView={request.view} held={request.held} retryRead={() => void request.load(true)}>
+      <ScrollView className="flex-1" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 40 }}
+        showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} colors={[colors.primary]}
+          tintColor={colors.primary} onRefresh={() => void refresh({ force: true, refreshing: true })} />}>
+        {summary && <>
+          <View className="bg-hero rounded-[24px] p-5 mb-3 overflow-hidden">
+            {/* The gold coin: a soft fill on the deep-teal card; in dark, two thin rings (a fill turns olive on charcoal). */}
+            {scheme === 'dark'
+              ? <View className="absolute -right-7 -top-7 w-[120px] h-[120px] rounded-full border-2 border-gold opacity-40 items-center justify-center">
+                <View className="w-[92px] h-[92px] rounded-full border border-gold opacity-60" />
               </View>
-              <Text className="text-emerald-600 text-xs font-black">Review →</Text>
-            </TouchableOpacity>
-          )}
-
-          {/* Quick Actions Grid */}
-          <Text className="text-slate-500 text-xs font-bold uppercase tracking-wider mb-3">Quick Actions</Text>
-          <View className="flex-row flex-wrap justify-between mb-6">
-            <TouchableOpacity
-              onPress={() => {
-                if (activeGroups.length === 0) {
-                  Alert.alert(
-                    'No Active Groups',
-                    archivedGroups.length > 0
-                      ? 'You have archived groups. Please unarchive a group or create a new one to add expenses.'
-                      : 'Please create a group first before adding expenses!'
-                  );
-                } else {
-                  navigation.navigate('GroupDetails', { groupId: activeGroups[0].id });
-                }
-              }}
-              className="w-full bg-white border border-slate-200/50 rounded-2xl p-4 items-center justify-center mb-3 shadow-sm shadow-slate-100 flex-row"
-            >
-              <Text className="text-xl mr-2">➕</Text>
-              <Text className="text-sm text-slate-700 font-bold">Add Expense</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => navigation.navigate('MainTabs', { screen: 'Budgets' } as any)}
-              className="w-[48%] bg-white border border-slate-200/50 rounded-2xl p-4 items-center justify-center mb-3 shadow-sm shadow-slate-100 flex-row"
-            >
-              <Text className="text-xl mr-2">🎯</Text>
-              <Text className="text-sm text-slate-700 font-bold">Budgets</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => navigation.navigate('MainTabs', { screen: 'SavedInsteadTab' } as any)}
-              className="w-[48%] bg-white border border-slate-200/50 rounded-2xl p-4 items-center justify-center mb-3 shadow-sm shadow-slate-100 flex-row"
-            >
-              <Text className="text-xl mr-2">💡</Text>
-              <Text className="text-sm text-slate-700 font-bold">Saved Instead</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => navigation.navigate('Inbox')}
-              className="w-full bg-white border border-slate-200/50 rounded-2xl p-4 items-center justify-center shadow-sm shadow-slate-100 flex-row"
-            >
-              <Text className="text-xl mr-2">📥</Text>
-              <Text className="text-sm text-slate-700 font-bold">
-                Expense Inbox{inboxCount > 0 ? ` (${inboxCount})` : ''}
-              </Text>
-            </TouchableOpacity>
+              : <View className="absolute -right-7 -top-7 w-[120px] h-[120px] rounded-full bg-gold opacity-[0.16]" />}
+            <Text variant="label" tone="heroMuted">Spent this month · all spaces</Text>
+            <MoneyText amount={summary.spend} variant="amount" tone="hero" className="mt-2" />
+            {budget && <View className="mt-4" accessible accessibilityLabel={`Budgets: ${formatMoney(budget.spent)} of ${formatMoney(budget.limit)} used`}>
+              <ProgressBar onHero value={budget.spent / budget.limit} color={budget.spent > budget.limit ? 'gold' : 'aqua'} />
+              <Text variant="caption" tone="heroMuted" numeric className="mt-1.5">
+                {budget.spent > budget.limit ? `Budgets over by ${formatMoney(rupees(paise(budget.spent) - paise(budget.limit)))}`
+                  : `${formatMoney(rupees(paise(budget.limit) - paise(budget.spent)))} left of ${formatMoney(budget.limit)} budgeted`}</Text>
+            </View>}
+            {summary.saved > 0 && <View className="flex-row items-center mt-3">
+              <PiggyBank size={16} color={colors.gold} strokeWidth={2} />
+              <Text variant="label" className="ml-2" style={{ color: colors.gold }}>{formatMoney(summary.saved)} saved instead</Text>
+            </View>}
           </View>
-
-          {/* Groups Section */}
-          {(() => {
-            return (
-              <View className="mb-6">
-                <View className="flex-row justify-between items-center mb-3">
-                  <View className="flex-row items-center">
-                    <Text className="text-slate-800 text-base font-extrabold">Active Groups</Text>
-                    <View className="bg-slate-200 rounded-full px-2 py-0.5 ml-2">
-                      <Text className="text-[10px] text-slate-600 font-bold">{activeGroups.length}</Text>
-                    </View>
-                  </View>
-                  <TouchableOpacity
-                    onPress={() => setCreateModalVisible(true)}
-                    className="flex-row items-center bg-primary-50 px-3 py-1.5 rounded-xl border border-primary-100"
-                  >
-                    <Text className="text-primary-600 text-xs font-bold">+ New Group</Text>
-                  </TouchableOpacity>
-                </View>
-
-                {activeGroups.length === 0 ? (
-                  <Card variant="outline" className="items-center justify-center py-10 bg-white border-dashed border-slate-300">
-                    <Text className="text-3xl mb-2">👥</Text>
-                    <Text className="text-slate-700 font-bold text-base">
-                      {archivedGroups.length > 0 ? 'No Active Groups' : 'No Groups Yet'}
-                    </Text>
-                    <Text className="text-slate-400 text-xs text-center mt-1 px-8">
-                      {archivedGroups.length > 0
-                        ? 'All your groups are currently archived. You can unarchive them below.'
-                        : 'Create a Personal group for yourself or a Shared group to split expenses with friends.'}
-                    </Text>
-                  </Card>
-                ) : (
-                  activeGroups.map((group) => {
-                    const balanceInfo = groupBalances[group.id] || { net: 0 };
-                    const isPersonalGroup = group.name.toLowerCase().includes('personal');
-
-                    return (
-                      <Card
-                        key={group.id}
-                        variant="outline"
-                        onPress={() => navigation.navigate('GroupDetails', { groupId: group.id })}
-                        className="bg-white border-slate-200/50 mb-3"
-                      >
-                        <View className="flex-row justify-between items-center">
-                          <View className="flex-1 mr-4">
-                            <View className="flex-row items-center">
-                              <Text className="text-slate-800 text-base font-bold">{group.name}</Text>
-                              {isPersonalGroup && (
-                                <View className="bg-primary-100 rounded-md px-1.5 py-0.5 ml-2">
-                                  <Text className="text-[9px] text-primary-700 font-bold uppercase">Personal</Text>
-                                </View>
-                              )}
-                            </View>
-                            <Text className="text-slate-400 text-xs mt-1">
-                              {isPersonalGroup ? 'Personal spending log' : 'Shared group'}
-                            </Text>
-                          </View>
-
-                          {/* Group Balance Info */}
-                          <View className="items-end">
-                            {isPersonalGroup ? (
-                              <Text className="text-slate-400 text-xs font-semibold">Active</Text>
-                            ) : balanceInfo.net > 0.01 ? (
-                              <View>
-                                <Text className="text-[10px] text-brand-emerald font-bold uppercase text-right">You get</Text>
-                                <Text className="text-brand-emerald text-sm font-bold mt-0.5">₹{balanceInfo.net.toFixed(2)}</Text>
-                              </View>
-                            ) : balanceInfo.net < -0.01 ? (
-                              <View>
-                                <Text className="text-[10px] text-brand-rose font-bold uppercase text-right">You owe</Text>
-                                <Text className="text-brand-rose text-sm font-bold mt-0.5">₹{Math.abs(balanceInfo.net).toFixed(2)}</Text>
-                              </View>
-                            ) : (
-                              <Text className="text-slate-400 text-xs font-semibold">Settled</Text>
-                            )}
-                          </View>
-                        </View>
-                      </Card>
-                    );
-                  })
-                )}
-
-                {/* Archived Groups Section */}
-                {archivedGroups.length > 0 && (
-                  <View className="mt-4 mb-2">
-                    <TouchableOpacity
-                      onPress={() => setShowArchived(!showArchived)}
-                      activeOpacity={0.7}
-                      className="flex-row items-center justify-between py-2 px-1"
-                    >
-                      <View className="flex-row items-center">
-                        <Text className="text-base mr-2">📁</Text>
-                        <Text className="text-slate-600 text-xs font-bold uppercase tracking-wider">
-                          Archived Groups ({archivedGroups.length})
-                        </Text>
-                      </View>
-                      <Text className="text-slate-400 text-xs font-bold">{showArchived ? 'Hide ▲' : 'Show ▼'}</Text>
-                    </TouchableOpacity>
-
-                    {showArchived && (
-                      <View className="mt-2">
-                        {archivedGroups.map((group) => {
-                          const isPersonalGroup = group.name.toLowerCase().includes('personal');
-
-                          return (
-                            <Card
-                              key={group.id}
-                              variant="outline"
-                              onPress={() => navigation.navigate('GroupDetails', { groupId: group.id })}
-                              className="bg-slate-100/60 border-slate-200/80 mb-2.5 opacity-90"
-                            >
-                              <View className="flex-row justify-between items-center">
-                                <View className="flex-1 mr-3">
-                                  <View className="flex-row items-center">
-                                    <Text className="text-slate-700 text-sm font-bold">{group.name}</Text>
-                                    <View className="bg-slate-200 rounded-md px-1.5 py-0.5 ml-2">
-                                      <Text className="text-[9px] text-slate-600 font-bold uppercase">Archived</Text>
-                                    </View>
-                                    {isPersonalGroup && (
-                                      <View className="bg-primary-100 rounded-md px-1.5 py-0.5 ml-1.5">
-                                        <Text className="text-[9px] text-primary-700 font-bold uppercase">Personal</Text>
-                                      </View>
-                                    )}
-                                  </View>
-                                  <Text className="text-slate-400 text-[11px] mt-0.5">
-                                    Archived • Tap to view history
-                                  </Text>
-                                </View>
-
-                                <TouchableOpacity
-                                  onPress={async () => {
-                                    try {
-                                      await DBService.archiveGroup(group.id, false);
-                                      loadDashboardData({ force: true });
-                                      Alert.alert('Restored', `"${group.name}" has been restored to active.`);
-                                    } catch (e) {
-                                      Alert.alert('Error', 'Failed to unarchive group.');
-                                    }
-                                  }}
-                                  className="bg-white border border-slate-200 px-3 py-1.5 rounded-lg active:bg-slate-50"
-                                >
-                                  <Text className="text-slate-700 text-xs font-bold">Unarchive</Text>
-                                </TouchableOpacity>
-                              </View>
-                            </Card>
-                          );
-                        })}
-                      </View>
-                    )}
-                  </View>
-                )}
-              </View>
-            );
-          })()}
-          <View className="h-10" />
-        </ScrollView>
-      )}
-
-      {/* CREATE GROUP MODAL */}
-      <Modal
-        visible={createModalVisible}
-        onClose={() => setCreateModalVisible(false)}
-        title="Create a Group"
-      >
-        <View>
-          <Input
-            label="Group Name"
-            value={newGroupName}
-            onChangeText={setNewGroupName}
-            placeholder="e.g. Home Expenses, Goa Trip"
-            className="bg-slate-50 border border-slate-200"
-          />
-
-          <TouchableOpacity
-            onPress={() => setIsPersonal(!isPersonal)}
-            activeOpacity={0.7}
-            className="flex-row items-center mb-6 mt-1"
-          >
-            <View className={`w-5 h-5 rounded-md border mr-3 items-center justify-center ${isPersonal ? 'bg-primary-500 border-primary-500' : 'border-slate-300'}`}>
-              {isPersonal && <Text className="text-white text-[10px]">✓</Text>}
-            </View>
-            <Text className="text-slate-700 text-sm font-semibold">Make this a Personal Group</Text>
-          </TouchableOpacity>
-
-          <Button
-            title="Create Group"
-            onPress={handleCreateGroup}
-            disabled={!newGroupName.trim()}
-            variant="primary"
-          />
+          <View className="flex-row gap-3 mb-3">
+            <Balance label="You get back" amount={summary.owed} direction="owed" />
+            <Balance label="You owe" amount={summary.owe} direction="owe" />
+          </View>
+        </>}
+        <View className="flex-row gap-2.5 mb-5">
+          <QuickAction icon={HandCoins} label="Settle up" disabled={!settleUp} onPress={settleUp} />
+          <QuickAction icon={PiggyBank} label="Saved instead" onPress={logSaving} />
+          <QuickAction icon={UserPlus} label="Join a space" onPress={joinSpace} />
         </View>
-      </Modal>
-    </SafeAreaView>
-  );
-};
+
+        <View className="flex-row items-center justify-between mb-2">
+          <Text variant="heading" accessibilityRole="header">Your spaces</Text>
+          <Button title="+ New space" accessibilityLabel="New shared space" size="sm" variant="ghost" className="px-0" disabled={!canWrite}
+            onPress={() => setCreating(true)} />
+        </View>
+        {spaces.active.length > 0 ? <View className="rounded-card bg-surface border border-line overflow-hidden">{spaces.active.map(row)}</View>
+          : <EmptyState title="No active spaces" hint="Create a space to start splitting." />}
+
+        {spaces.archived.length > 0 && <>
+          <PressableScale accessibilityRole="button" accessibilityState={{ expanded: showArchived }} scaleTo={0.99}
+            accessibilityLabel={`Archived spaces, ${spaces.archived.length}`}
+            onPress={() => setShowArchived(!showArchived)} className="flex-row justify-between items-center min-h-[48px] px-1 mt-2">
+            <Text variant="label" tone="muted" weight="bold">Archived spaces · {spaces.archived.length}</Text>
+            <Icon icon={showArchived ? ChevronUp : ChevronDown} size={20} color="muted" />
+          </PressableScale>
+          {showArchived && <View className="rounded-card bg-surface border border-line overflow-hidden">{spaces.archived.map(row)}</View>}
+        </>}
+
+        {/* The newest expenses this month, from the figures already loaded for Home. */}
+        {!!summary?.recent?.length && <>
+          <View className="flex-row items-center justify-between mt-6 mb-2">
+            <Text variant="heading" accessibilityRole="header">Recent</Text>
+            {openActivity && <PressableScale accessibilityRole="button" accessibilityLabel="See all activity" hitSlop={8}
+              onPress={openActivity} className="min-h-[44px] justify-center">
+              <Text variant="label" weight="bold" tone="primary">See all</Text>
+            </PressableScale>}
+          </View>
+          <View className="rounded-card bg-surface border border-line overflow-hidden">
+            {summary.recent.map((expense, position) => <Animated.View key={expense.id} entering={staggerEntering(position)}>
+              <ListRow divider={position > 0} onPress={() => openSpace(expense.space_id)}
+                leading={<CategoryTile categoryId={expense.category_id} icon={index?.categories.get(expense.category_id)?.icon} />}
+                title={expense.title}
+                subtitle={[index?.spaces.get(expense.space_id)?.name, formatDay(expense.date)].filter(Boolean).join(' · ')}
+                trailing={<Text variant="bodyStrong" weight="extrabold" numeric>{formatMoney(expense.amount)}</Text>} />
+            </Animated.View>)}
+          </View>
+        </>}
+      </ScrollView>
+    </SpaceLoadContent>
+    {creating && <SpaceEditor enabled={canWrite} onClose={() => setCreating(false)}
+      onSave={(value, kind) => mutate(async () => {
+        await adapter.create(accountId, { p_name: value, p_kind: kind });
+        setCreating(false);
+      })} />}
+  </View>;
+}
+
+function Balance({ label, amount, direction }: { label: string; amount: number; direction: 'owed' | 'owe' }) {
+  const color: keyof Palette = direction;
+  return <Card variant="outline" className="flex-1 p-3.5">
+    <View className="flex-row items-center mb-1">
+      <Icon icon={direction === 'owed' ? ArrowDownLeft : ArrowUpRight} size={16} color={color} strokeWidth={2.2} />
+      <Text variant="caption" tone="muted" weight="semibold" className="ml-1.5">{label}</Text>
+    </View>
+    <MoneyText amount={amount} tone={amount === 0 ? 'ink' : direction} />
+  </Card>;
+}
+
+function QuickAction({ icon, label, onPress, disabled = false }: { icon: LucideIcon; label: string; onPress?: () => void; disabled?: boolean }) {
+  return <PressableScale accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
+    className={`flex-1 min-h-[76px] items-center justify-center rounded-2xl bg-surface border border-line px-1 ${disabled ? 'opacity-50' : ''}`}>
+    <Icon icon={icon} size={22} color="primary" />
+    <Text variant="caption" weight="bold" className="mt-1.5 text-center">{label}</Text>
+  </PressableScale>;
+}
+
+function SpaceRow({ space, net, members, monthSpend, divider, onPress }: {
+  space: Space; net?: number; members?: number; /** Personal only: spent there this month. */ monthSpend?: number; divider: boolean; onPress(): void;
+}) {
+  const label = net === undefined ? '' : net > 0 ? 'you get back' : net < 0 ? 'you owe' : 'settled';
+  const subtitle = [spaceSubtitle(space, members), monthSpend ? `${formatMoney(monthSpend)} this month` : ''].filter(Boolean).join(' · ');
+  return <ListRow divider={divider} onPress={onPress} leading={<SpaceTile space={space} />} title={space.name} subtitle={subtitle}
+    accessibilityLabel={[space.name, subtitle, label && net ? `${label} ${formatMoney(Math.abs(net))}` : label].filter(Boolean).join(', ')}
+    trailing={label ? <View className="items-end">
+      <Text variant="caption" tone="muted">{label}</Text>
+      {!!net && <Text variant="bodyStrong" weight="extrabold" numeric tone={net > 0 ? 'owed' : 'owe'}>{formatMoney(Math.abs(net))}</Text>}
+    </View> : undefined} />;
+}

@@ -1,4 +1,4 @@
-// Regression tests for the data layer (src/services/db.ts + dataLayerCore.ts).
+// Regression tests for the data layer (src/services/legacyDb.ts + dataLayerCore.ts).
 // Runs fully offline against an in-memory fake of the Supabase client that
 // enforces PostgREST's silent 1000-row response cap.
 //
@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { fake, supabase as fakeClient } from './test-support/fakeSupabase.mjs';
 
 const core = await import('../src/services/dataLayerCore.ts');
-const { DBService } = await import('../src/services/db.ts');
+const { DBService } = await import('../src/services/legacyDb.ts');
 const { fetchAllRows, chunkArray, mapWithConcurrency, computeGroupBalances, PAGE_SIZE } = core;
 
 // ------------------------------------------------------------------

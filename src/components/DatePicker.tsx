@@ -1,5 +1,9 @@
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, Platform } from 'react-native';
+import { View, Platform } from 'react-native';
+import { CalendarDays } from 'lucide-react-native';
+import { PressableScale } from './ui/PressableScale';
+import { Text } from './ui/Text';
+import { useTheme } from '../theme/ThemeProvider';
 import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
 
 interface DatePickerProps {
@@ -15,6 +19,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
   label,
   error,
 }) => {
+  const { colors, scheme } = useTheme();
   const [showAndroid, setShowAndroid] = useState(false);
 
   const handleDateChange = (event: DateTimePickerEvent, selectedDate?: Date) => {
@@ -37,35 +42,31 @@ export const DatePicker: React.FC<DatePickerProps> = ({
   return (
     <View className="mb-4">
       {label && (
-        <Text className="text-slate-600 text-xs font-semibold mb-1.5 uppercase tracking-wider">
-          {label}
-        </Text>
+        <Text variant="overline" tone="muted" className="mb-1.5">{label}</Text>
       )}
 
       {Platform.OS === 'ios' ? (
-        <View className="flex-row items-center justify-between bg-slate-100 rounded-2xl px-4 py-3 border border-transparent">
-          <Text className="text-slate-700 text-sm font-medium">Select Date</Text>
+        <View className="flex-row items-center justify-between min-h-[48px] bg-surface rounded-control px-4 py-2 border border-line">
+          <View className="flex-row items-center"><CalendarDays size={18} color={colors.muted} strokeWidth={1.75} /><Text variant="label" className="ml-2">Date</Text></View>
           <DateTimePicker
             value={value}
             mode="date"
             display="default"
             onChange={handleDateChange}
-            themeVariant="light"
+            themeVariant={scheme}
           />
         </View>
       ) : (
         <View>
-          <TouchableOpacity
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel={`${label ?? 'Date'}: ${formatDate(value)}. Change`}
             onPress={() => setShowAndroid(true)}
-            activeOpacity={0.7}
-            className={`bg-slate-100 rounded-2xl px-4 py-4 border ${
-              error ? 'border-brand-rose' : 'border-transparent'
-            }`}
+            className={`flex-row items-center min-h-[48px] bg-surface rounded-control px-4 border ${error ? 'border-owe' : 'border-line'}`}
           >
-            <Text className="text-slate-800 text-sm font-medium">
-              {formatDate(value)}
-            </Text>
-          </TouchableOpacity>
+            <CalendarDays size={18} color={colors.muted} strokeWidth={1.75} />
+            <Text variant="bodyStrong" className="ml-2">{formatDate(value)}</Text>
+          </PressableScale>
 
           {showAndroid && (
             <DateTimePicker
@@ -79,9 +80,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
       )}
 
       {error && (
-        <Text className="text-brand-rose text-xs mt-1.5 font-medium ml-1">
-          {error}
-        </Text>
+        <Text variant="caption" tone="owe" className="mt-1.5 ml-1">{error}</Text>
       )}
     </View>
   );

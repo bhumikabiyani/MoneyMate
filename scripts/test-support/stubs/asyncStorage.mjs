@@ -12,6 +12,8 @@ const AsyncStorage = {
     store.set(key, String(value));
   },
   async removeItem(key) { store.delete(key); },
+  async getAllKeys() { return [...store.keys()]; },
+  async multiRemove(keys) { for (const k of keys) store.delete(k); },
   async clear() { store.clear(); },
 };
 export default AsyncStorage;

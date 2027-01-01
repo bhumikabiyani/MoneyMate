@@ -12,10 +12,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRoute, useNavigation, RouteProp } from '@react-navigation/native';
 import { RootStackParamList } from '../navigation/types';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { DBService } from '../services/db';
+import { DBService } from '../services/legacyDb';
 import { useUser } from '../hooks/useUser';
 import { Group, User, Expense, Settlement, Category, BalanceDetail, Debt, ExpenseSplit } from '../types';
-import { notifyGroupMembersAsync } from '../services/notification';
 import { createExpenseFromInbox } from '../services/inboxExpense';
 import { Card } from '../components/Card';
 import { Button } from '../components/Button';
@@ -27,7 +26,7 @@ import { DatePicker } from '../components/DatePicker';
 import { CategorySelector } from '../components/CategorySelector';
 import { LoadErrorCard, StaleDataBanner } from '../components/LoadError';
 import { RequestGate } from '../utils/latestLoad';
-import { loadGroupScreenData, resolveGroupParamAction } from '../services/screenData';
+import { loadGroupScreenData, resolveGroupParamAction } from '../services/legacyScreenData';
 type GroupScreenRouteProp = RouteProp<RootStackParamList, 'GroupDetails'>;
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
@@ -321,17 +320,6 @@ export const GroupScreen: React.FC = () => {
           : 'Expense added. It may still show in your Inbox; ignore it there so it is not added twice.'
       );
 
-      if (user) {
-        const payer = members.find((m) => m.id === paidById);
-        const payerName = payer?.name || user.name;
-        notifyGroupMembersAsync(
-          groupId,
-          user.id,
-          `New Expense in ${group?.name || 'Group'}`,
-          `${payerName} added "${title.trim()}" of ₹${totalAmount}`,
-          { groupId }
-        );
-      }
     } finally {
       savingExpenseRef.current = false;
       setSavingExpense(false);
@@ -377,19 +365,6 @@ export const GroupScreen: React.FC = () => {
       await loadTransactions();
       Alert.alert('Success', 'Settlement recorded!');
 
-      if (user) {
-        const payer = members.find((m) => m.id === settlePaidBy);
-        const recipient = members.find((m) => m.id === settlePaidTo);
-        const payerName = payer?.name || 'Someone';
-        const recipientName = recipient?.name || 'someone';
-        notifyGroupMembersAsync(
-          groupId,
-          user.id,
-          `Debt Settled in ${group?.name || 'Group'} 🤝`,
-          `${payerName} paid ₹${Number(settleAmount)} to ${recipientName}`,
-          { groupId }
-        );
-      }
     } catch (e) {
       Alert.alert('Error', 'Failed to record settlement');
     } finally {

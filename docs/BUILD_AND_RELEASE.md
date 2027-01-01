@@ -9,7 +9,7 @@ automatically; builds and updates use your EAS quota.
 |---|---|---|
 | Expo / EAS project | `@sujalvj/moneymate-app`, linked via `extra.eas.projectId` (separate from any other app's project) | Linked |
 | EAS Update URL | `updates.url = https://u.expo.dev/<projectId>` | Set |
-| App identity | Android package and iOS bundle id `com.bhumikabiyani.moneymate`, link scheme `moneymateapp` | Set |
+| App identity | Android package and iOS bundle id `com.moneymate.app`, link scheme `moneymateapp` | Set |
 | Supabase | A MoneyMate-only project (URL + anon key) | Configure per environment (below) |
 | Firebase | A MoneyMate Firebase project with an Android app for the package in `app.json` | `google-services.json` is gitignored; provide it per environment |
 

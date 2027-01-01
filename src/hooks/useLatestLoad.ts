@@ -29,6 +29,7 @@ export function useLatestLoad<T>() {
       controllerRef.current!.run(key, fetcher, opts),
     []
   );
+  const getState = useCallback(() => controllerRef.current!.getState(), []);
 
-  return { state, run };
+  return { state, run, getState };
 }

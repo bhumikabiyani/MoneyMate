@@ -1,248 +1,144 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import {
-  View,
-  Text,
-  ScrollView,
-  TouchableOpacity,
-  ActivityIndicator,
-  Alert
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useUser } from '../hooks/useUser';
-import { DBService } from '../services/db';
-
-import { Card } from '../components/Card';
-import { Button } from '../components/Button';
-import { Input } from '../components/Input';
-import { Modal } from '../components/Modal';
+import React, { useCallback, useMemo, useState } from 'react';
+import { Keyboard, ScrollView, View } from 'react-native';
+import { Target } from 'lucide-react-native';
 import { AmountInput } from '../components/AmountInput';
+import { AmountKeypad } from '../components/AmountKeypad';
+import { Button } from '../components/Button';
 import { CategorySelector } from '../components/CategorySelector';
-import { useIsFocused } from '@react-navigation/native';
-import { LoadErrorCard, StaleDataBanner } from '../components/LoadError';
-import { useLatestLoad } from '../hooks/useLatestLoad';
-import { dataForPrefix, deriveLoadView } from '../utils/latestLoad';
-import { BudgetsData, fetchBudgetsData } from '../services/screenData';
+import { Modal } from '../components/Modal';
+import { EmptyState } from '../components/ui/EmptyState';
+import { Icon } from '../components/ui/Icon';
+import { MoneyText, formatInr } from '../components/ui/MoneyText';
+import { CategoryTile } from '../components/ui/ListRow';
+import { PressableScale } from '../components/ui/PressableScale';
+import { ProgressBar, ProgressRing } from '../components/ui/Progress';
+import Animated from 'react-native-reanimated';
+import { staggerEntering } from '../components/ui/stagger';
+import { Text } from '../components/ui/Text';
+import { amountError, parsePaise } from '../services/financialInputs';
+import { paise, rupees } from '../services/money';
+import { monthRange } from '../services/dateRanges';
+import { spendByCategory } from '../services/spaceCalculations';
+import type { ScreenReads } from '../services/screenData';
+import { distinctCategoryNames } from '../utils/categoryNames';
+import { useSpaces } from './spaces/SpaceWorkspace';
+import { SpaceLoadContent } from './spaces/SpaceControls';
+import { useSpaceRead } from './spaces/useSpaceRead';
 
-const EMPTY_BUDGETS: BudgetsData = { budgets: [], categories: [], categorySpend: {} };
-
+/** Monthly limits per category, across every space. */
 export const BudgetsScreen: React.FC = () => {
-  const { user } = useUser();
-  const isFocused = useIsFocused();
-
-  // Data
-  const { state: loadState, run } = useLatestLoad<BudgetsData>();
-  const userId = user?.id;
+  const { accountId, adapter, index, canWrite, mutate, reads, financialRevision, canWriteFinancial, writeFinancial, writing } = useSpaces();
   const now = new Date();
-  const loadKey = `budgets:${userId ?? ''}:${now.getFullYear()}-${now.getMonth()}`;
-  const view = deriveLoadView(loadState, loadKey);
-  const data = view.kind === 'content' ? view.data : EMPTY_BUDGETS;
-  const budgetsList = data.budgets;
-  const categorySpendMap = data.categorySpend;
-  // The category picker should work even while (re)loading
-  const categories = dataForPrefix(loadState, `budgets:${userId ?? ''}:`)?.categories ?? data.categories;
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const fetchBudgets = useCallback((reader: ScreenReads, id: string) => reader.budgets(id, year, month), [year, month]);
+  const request = useSpaceRead(`budgets:${year}:${month}`, fetchBudgets, financialRevision('budgets'));
+  const canSave = reads ? canWriteFinancial && request.view?.kind === 'content' && !request.view.staleError : canWrite;
+  const shown = request.data ?? request.held;
+  const budgetsList = (reads ? shown?.budgets : index?.data.budgets) ?? [];
+  const categories = (reads ? shown?.categories : index?.data.categories) ?? [];
+  const fixtureSpend = useMemo(() => !reads && index ? spendByCategory(index, null, monthRange(year, month)) : new Map<string, number>(),
+    [reads, index, year, month]);
+  const categorySpendMap = reads ? shown?.spend : fixtureSpend;
 
-  // Form State
   const [modalVisible, setModalVisible] = useState(false);
-  const [selectedCatId, setSelectedCatId] = useState('food');
+  const [selectedCatId, setSelectedCatId] = useState('');
   const [limitAmount, setLimitAmount] = useState('');
+  const [keys, setKeys] = useState(false);
   const [formError, setFormError] = useState('');
-
-  const loadBudgetsData = useCallback(
-    (force = false) => {
-      if (!userId) return Promise.resolve();
-      return run(loadKey, () => fetchBudgetsData(userId), { force });
-    },
-    [userId, loadKey, run]
-  );
-
-  useEffect(() => {
-    if (userId && isFocused) {
-      loadBudgetsData();
-    }
-  }, [userId, isFocused, loadBudgetsData]);
+  const [limitTouched, setLimitTouched] = useState(false);
+  const limitError = amountError(limitAmount);
+  const choices = useMemo(() => distinctCategoryNames(categories, (id) => index?.spaces.get(id)?.name), [categories, index]);
 
   const handleSaveBudget = async () => {
-    if (!limitAmount || Number(limitAmount) <= 0) {
-      setFormError('Please enter a valid monthly limit.');
-      return;
-    }
     setFormError('');
-
     try {
-      await DBService.saveBudget({
-        user_id: user?.id || 'unknown_user',
-        category: selectedCatId,
-        monthly_limit: Number(limitAmount),
-      });
-
-      // Clear
+      if (!index?.categories.has(selectedCatId)) throw new Error('Choose a category.');
+      const limit = rupees(parsePaise(limitAmount));
+      if (reads) await writeFinancial('budget', null, (writer) => writer.saveBudget(accountId, selectedCatId, limit));
+      else await mutate(() => adapter.saveBudget(accountId, { category_id: selectedCatId, monthly_limit: limit }));
       setModalVisible(false);
-      setLimitAmount('');
-
-      // Reload (fresh request so the new budget is reflected)
-      await loadBudgetsData(true);
-      Alert.alert('Success', 'Category budget saved! 🎯');
-    } catch (e) {
-      Alert.alert('Error', 'Failed to save budget.');
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Could not save your budget. Please try again.');
     }
   };
 
-  const categoryById = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
+  function openBudget(categoryId: string, limit?: number) {
+    setSelectedCatId(categoryId);
+    setLimitAmount(limit === undefined ? '' : String(limit));
+    setKeys(limit === undefined); // a new limit starts on the number keys
+    setLimitTouched(false);
+    setFormError('');
+    setModalVisible(true);
+  }
 
-  const getCategoryName = (catId: string) => {
-    return categoryById.get(catId)?.name || 'Custom Category';
-  };
+  const rows = budgetsList.map((budget) => {
+    const category = choices.find(({ id }) => id === budget.category_id) ?? index?.categories.get(budget.category_id);
+    const spent = categorySpendMap?.get(budget.category_id) ?? 0;
+    const left = rupees(paise(budget.monthly_limit) - paise(spent));
+    return { ...budget, name: category?.name ?? 'Custom category', icon: category?.icon ?? '🏷️', spent, left,
+      used: budget.monthly_limit > 0 ? spent / budget.monthly_limit : 0 };
+  }).sort((a, b) => b.used - a.used);
+  const spentTotal = rupees(rows.reduce((sum, row) => sum + paise(row.spent), 0n));
+  const limitTotal = rupees(rows.reduce((sum, row) => sum + paise(row.monthly_limit), 0n));
+  const leftTotal = rupees(paise(limitTotal) - paise(spentTotal));
+  const over = rows.filter((row) => row.left < 0);
+  const daysLeft = new Date(year, month + 1, 0).getDate() - now.getDate() + 1;
+  const firstUnbudgeted = choices.find((category) => !budgetsList.some((budget) => budget.category_id === category.id));
 
-  const getCategoryIcon = (catId: string) => {
-    return categoryById.get(catId)?.icon || '🏷️';
-  };
-
-  return (
-    <SafeAreaView className="flex-1 bg-slate-50">
-      {/* Header */}
-      <View className="px-6 pt-4 pb-3 bg-white border-b border-slate-100 flex-row justify-between items-center">
-        <View>
-          <Text className="text-slate-500 text-xs font-semibold uppercase tracking-wider">Budgets 🎯</Text>
-          <Text className="text-2xl font-black text-slate-800 tracking-tight">Monthly Limits</Text>
-        </View>
-        <TouchableOpacity
-          onPress={() => {
-            setFormError('');
-            setLimitAmount('');
-            setModalVisible(true);
-          }}
-          className="w-10 h-10 items-center justify-center rounded-full bg-primary-100"
-        >
-          <Text className="text-primary-700 text-xl font-bold">＋</Text>
-        </TouchableOpacity>
-      </View>
-
-      {view.kind === 'loading' ? (
-        <View className="flex-1 justify-center items-center">
-          <ActivityIndicator size="large" color="#22c55e" />
-        </View>
-      ) : view.kind === 'error' ? (
-        <View className="flex-grow px-5 pt-4">
-          <LoadErrorCard
-            title="Couldn't load your budgets"
-            error={view.error}
-            onRetry={() => loadBudgetsData(true)}
-          />
-        </View>
-      ) : (
-        <ScrollView showsVerticalScrollIndicator={false} className="flex-grow px-5 pt-4">
-          {view.staleError != null && <StaleDataBanner onRetry={() => loadBudgetsData(true)} />}
-          {budgetsList.length === 0 ? (
-            <Card variant="outline" className="items-center justify-center py-12 bg-white border-slate-200 border-dashed">
-              <Text className="text-4xl mb-2">🎯</Text>
-              <Text className="text-slate-700 font-bold text-sm">No budgets set yet</Text>
-              <Text className="text-slate-400 text-xs text-center mt-1 px-8">
-                Set category-specific spending limits to track and limit your monthly expenses.
-              </Text>
-            </Card>
-          ) : (
-            budgetsList.map((budget) => {
-              const spent = categorySpendMap[budget.category] || 0;
-              const limit = budget.monthly_limit;
-              const pct = limit > 0 ? (spent / limit) * 100 : 0;
-              
-              // Styling parameters based on threshold
-              let barColor = 'bg-brand-emerald';
-              let textColor = 'text-brand-emerald';
-              let warningMessage = '';
-
-              if (pct >= 100) {
-                barColor = 'bg-brand-rose';
-                textColor = 'text-brand-rose';
-                warningMessage = `🚨 Exceeded budget limit by ₹${(spent - limit).toFixed(0)}`;
-              } else if (pct >= 80) {
-                barColor = 'bg-brand-amber';
-                textColor = 'text-brand-amber';
-                warningMessage = `⚠️ You are close to your ${getCategoryName(budget.category).toLowerCase()} budget`;
-              }
-
-              return (
-                <Card key={budget.id} variant="outline" className="bg-white border-slate-200/50 mb-4 p-5">
-                  <View className="flex-row justify-between items-center mb-3">
-                    <View className="flex-row items-center flex-1 mr-3">
-                      <View className="w-9 h-9 rounded-full bg-slate-100 items-center justify-center mr-3">
-                        <Text className="text-lg">{getCategoryIcon(budget.category)}</Text>
-                      </View>
-                      <Text className="text-slate-800 text-sm font-bold truncate flex-1">{getCategoryName(budget.category)}</Text>
-                    </View>
-                    <View className="items-end">
-                      <Text className="text-[10px] text-slate-400 font-bold uppercase">Used</Text>
-                      <Text className={`text-sm font-black mt-0.5 ${textColor}`}>{pct.toFixed(0)}%</Text>
-                    </View>
+  return <View className="flex-1 bg-canvas">
+    <SpaceLoadContent skeleton="budgets" title="Couldn't load your budgets" readView={request.view} held={request.held} retryRead={() => void request.load(true)}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 4, paddingBottom: 40 }}>
+        {rows.length === 0
+          ? <EmptyState icon={<Icon icon={Target} size={28} color="primary" />} title="Set your first budget"
+            hint="Pick a category and a monthly limit. It counts your spending in every space." />
+          : <>
+            <View className="rounded-card bg-surface border border-line p-4 mb-4 flex-row items-center">
+              <ProgressRing value={limitTotal > 0 ? spentTotal / limitTotal : 0} color={leftTotal < 0 ? 'owe' : 'primary'}
+                label={`${limitTotal > 0 ? Math.round(spentTotal / limitTotal * 100) : 0}% of your budgets used`} />
+              <View className="flex-1 ml-4">
+                <Text variant="label" tone="muted" numeric>{formatInr(spentTotal)} of {formatInr(limitTotal)}</Text>
+                <Text variant="heading" weight="extrabold" numeric className="mt-0.5">
+                  <MoneyText amount={Math.abs(leftTotal)} variant="heading" weight="extrabold" tone="ink" />
+                  {leftTotal < 0 ? ' over' : ' left'} · {daysLeft} {daysLeft === 1 ? 'day' : 'days'} to go</Text>
+                {over.length > 0 && <Text variant="caption" weight="semibold" tone="owe" className="mt-1">
+                  {over.length === 1 ? `${over[0].name} is over by ${formatInr(-over[0].left)}` : `${over.length} categories are over`}</Text>}
+              </View>
+            </View>
+            <View className="rounded-card bg-surface border border-line px-4 py-1 mb-4">
+              {rows.map((row, position) => <Animated.View key={row.id} entering={staggerEntering(position)}><PressableScale accessibilityRole="button" disabled={!canSave} scaleTo={0.985}
+                accessibilityLabel={`${row.name}, ${formatInr(row.spent)} of ${formatInr(row.monthly_limit)}. Change limit`}
+                onPress={() => openBudget(row.category_id, row.monthly_limit)} className={`py-3 ${position ? 'border-t border-line' : ''}`}>
+                <View className="flex-row items-baseline mb-2">
+                  <View className="flex-1 mr-3 flex-row items-center">
+                    <CategoryTile size={28} categoryId={row.category_id} icon={row.icon} />
+                    <Text variant="bodyStrong" numberOfLines={1} className="flex-1 ml-2">{row.name}</Text>
                   </View>
+                  <Text variant="bodyStrong" weight="extrabold" numeric tone={row.left < 0 ? 'owe' : 'ink'}>{formatInr(row.spent)}</Text>
+                  <Text variant="label" tone="muted" numeric> / {formatInr(row.monthly_limit)}</Text>
+                </View>
+                <ProgressBar value={row.used} overflow color={row.left < 0 ? 'owe' : row.used >= 0.8 ? 'gold' : 'primary'} />
+                <Text variant="caption" tone={row.left < 0 ? 'owe' : 'muted'} className="mt-1.5">
+                  {row.left < 0 ? `Over by ${formatInr(-row.left)}` : row.used >= 0.8 ? `Close to the limit · ${formatInr(row.left)} left` : `${formatInr(row.left)} left`}</Text>
+              </PressableScale></Animated.View>)}
+            </View>
+          </>}
+        <Button title="New budget" variant={rows.length ? 'outline' : 'primary'} disabled={!canSave}
+          onPress={() => openBudget(firstUnbudgeted?.id ?? categories[0]?.id ?? '')} />
+      </ScrollView>
+    </SpaceLoadContent>
 
-                  {/* Progress Bar Container */}
-                  <View className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden mb-2">
-                    <View
-                      className={`h-full rounded-full ${barColor}`}
-                      style={{ width: `${Math.min(pct, 100)}%` }}
-                    />
-                  </View>
-
-                  {/* Progress Details label */}
-                  <View className="flex-row justify-between items-center">
-                    <Text className="text-slate-400 text-[10px] font-bold">
-                      Spent: ₹{spent.toLocaleString('en-IN')}
-                    </Text>
-                    <Text className="text-slate-400 text-[10px] font-bold">
-                      Limit: ₹{limit.toLocaleString('en-IN')}
-                    </Text>
-                  </View>
-
-                  {/* Warnings pill */}
-                  {warningMessage !== '' && (
-                    <View className="mt-3.5 bg-slate-50 border border-slate-100 rounded-xl p-2.5">
-                      <Text className={`text-[10px] font-bold text-center ${textColor}`}>
-                        {warningMessage}
-                      </Text>
-                    </View>
-                  )}
-                </Card>
-              );
-            })
-          )}
-          <View className="h-10" />
-        </ScrollView>
-      )}
-
-      {/* CONFIGURE BUDGET MODAL */}
-      <Modal
-        visible={modalVisible}
-        onClose={() => setModalVisible(false)}
-        title="Configure Budget"
-      >
-        {formError !== '' && (
-          <Text className="text-brand-rose text-xs mb-3 font-bold text-center">
-            {formError}
-          </Text>
-        )}
-
-        <AmountInput
-          value={limitAmount}
-          onChangeText={setLimitAmount}
-          label="Monthly Limit"
-          error={formError && !limitAmount ? formError : undefined}
-        />
-
-        <CategorySelector
-          label="Category"
-          categories={categories}
-          selectedId={selectedCatId}
-          onSelect={setSelectedCatId}
-        />
-
-        <Button
-          title="Save Budget"
-          onPress={handleSaveBudget}
-          variant="primary"
-          className="mt-4"
-        />
-      </Modal>
-    </SafeAreaView>
-  );
+    <Modal visible={modalVisible} onClose={() => setModalVisible(false)} title="Monthly budget"
+      footer={<Button title="Save Budget" size="lg" loading={writing} disabled={!canSave || !!limitError} onPress={handleSaveBudget} />}>
+      <AmountInput value={limitAmount} onChangeText={(value) => { setLimitTouched(true); setLimitAmount(value); }} label="Monthly Limit"
+        showSoftInputOnFocus={false} onFocus={() => { Keyboard.dismiss(); setKeys(true); }}
+        error={limitTouched ? limitError : undefined} />
+      {keys && <AmountKeypad value={limitAmount} amounts={[1000, 2000, 5000, 10000]}
+        onChange={(value) => { setLimitTouched(true); setLimitAmount(value); }} />}
+      <CategorySelector label="Category" categories={choices} selectedId={selectedCatId} onSelect={setSelectedCatId} />
+      {budgetsList.some((budget) => budget.category_id === selectedCatId) &&
+        <Text variant="caption" tone="muted" className="mb-3">This replaces the current limit for this category.</Text>}
+      {formError !== '' && <Text variant="label" tone="owe" accessibilityRole="alert" className="mb-3">{formError}</Text>}
+    </Modal>
+  </View>;
 };

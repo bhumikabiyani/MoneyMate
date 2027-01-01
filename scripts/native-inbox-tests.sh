@@ -27,6 +27,6 @@ trap 'rm -rf "$OUT"' EXIT
 
 "$JAVA" --enable-native-access=ALL-UNNAMED -cp "$COMPILER_CP" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
   -no-stdlib -no-reflect -nowarn -jvm-target 17 -cp "$JSON_JAR:$(cp_of kotlin-stdlib)" -d "$OUT" \
-  "$SRC/InboxEventLog.kt" "$SRC/InboxCapturePolicy.kt" "$TEST"
+  "$SRC/InboxEventLog.kt" "$SRC/InboxCapturePolicy.kt" "$SRC/OwnedInboxStore.kt" "$TEST"
 
 "$JAVA" -cp "$OUT:$JSON_JAR:$(cp_of kotlin-stdlib)" InboxNativeTestsKt

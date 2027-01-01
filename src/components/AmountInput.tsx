@@ -1,5 +1,9 @@
 import React from 'react';
-import { View, Text, TextInput, TextInputProps } from 'react-native';
+import { View, TextInput, TextInputProps } from 'react-native';
+import { Text } from './ui/Text';
+import { useTheme } from '../theme/ThemeProvider';
+import { fontFamily } from '../theme/tokens';
+import { groupDigits, ungroupDigits } from '../services/fastEntry';
 
 interface AmountInputProps extends Omit<TextInputProps, 'onChangeText'> {
   value: string;
@@ -9,49 +13,30 @@ interface AmountInputProps extends Omit<TextInputProps, 'onChangeText'> {
   currencySymbol?: string;
 }
 
+/** The big centred amount at the top of money forms, shown with digit grouping (2,428.25); `value` stays plain digits. */
 export const AmountInput: React.FC<AmountInputProps> = ({
-  value,
-  onChangeText,
-  label,
-  error,
-  currencySymbol = '₹',
-  className = '',
-  ...props
+  value, onChangeText, label, error, currencySymbol = '₹', className = '', style, ...props
 }) => {
-  const handleChange = (text: string) => {
-    // Only allow numbers and one decimal point
-    const cleaned = text.replace(/[^0-9.]/g, '');
-    const parts = cleaned.split('.');
-    if (parts.length > 2) return; // Prevent multiple decimals
-    if (parts[1] && parts[1].length > 2) return; // Prevent more than 2 decimal places
-    onChangeText(cleaned);
-  };
-
+  const { colors } = useTheme();
   return (
-    <View className="w-full mb-6 items-center">
-      {label && (
-        <Text className="text-slate-500 text-xs font-semibold mb-2 uppercase tracking-wider text-center">
-          {label}
-        </Text>
-      )}
+    <View className="w-full mb-5 items-center">
+      {label && <Text variant="overline" tone="muted" className="mb-1 text-center">{label}</Text>}
       <View className="flex-row items-center justify-center">
-        <Text className="text-slate-800 text-4xl font-semibold mr-1.5">{currencySymbol}</Text>
+        <Text variant="amount" tone="muted" className="mr-1">{currencySymbol}</Text>
         <TextInput
-          value={value}
-          onChangeText={handleChange}
+          value={groupDigits(value)}
+          onChangeText={(text) => onChangeText(ungroupDigits(text))}
           keyboardType="decimal-pad"
           placeholder="0"
-          placeholderTextColor="#cbd5e1" // slate-300
-          className={`text-slate-800 text-5xl font-bold min-w-[120px] text-center p-0 ${className}`}
-          style={{ includeFontPadding: false }}
+          placeholderTextColor={colors.faint}
+          accessibilityLabel={props.accessibilityLabel ?? label ?? 'Amount'}
+          maxFontSizeMultiplier={1.2}
+          className={`text-ink min-w-[40px] text-center p-0 ${className}`}
+          style={[{ fontFamily: fontFamily.extrabold, fontSize: 44, lineHeight: 52, includeFontPadding: false, fontVariant: ['tabular-nums'] }, style]}
           {...props}
         />
       </View>
-      {error && (
-        <Text className="text-brand-rose text-xs mt-2 font-medium">
-          {error}
-        </Text>
-      )}
+      {error && <Text variant="caption" tone="owe" accessibilityRole="alert" className="mt-2">{error}</Text>}
     </View>
   );
 };

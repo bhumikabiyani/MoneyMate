@@ -8,6 +8,10 @@ version = '0.1.0'
 
 android {
   namespace "expo.modules.expenseinbox"
+  // BuildConfig.DEBUG gates the debug-only synthetic notification test mode
+  buildFeatures {
+    buildConfig true
+  }
   defaultConfig {
     versionCode 1
     versionName '0.1.0'
