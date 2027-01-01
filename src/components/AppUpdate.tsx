@@ -41,5 +41,6 @@ export function UpdateReady() {
 /** The running version, at the end of Account. */
 export function AppVersion() {
   return <Text variant="caption" tone="muted" selectable className="text-center mt-6">
-    {versionLabel(app.expo.version, Updates.updateId, Updates.isEmbeddedLaunch)}</Text>;
+    {versionLabel(app.expo.version, {
+      version: process.env.EXPO_PUBLIC_UPDATE_VERSION, id: Updates.updateId, isEmbeddedLaunch: Updates.isEmbeddedLaunch })}</Text>;
 }

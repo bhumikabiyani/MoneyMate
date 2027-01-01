@@ -88,8 +88,13 @@ has the same fingerprint. It lists the builds the update reaches. It ignores you
 - Once downloaded, Home shows **Update ready** with a Restart button. Without a tap, the
   update starts the next time the app is fully closed and opened. The app never restarts
   by itself, so nobody loses a half-typed expense.
-- The end of Account shows the version and, when an update is running, the first 8
-  characters of its id. Compare it with `eas update:list --branch <channel>`.
+- The end of Account shows `Version 1.0.0` for the code inside the APK, and `Version 1.0.0.2`
+  for the second update published for 1.0.0. The command picks the next number and puts it
+  at the start of the update's message, so `eas update:list --all` shows which one it is.
+  Preview and production share the numbers, so a channel can skip some. Android and Google
+  Play always show 1.0.0.
+- Don't change `version` in `app.json` for an update: it is part of the fingerprint.
+  Raise it for a new build; the numbers then start again at 1.
 
 Development builds and Expo Go don't receive updates.
 

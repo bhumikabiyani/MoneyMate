@@ -4,7 +4,7 @@ import { createReadDatabase } from '../src/services/db.ts';
 import { createScreenReads } from '../src/services/screenData.ts';
 import { SpaceAccessError } from '../src/services/spaces.ts';
 import { LatestLoadController } from '../src/utils/latestLoad.ts';
-import { monthRange } from '../src/services/dateRanges.ts';
+import { ALL_TIME, insightsRanges, monthRange } from '../src/services/dateRanges.ts';
 import { emptyHistoryFilters } from '../src/services/spaceCalculations.ts';
 import { fake, supabase } from './test-support/fakeSupabase.mjs';
 
@@ -112,6 +112,27 @@ test('analytics uses half-open calendar windows and excludes other members’ sp
   assert.equal(fake.callsTo('expenses').length, 2);
   assert.ok(fake.callsTo('expenses').every((call) => call.filters.some((filter) => filter.op === 'lt')));
   assert.equal(fake.callsTo('settlements').length, 0);
+});
+
+test('all time counts your share of every expense in the one space, past or dated ahead, with one read', async () => {
+  const old = new Date(2024, 4, 9, 12).toISOString();
+  fake.tables.expenses.push(expense('old', shared, 50, bob, old), expense('ahead', shared, 7, alice, new Date(2027, 5, 1).toISOString()),
+    expense('not-mine', shared, 90, bob, new Date(2023, 0, 1).toISOString()), expense('old-personal', personal, 400, alice, old));
+  fake.tables.expense_splits.push(split('old', shared, alice, 25), split('ahead', shared, alice, 7), split('not-mine', shared, bob, 90),
+    split('old-personal', personal, alice, 400));
+  const result = await reads.analytics(alice, shared, ALL_TIME, null, () => 'blue');
+  assert.equal(result.totalSpend, 32.2);
+  assert.deepEqual(result.chartData.map(({ id, amount }) => [id, amount]), [['food', 32.2]]);
+  assert.equal(result.firstSpend.toISOString(), old, 'an expense you have no share in does not count as the start');
+  assert.deepEqual([result.prevMonthSpend, result.daily, result.prevDaily], [0, [], []]);
+  assert.equal(fake.callsTo('expenses').length, 1);
+});
+
+test('all time needs one space: across all spaces Insights shows this month', () => {
+  const ranges = (filter, scope) => insightsRanges(filter, scope, now, now, now);
+  assert.deepEqual(ranges('all_time', shared), { filter: 'all_time', range: ALL_TIME, prevRange: null });
+  assert.deepEqual(ranges('all_time', null), { filter: 'this_month', range, prevRange: previous });
+  assert.deepEqual(ranges('last_month', shared).range, previous);
 });
 
 test('composite split paging keeps distinct members and joins above the row cap', async () => {

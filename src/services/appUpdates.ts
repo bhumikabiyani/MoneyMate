@@ -33,7 +33,12 @@ export function createUpdateCheck(source: UpdateSource, now: () => number = Date
   };
 }
 
-/** "Version 1.0.0", plus the start of the update's id when one is running, so a report says exactly what ran. */
-export function versionLabel(version: string, updateId: string | null, isEmbeddedLaunch: boolean): string {
-  return updateId && !isEmbeddedLaunch ? `Version ${version} · update ${updateId.slice(0, 8)}` : `Version ${version}`;
+/**
+ * "Version 1.0.0" for the code inside the APK, "Version 1.0.0.2" for the second update
+ * published for 1.0.0. The publish command sets the number (scripts/publish-update.mjs).
+ * An update published without it shows the start of its id instead.
+ */
+export function versionLabel(version: string, update: { version?: string; id: string | null; isEmbeddedLaunch: boolean }): string {
+  if (update.isEmbeddedLaunch || !update.id) return `Version ${version}`;
+  return update.version ? `Version ${update.version}` : `Version ${version} · update ${update.id.slice(0, 8)}`;
 }

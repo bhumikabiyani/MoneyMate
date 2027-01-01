@@ -19,7 +19,7 @@ import Animated from 'react-native-reanimated';
 import { staggerEntering } from '../components/ui/stagger';
 import { buildTrend } from '../services/trend';
 import { Text } from '../components/ui/Text';
-import { getAnalyticsRanges, type AnalyticsFilterType } from '../services/dateRanges';
+import { insightsRanges, type AnalyticsFilterType } from '../services/dateRanges';
 import type { ScreenReads } from '../services/screenData';
 import { analyticsSummary } from '../services/spaceCalculations';
 import { SpaceLoadContent, SpaceSwitcher, formatMoney } from './spaces/SpaceControls';
@@ -29,21 +29,22 @@ import { useSpaceRead } from './spaces/useSpaceRead';
 // Bars share one colour: length says how much, the icon and name say what.
 const oneColor = () => '';
 const monthName = new Intl.DateTimeFormat('en-IN', { month: 'long' });
+const fullDay = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric' });
 const shortDay = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
 
 /** Where the money went in a period, biggest category first. */
 export const AnalyticsScreen: React.FC = () => {
   const { scheme } = useTheme();
   const { index, scope, reads, financialRevision } = useSpaces();
-  const [filterType, setFilterType] = useState<AnalyticsFilterType>('this_month');
+  const [chosenFilter, setFilterType] = useState<AnalyticsFilterType | 'all_time'>('this_month');
   const [customStart, setCustomStart] = useState(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [customEnd, setCustomEnd] = useState(new Date());
   const [choosingDates, setChoosingDates] = useState(false);
   const today = new Date();
   const year = today.getFullYear();
   const month = today.getMonth();
-  const { range, prevRange } = useMemo(() => getAnalyticsRanges(filterType, customStart, customEnd, new Date(year, month, 1)),
-    [filterType, customStart, customEnd, year, month]);
+  const { filter: filterType, range, prevRange } = useMemo(() => insightsRanges(chosenFilter, scope, customStart, customEnd, new Date(year, month, 1)),
+    [chosenFilter, scope, customStart, customEnd, year, month]);
   const fetchAnalytics = useCallback((reader: ScreenReads, id: string) => reader.analytics(id, scope, range, prevRange, oneColor),
     [scope, range, prevRange]);
   // Opening a space changes the scope under this tab too. Don't load that until the tab is on screen.
@@ -60,11 +61,14 @@ export const AnalyticsScreen: React.FC = () => {
   const trend = useMemo(() => daily ? buildTrend(daily, prevDaily ?? [], range.start, new Date()) : null,
     [daily, prevDaily, range.start]);
   const custom = filterType === 'custom';
+  const allTime = filterType === 'all_time';
   const customLabel = `${shortDay.format(customStart)} – ${shortDay.format(customEnd)}`;
-  const previousMonth = monthName.format(prevRange.start);
+  const previousMonth = prevRange ? monthName.format(prevRange.start) : '';
+  const since = summary && 'firstSpend' in summary ? summary.firstSpend : null;
   // This month is still running, so it is compared with *all* of the last one, and says so.
   const difference = Math.round((total - previous) * 100) / 100;
-  const comparison = previous === 0 ? `Nothing recorded in ${previousMonth}`
+  const comparison = allTime ? (since ? `Since ${fullDay.format(since)}` : '')
+    : previous === 0 ? `Nothing recorded in ${previousMonth}`
     : custom ? `${previousMonth} came to ${formatMoney(previous)}`
       : difference === 0 ? `The same as all of ${previousMonth}`
         : `${formatMoney(Math.abs(difference))} ${difference > 0 ? 'more' : 'less'} than all of ${previousMonth}`;
@@ -74,25 +78,26 @@ export const AnalyticsScreen: React.FC = () => {
     <View className="flex-row flex-wrap gap-2 px-5 pt-2 pb-1">
       <Chip label="This month" selected={filterType === 'this_month'} onPress={() => setFilterType('this_month')} />
       <Chip label="Last month" selected={filterType === 'last_month'} onPress={() => setFilterType('last_month')} />
+      {scope !== null && <Chip label="All time" selected={allTime} onPress={() => setFilterType('all_time')} />}
       <Chip label={custom ? customLabel : 'Choose dates'} selected={custom} onPress={() => setChoosingDates(true)} />
     </View>
     <SpaceLoadContent skeleton="insights" title="Couldn't load your spending" readView={request.view} held={request.held} retryRead={() => void request.load(true)}>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 40 }}>
         {categories.length === 0
-          ? <EmptyState icon={<Icon icon={ChartNoAxesColumn} size={28} color="primary" />} title="Nothing spent in this period"
-            hint="Try another month or space, or add an expense." />
+          ? <EmptyState icon={<Icon icon={ChartNoAxesColumn} size={28} color="primary" />} title={allTime ? 'Nothing spent here yet' : 'Nothing spent in this period'}
+            hint={allTime ? 'Try another space, or add an expense.' : 'Try another month or space, or add an expense.'} />
           : <>
             <View className="rounded-card bg-hero p-5 mb-4">
-              <Text variant="label" tone="heroMuted">{custom ? `Spent ${customLabel}` : `Spent in ${monthName.format(range.start)}`}</Text>
+              <Text variant="label" tone="heroMuted">{allTime ? 'Spent in total' : custom ? `Spent ${customLabel}` : `Spent in ${monthName.format(range.start)}`}</Text>
               <MoneyText amount={total} variant="amount" tone="hero" numberOfLines={1} />
               <Text variant="label" tone="heroMuted" className="mt-1">{comparison}</Text>
             </View>
-            {trend && <View className="rounded-card bg-surface border border-line p-4 mb-4">
+            {trend && prevRange && <View className="rounded-card bg-surface border border-line p-4 mb-4">
               <TrendChart trend={trend} start={range.start} end={range.end} previousStart={prevRange.start}
                 previousName={custom ? 'Previous period' : previousMonth} />
             </View>}
             {/* A whole month (this or last): the same days as a calendar. */}
-            {daily && !custom && <View className="rounded-card bg-surface border border-line p-4 mb-4">
+            {daily && !custom && !allTime && <View className="rounded-card bg-surface border border-line p-4 mb-4">
               <Text variant="overline" tone="muted" className="mb-2">Spending calendar</Text>
               {/* Keyed by month so a day picked in one month isn't carried into the next. */}
               <SpendingCalendar key={range.start.getTime()} daily={daily} start={range.start} />

@@ -4,6 +4,7 @@ import { describe, test } from 'node:test';
 import React from 'react';
 import ts from 'typescript';
 import * as financialInputs from '../src/services/financialInputs.ts';
+import * as splitFill from '../src/services/splitFill.ts';
 import * as fastEntry from '../src/services/fastEntry.ts';
 import * as money from '../src/services/money.ts';
 import * as dateRanges from '../src/services/dateRanges.ts';
@@ -103,6 +104,7 @@ function fixture(kind) {
   shared['react-native-reanimated'] = { __esModule: true, default: { View: 'Animated.View' } };
   for (const prefix of ['../components/ui/', '../../components/ui/']) shared[`${prefix}stagger`] = { staggerEntering: () => undefined };
   shared['../../services/financialInputs'] = financialInputs;
+  shared['../../services/splitFill'] = splitFill;
   shared['../../services/fastEntry'] = fastEntry;
   shared['../services/financialInputs'] = financialInputs;
   const render = (component, props) => {
@@ -343,8 +345,8 @@ describe('custom split amounts', () => {
   test('allows an explicit zero share and requires the exact total', async () => {
     const { view, writes, setAmount, label, button } = fixture('split');
     setAmount(view(), label, '24.99');
-    find(view(), 'Input', { label: 'Me' }).onChangeText('24.98');
-    find(view(), 'Input', { label: 'Peer' }).onChangeText('0.00');
+    find(view(), 'Input', { label: 'Me' }).onChangeText('25.00'); // one paisa over: Peer fills with 0.00
+    assert.equal(find(view(), 'Input', { label: 'Peer' }).value, '0.00');
     let save = find(view(), 'Button', { title: button });
     assert.equal(save.disabled, true);
     await save.onPress();
@@ -354,5 +356,76 @@ describe('custom split amounts', () => {
     assert.equal(save.disabled, false);
     await save.onPress();
     assert.deepEqual(writes, [24.99]);
+  });
+});
+
+describe('filling in the rest of a custom split', () => {
+  const { fillShares, typeShare, leaveShare } = splitFill;
+  const start = (...ids) => ids.map((id) => ({ id, amount: '' }));
+  const amounts = (total, shares, payer = 'a') => fillShares(total, shares, payer).map(({ amount }) => amount);
+
+  test('two people: either amount fills the other, as often as they like', () => {
+    let shares = start('a', 'b');
+    assert.deepEqual(amounts('1000', shares), ['', ''], 'nothing until one is typed');
+    shares = typeShare(shares, 'a', '300');
+    assert.deepEqual(amounts('1000', shares), ['300', '700.00']);
+    shares = typeShare(shares, 'b', '600');
+    assert.deepEqual(amounts('1000', shares), ['400.00', '600']);
+    assert.deepEqual(amounts('1200', shares), ['600.00', '600'], 'follows a changed total');
+  });
+
+  test('more people: typed amounts stay, and the others share what is left', () => {
+    let shares = typeShare(start('a', 'b', 'c', 'd'), 'a', '400');
+    assert.deepEqual(amounts('1000', shares), ['400', '200.00', '200.00', '200.00']);
+    shares = typeShare(shares, 'b', '300');
+    assert.deepEqual(amounts('1000', shares), ['400', '300', '150.00', '150.00']);
+    shares = typeShare(typeShare(shares, 'c', '100'), 'd', '50');
+    assert.deepEqual(amounts('1000', shares), ['400', '300', '100', '50'], 'never changes what was typed');
+  });
+
+  test('odd paise go to the payer if their share is filled, and the sum is always exact', () => {
+    const shares = typeShare(start('a', 'b', 'c', 'd'), 'a', '0');
+    assert.deepEqual(amounts('100', shares, 'c'), ['0', '33.33', '33.34', '33.33']);
+    assert.deepEqual(amounts('100', shares, 'a'), ['0', '33.34', '33.33', '33.33']);
+  });
+
+  test('a cleared amount stays empty while retyping and fills again once left', () => {
+    let shares = typeShare(typeShare(start('a', 'b', 'c'), 'a', '500'), 'b', '');
+    assert.deepEqual(amounts('900', shares), ['500', '', '400.00']);
+    shares = leaveShare(shares, 'b');
+    assert.deepEqual(amounts('900', shares), ['500', '200.00', '200.00']);
+    assert.deepEqual(leaveShare(shares, 'a'), shares, 'a typed amount is kept');
+  });
+
+  test('typing more than the total leaves zero for the rest; an unreadable amount fills nothing', () => {
+    assert.deepEqual(amounts('100', typeShare(start('a', 'b'), 'a', '150')), ['150', '0.00']);
+    assert.deepEqual(amounts('100', typeShare(start('a', 'b'), 'a', '-5')), ['-5', '']);
+    assert.deepEqual(amounts('', typeShare(start('a', 'b'), 'a', '5')), ['5', '']);
+  });
+
+  test('the form shows and saves the filled amount', async () => {
+    const { ExpenseForm, render, setAmount } = fixture('forms');
+    const writes = [];
+    const view = () => render(ExpenseForm, { people, categories: [category], onSave: async (fields) => { writes.push(fields.p_splits); } });
+    find(view(), 'Input', { label: 'Title' }).onChangeText('Dinner');
+    setAmount(view(), 'Amount', '1000');
+    find(view(), 'Segmented').onChange('custom');
+    assert.equal(find(view(), 'Button', { title: 'Save Expense' }).disabled, true);
+    find(view(), 'Input', { label: 'Me' }).onChangeText('300');
+    assert.equal(find(view(), 'Input', { label: 'Peer' }).value, '700.00');
+    const save = find(view(), 'Button', { title: 'Save Expense' });
+    assert.equal(save.disabled, false);
+    await save.onPress();
+    assert.deepEqual(writes, [[{ user_id: 'me', amount_owed: 300 }, { user_id: 'peer', amount_owed: 700 }]]);
+  });
+
+  test('editing: saved amounts count as typed', () => {
+    const { ExpenseForm, render, setAmount } = fixture('forms');
+    const three = [...people, { id: 'third', name: 'Third' }];
+    const view = () => render(ExpenseForm, { people: three, categories: [category], onSave: async () => {}, baseline: { ...baseline, amount: 100,
+      expense_splits: [['me', 50], ['peer', 30], ['third', 20]].map(([user_id, amount_owed]) => ({ user_id, amount_owed })) } });
+    setAmount(view(), 'Amount', '120');
+    assert.deepEqual(['Me', 'Peer', 'Third'].map((label) => find(view(), 'Input', { label }).value), ['50.00', '30.00', '20.00']);
+    assert.equal(find(view(), 'Button', { title: 'Save Expense' }).disabled, true);
   });
 });

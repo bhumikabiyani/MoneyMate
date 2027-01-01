@@ -164,10 +164,10 @@ export function createScreenReads(database: ReadDatabase) {
       });
     },
 
-    analytics(accountId: string, scope: string | null, range: DateRange, previous: DateRange, colorFor: (id: string, index: number) => string) {
+    analytics(accountId: string, scope: string | null, range: DateRange, previous: DateRange | null, colorFor: (id: string, index: number) => string) {
       return database.withAccess(accountId, scope, async (db, spaces) => {
         const ids = spaces.map((space) => space.id);
-        const [spending, categories] = await Promise.all([db.spending(ids, [range, previous]), db.categories(ids)]);
+        const [spending, categories] = await Promise.all([db.spending(ids, previous ? [range, previous] : [range]), db.categories(ids)]);
         const index = indexSpaceData({ ...emptySnapshot(accountId), ...spending, spaces, categories });
         return analyticsSummary(index, scope, range, previous, colorFor);
       });
