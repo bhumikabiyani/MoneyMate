@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { describe, test } from 'node:test';
 import { createUpdateCheck, UPDATE_CHECK_INTERVAL_MS, versionLabel } from '../src/services/appUpdates.ts';
-import { checkoutProblem, parseOptions, readFingerprint, updateArgs } from './publish-update.mjs';
+import { checkoutProblem, nextVersion, parseOptions, readFingerprint, updateArgs } from './publish-update.mjs';
 
 const require = createRequire(import.meta.url);
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
@@ -78,9 +78,10 @@ describe('in-app update check', () => {
 
   test('the version names the running update, not the built-in code', () => {
     const id = '0f3c9a1e-1111-4222-8333-444455556666';
-    assert.equal(versionLabel('1.0.0', id, false), 'Version 1.0.0 · update 0f3c9a1e');
-    assert.equal(versionLabel('1.0.0', id, true), 'Version 1.0.0');
-    assert.equal(versionLabel('1.0.0', null, false), 'Version 1.0.0');
+    assert.equal(versionLabel('1.0.0', { version: '1.0.0.2', id, isEmbeddedLaunch: false }), 'Version 1.0.0.2');
+    assert.equal(versionLabel('1.0.0', { id, isEmbeddedLaunch: false }), 'Version 1.0.0 · update 0f3c9a1e');
+    assert.equal(versionLabel('1.0.0', { version: '1.0.0.2', id, isEmbeddedLaunch: true }), 'Version 1.0.0');
+    assert.equal(versionLabel('1.0.0', { id: null, isEmbeddedLaunch: false }), 'Version 1.0.0');
   });
 });
 
@@ -102,6 +103,14 @@ describe('publishing an update', () => {
     assert.equal(checkoutProblem({ ...good, channel: 'preview', merged: false }), null, 'preview can test a branch');
     assert.match(checkoutProblem({ ...good, hasGoogleServices: false }), /google-services/);
     assert.match(checkoutProblem({ ...good, dependenciesMatch: false }), /npm ci/);
+  });
+
+  test('numbers updates on from the highest one of the same app version', () => {
+    assert.equal(nextVersion('1.0.0', []), '1.0.0.1');
+    assert.equal(nextVersion('1.0.0', ['"Custom split: fill in the remaining amounts" (1 hour ago by x)']), '1.0.0.2');
+    assert.equal(nextVersion('1.0.0', ['"1.0.0.10: b" (now by x)', '"1.0.0.9: a" (now by x)', '"Older" (now by x)']), '1.0.0.11');
+    assert.equal(nextVersion('1.0.0', ['"1.0.0.3: a"', 'Republish "1.0.0.2: b"']), '1.0.0.4');
+    assert.equal(nextVersion('1.1.0', ['"1.0.0.3: a"', '"11.1.0.7: c"', '"Older"']), '1.1.0.1');
   });
 
   test('uses the channel’s own environment', () => {
