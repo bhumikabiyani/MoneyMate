@@ -29,6 +29,17 @@ export function getAnalyticsRanges(
   return { range, prevRange: monthRange(year, month - 1) };
 }
 
+/** Everything recorded in a space, including an expense dated ahead. Has no period before it. */
+export const ALL_TIME: DateRange = { start: new Date(1970, 0, 2), end: new Date(new Date(2200, 0, 1).getTime() - 1) };
+
+/** What Insights reads. All time is for one space: across all spaces it falls back to this month. */
+export function insightsRanges(filter: AnalyticsFilterType | 'all_time', scope: string | null, customStart: Date, customEnd: Date, today: Date):
+  { filter: AnalyticsFilterType | 'all_time'; range: DateRange; prevRange: DateRange | null } {
+  if (filter === 'all_time' && scope !== null) return { filter, range: ALL_TIME, prevRange: null };
+  const shown = filter === 'all_time' ? 'this_month' : filter;
+  return { filter: shown, ...getAnalyticsRanges(shown, customStart, customEnd, today) };
+}
+
 export function toIsoRange(r: DateRange): { startIso: string; endIso: string } {
   return { startIso: r.start.toISOString(), endIso: r.end.toISOString() };
 }

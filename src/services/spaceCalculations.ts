@@ -90,7 +90,7 @@ const sum = (values: Iterable<number>) => {
   return rupees(total);
 };
 
-export function analyticsSummary(index: SpaceIndex, scope: SpaceScope, range: DateRange, prevRange: DateRange,
+export function analyticsSummary(index: SpaceIndex, scope: SpaceScope, range: DateRange, prevRange: DateRange | null,
   colorFor: (categoryId: string, index: number) => string) {
   const totals = spendByCategory(index, scope, range);
   const totalSpend = sum(totals.values());
@@ -100,9 +100,16 @@ export function analyticsSummary(index: SpaceIndex, scope: SpaceScope, range: Da
     color: colorFor(id, position),
     percentage: totalSpend > 0 ? Number((amount * 100 / totalSpend).toFixed(1)) : 0,
   })).sort((a, b) => b.amount - a.amount);
-  return { totalSpend, prevMonthSpend: sum(spendByCategory(index, scope, prevRange).values()),
+  // The first expense you have a share in: "since" for all time.
+  let first = Infinity;
+  for (const expense of inScope(index.data.expenses, index.expenses, scope)) {
+    const when = index.expenseTimes.get(expense.id)!;
+    if (when < first && when >= range.start.getTime() && when <= range.end.getTime() && index.mySplits.has(expense.id)) first = when;
+  }
+  return { totalSpend, prevMonthSpend: prevRange ? sum(spendByCategory(index, scope, prevRange).values()) : 0,
+    firstSpend: first === Infinity ? null : new Date(first),
     chartData, highestCategory: chartData[0] ?? null,
-    daily: spendByDay(index, scope, range), prevDaily: spendByDay(index, scope, prevRange) };
+    daily: spendByDay(index, scope, range), prevDaily: prevRange ? spendByDay(index, scope, prevRange) : [] };
 }
 
 /**
