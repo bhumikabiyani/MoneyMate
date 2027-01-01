@@ -75,12 +75,14 @@ export const AnalyticsScreen: React.FC = () => {
 
   return <View className="flex-1 bg-canvas">
     <SpaceSwitcher />
-    <View className="flex-row flex-wrap gap-2 px-5 pt-2 pb-1">
+    {/* One line on every phone, like the spaces above: what doesn't fit scrolls sideways. */}
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }}
+      contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 4, gap: 8 }}>
       <Chip label="This month" selected={filterType === 'this_month'} onPress={() => setFilterType('this_month')} />
       <Chip label="Last month" selected={filterType === 'last_month'} onPress={() => setFilterType('last_month')} />
       {scope !== null && <Chip label="All time" selected={allTime} onPress={() => setFilterType('all_time')} />}
       <Chip label={custom ? customLabel : 'Choose dates'} selected={custom} onPress={() => setChoosingDates(true)} />
-    </View>
+    </ScrollView>
     <SpaceLoadContent skeleton="insights" title="Couldn't load your spending" readView={request.view} held={request.held} retryRead={() => void request.load(true)}>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 40 }}>
         {categories.length === 0

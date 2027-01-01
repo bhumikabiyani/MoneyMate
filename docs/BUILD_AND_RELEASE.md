@@ -83,11 +83,13 @@ has the same fingerprint. It lists the builds the update reaches. It ignores you
 
 ### What people see
 
-- At every cold start the app looks for an update and downloads it in the background.
-  It also looks when it returns to the front, at most every 15 minutes.
-- Once downloaded, Home shows **Update ready** with a Restart button. Without a tap, the
-  update starts the next time the app is fully closed and opened. The app never restarts
-  by itself, so nobody loses a half-typed expense.
+- The app looks for an update each time it is opened, and when it returns to the front
+  after at least 15 minutes. It downloads in the background.
+- Once downloaded, Home shows **Update ready** with a Restart button. The app never
+  restarts by itself, so nobody loses a half-typed expense.
+- Without a tap, the update starts with the next new process. Swiping the app away often
+  doesn't end the process, because the Inbox's notification listener keeps it running;
+  **Force stop** in Android's settings does.
 - The end of Account shows `Version 1.0.0` for the code inside the APK, and `Version 1.0.0.2`
   for the second update published for 1.0.0. The command picks the next number and puts it
   at the start of the update's message, so `eas update:list --all` shows which one it is.
@@ -145,7 +147,7 @@ config, backup settings, or anything else under `expo.android` / `plugins` in
 ## 6. Test an update before releasing it
 
 1. Build (or reuse) a **preview** APK from the same commit as production.
-2. Publish the change to `preview` and verify it on a device (close/reopen twice).
+2. Publish the change to `preview` and verify it on a device (open, **Restart**, check the version in Account).
 3. Publish the **same commit** to `production` with `npm run update:production`
    (don't republish the preview bundle to production: it contains preview's
    `EXPO_PUBLIC_*` values). Prefer a staged rollout.

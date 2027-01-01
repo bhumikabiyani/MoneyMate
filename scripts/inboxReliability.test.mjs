@@ -12,6 +12,8 @@ import { native } from './test-support/stubs/expenseInbox.mjs';
 
 const inbox = await import('../src/services/inbox.ts');
 const { InboxService, mergeEvents, compactStore, INBOX_LIMITS, __resetInboxForTests } = inbox;
+const { captureNotice } = await import('../src/services/captureNotice.ts');
+const { inboxConsent } = await import('../src/services/inboxConsent.ts');
 const { createExpenseFromInbox } = await import('../src/services/inboxExpense.ts');
 const { createInboxSubmissions } = await import('../src/services/inboxSubmissions.ts');
 const { FinancialMutationError } = await import('../src/services/financialMutations.ts');
@@ -38,6 +40,40 @@ beforeEach(async () => {
   __resetInboxForTests();
   await InboxService.setActiveUser('alice');
   await InboxService.renewCaptureLease('alice'); // session confirmed: capture authorised
+});
+
+// ==================================================================
+describe('capture notice', () => {
+  const notice = async (accountId = 'alice') => captureNotice({
+    supported: inboxConsent.supported(), androidAccess: await inboxConsent.hasAndroidAccess(), status: await inboxConsent.status(), accountId,
+  });
+
+  test('says capture is off until this account allows it, and again once it is stopped', async () => {
+    assert.match((await notice()).title, /off for this account/);
+    assert.equal(await InboxService.setAccountConsent('alice', true), true);
+    assert.equal(await notice(), null);
+    assert.equal(await InboxService.setAccountConsent('alice', false), true);
+    assert.equal((await notice()).off, true);
+  });
+
+  test('says capture is off when Android access is removed, even with consent', async () => {
+    await InboxService.setAccountConsent('alice', true);
+    native.enabled = false;
+    assert.deepEqual([(await notice()).off, (await notice()).title], [true, 'Capture is off']);
+  });
+
+  test('says paused, not off, when the sign-in could not be confirmed for too long', async () => {
+    await InboxService.setAccountConsent('alice', true);
+    native.leaseUntil = 0;
+    assert.deepEqual([(await notice()).off, (await notice()).title], [false, 'Capture is paused']);
+  });
+
+  test('says nothing about another account, an unknown state or a phone that cannot capture', async () => {
+    assert.equal(await notice('bob'), null);
+    assert.equal(captureNotice({ supported: true, androidAccess: true, status: null, accountId: 'alice' }), null);
+    native.unsupported = true;
+    assert.equal(await notice(), null);
+  });
 });
 
 // ==================================================================

@@ -2,9 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { AppState, View } from 'react-native';
 import * as Updates from 'expo-updates';
 import app from '../../app.json';
-import { createUpdateCheck, versionLabel } from '../services/appUpdates';
+import { createUpdateCheck, UPDATE_OPEN_INTERVAL_MS, versionLabel } from '../services/appUpdates';
 import { Button } from './Button';
 import { Text } from './ui/Text';
+
+// Outside the component: opening the app again mounts a new Home in the same process.
+const checkForUpdate = createUpdateCheck(Updates);
 
 /** On Home once an update has been downloaded. Home has no form open, so restarting here loses nothing. */
 export function UpdateReady() {
@@ -12,8 +15,8 @@ export function UpdateReady() {
   const [restarting, setRestarting] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    const check = createUpdateCheck(Updates);
-    const listener = AppState.addEventListener('change', (next) => { if (next === 'active') void check(); });
+    void checkForUpdate(UPDATE_OPEN_INTERVAL_MS);
+    const listener = AppState.addEventListener('change', (next) => { if (next === 'active') void checkForUpdate(); });
     return () => listener.remove();
   }, []);
   if (!isUpdatePending) return null;

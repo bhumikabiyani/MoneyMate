@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, RefreshControl, ScrollView, View } from 'react-native';
-import { BellRing, EyeOff, Inbox as InboxIcon, ReceiptText } from 'lucide-react-native';
+import { BellOff, BellRing, EyeOff, Inbox as InboxIcon, ReceiptText } from 'lucide-react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { InboxService, type PendingInboxItem } from '../services/inbox';
+import { captureNotice } from '../services/captureNotice';
 import { inboxConsent } from '../services/inboxConsent';
 import { FinancialMutationError } from '../services/financialMutations';
 import type { ExpenseFields } from '../services/financialInputs';
@@ -45,6 +46,7 @@ export function InboxScreen({ submissions, onCount, open, onOpened }: {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [androidAccess, setAndroidAccess] = useState(false);
+  const [captureStatus, setCaptureStatus] = useState<Awaited<ReturnType<typeof inboxConsent.status>>>(null);
   const [items, setItems] = useState<PendingInboxItem[]>([]);
   const [syncFailed, setSyncFailed] = useState(false);
   const [legacyCount, setLegacyCount] = useState(0);
@@ -65,12 +67,13 @@ export function InboxScreen({ submissions, onCount, open, onOpened }: {
     if (manual) setRefreshing(true);
     const current = () => mounted.current && seq === refreshSeq.current && isCurrentAccount();
     try {
-      const [enabled, legacy] = await Promise.all([
-        inboxConsent.hasAndroidAccess(), InboxService.getLegacyInboxSummary(accountId), InboxService.syncNow(accountId),
+      const [enabled, status, legacy] = await Promise.all([
+        inboxConsent.hasAndroidAccess(), inboxConsent.status(), InboxService.getLegacyInboxSummary(accountId), InboxService.syncNow(accountId),
       ]);
       const pending = await InboxService.getPending(accountId);
       if (current()) {
         setAndroidAccess(enabled);
+        setCaptureStatus(status);
         setItems(pending);
         onCount(pending.length);
         setLegacyCount(legacy.total);
@@ -110,7 +113,10 @@ export function InboxScreen({ submissions, onCount, open, onOpened }: {
       if (isCurrentAccount()) {
         setNotice(changed ? allowed ? 'Capture allowed for this account.' : 'Capture stopped for this account.'
           : 'Could not update capture consent. Try again.');
-        if (changed) setDisclosure(false);
+        if (changed) {
+          setDisclosure(false);
+          void refresh();
+        }
       }
     } finally {
       if (isCurrentAccount()) setChangingConsent(false);
@@ -218,6 +224,7 @@ export function InboxScreen({ submissions, onCount, open, onOpened }: {
     return member.status === 'active' && profile?.deleted_at === null
       ? [{ id: member.user_id, name: member.user_id === accountId ? 'You' : profile.display_name ?? 'Member' }] : [];
   }).sort((a, b) => Number(b.id === accountId) - Number(a.id === accountId));
+  const capture = loading ? null : captureNotice({ supported: canCapture, androidAccess, status: captureStatus, accountId });
   const dismissible = items.filter((item) => !item.submission);
 
   return <View className="flex-1 bg-canvas">
@@ -237,10 +244,13 @@ export function InboxScreen({ submissions, onCount, open, onOpened }: {
         void refresh(true);
         void refreshSpaces({ force: true });
       }} />}>
-      {!loading && canCapture && !androidAccess && <View className="rounded-card bg-gold-soft p-4 mb-4">
-        <Text variant="bodyStrong" tone="gold">Catch payments automatically</Text>
-        <Text variant="label" tone="gold" className="mt-1 mb-3">MoneyMate can read payment alerts and suggest expenses here. Nothing is added until you say so.</Text>
-        <Button title="Set up capture" size="sm" className="self-start" onPress={() => setDisclosure(true)} />
+      {capture && <View accessibilityRole="alert" className={`rounded-card p-4 mb-4 border ${capture.off ? 'bg-owe-soft border-owe' : 'bg-gold-soft border-gold'}`}>
+        <View className="flex-row items-center">
+          <Icon icon={BellOff} size={18} color={capture.off ? 'owe' : 'gold'} />
+          <Text variant="bodyStrong" tone={capture.off ? 'owe' : 'gold'} className="ml-2 flex-1">{capture.title}</Text>
+        </View>
+        <Text variant="label" className="mt-1.5">{capture.message}</Text>
+        {capture.off && <Button title="Turn on capture" size="sm" className="self-start mt-3" onPress={() => setDisclosure(true)} />}
       </View>}
       {legacyCount > 0 && <View className="rounded-card bg-surface border border-line p-4 mb-4">
         <Text variant="bodyStrong" className="mb-3">{legacyCount} earlier {legacyCount === 1 ? 'capture' : 'captures'} on this phone</Text>
@@ -252,7 +262,8 @@ export function InboxScreen({ submissions, onCount, open, onOpened }: {
         <Button title="Retry Inbox" size="sm" variant="outline" className="self-start" onPress={() => void refresh(true)} />
       </View>}
       {loading ? <View className="-mx-5"><Skeleton kind="list" /></View> : !items.length && !syncFailed
-        ? <EmptyState icon={<Icon icon={InboxIcon} size={28} color="primary" />} title="All caught up" hint="Payments we spot will wait here for you to add or ignore." />
+        ? <EmptyState icon={<Icon icon={InboxIcon} size={28} color="primary" />} title={capture ? 'Nothing to review' : 'All caught up'}
+          hint={capture ? undefined : 'Payments we spot will wait here for you to add or ignore.'} />
         : items.map((item, position) => {
           const destination = item.submission?.spaceId;
           const amount = formatInr(item.amount);
