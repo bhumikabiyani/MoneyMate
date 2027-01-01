@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Alert, ScrollView, View } from 'react-native';
 import { LogOut, Trash2, X } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { AppVersion } from '../components/AppUpdate';
 import { Avatar } from '../components/Avatar';
 import { Button } from '../components/Button';
 import { Modal } from '../components/Modal';
@@ -95,6 +96,7 @@ export function AccountScreen({ onClose }: { onClose(): void }) {
         <ListRow divider leading={<Tile><Icon icon={Trash2} size={20} color="owe" /></Tile>} title="Delete account"
           subtitle="You’ll see what happens first" onPress={busy ? undefined : () => deletion.open()} />
       </View>
+      <AppVersion />
     </ScrollView>
 
     <Modal visible={deletionState.step !== 'closed'} title="Delete your account?" onClose={() => { if (!deleting) deletion.cancel(); }}

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { ArrowDownLeft, ArrowUpRight, ChevronDown, ChevronUp, HandCoins, PiggyBank, UserPlus, type LucideIcon } from 'lucide-react-native';
+import { UpdateReady } from '../components/AppUpdate';
 import { Button } from '../components/Button';
 import { Card } from '../components/Card';
 import { EmptyState } from '../components/ui/EmptyState';
@@ -99,6 +100,8 @@ export function DashboardScreen({ target, openSpace, openAccount, joinSpace, set
         <Text variant="bodyStrong" weight="extrabold">{(name ?? (index ? '?' : ' ')).charAt(0).toUpperCase()}</Text>
       </PressableScale>
     </View>
+    {/* Outside the loaded content: an update must stay reachable when Home can't load. */}
+    <View className="px-5"><UpdateReady /></View>
     <SpaceLoadContent skeleton="home" title="Couldn't load your spaces" readView={request.view} held={request.held} retryRead={() => void request.load(true)}>
       <ScrollView className="flex-1" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 40 }}
         showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} colors={[colors.primary]}
