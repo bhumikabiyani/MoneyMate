@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { describe, test } from 'node:test';
-import { createUpdateCheck, UPDATE_CHECK_INTERVAL_MS, versionLabel } from '../src/services/appUpdates.ts';
+import { createUpdateCheck, UPDATE_CHECK_INTERVAL_MS, UPDATE_OPEN_INTERVAL_MS, versionLabel } from '../src/services/appUpdates.ts';
 import { checkoutProblem, nextVersion, parseOptions, readFingerprint, updateArgs } from './publish-update.mjs';
 
 const require = createRequire(import.meta.url);
@@ -36,36 +36,53 @@ describe('in-app update check', () => {
     assert.equal(updates.calls.length, 2, 'not again right away');
   });
 
+  test('opening the app again looks even when its process never stopped', async () => {
+    let now = 0;
+    const updates = source({ checkForUpdateAsync: async () => { updates.calls.push('check'); return { isAvailable: false }; } });
+    const check = createUpdateCheck(updates, () => now);
+    await check(UPDATE_OPEN_INTERVAL_MS);
+    assert.deepEqual(updates.calls, [], 'expo-updates has just looked');
+    for (let opened = 1; opened <= 3; opened++) {
+      now += 2 * 60_000; // swiped away and opened again every two minutes
+      await check(UPDATE_OPEN_INTERVAL_MS);
+      assert.equal(updates.calls.length, opened);
+    }
+    // One clock for the process: a screen must not make its own.
+    const component = read('src/components/AppUpdate.tsx');
+    assert.match(component, /^const checkForUpdate = createUpdateCheck\(Updates\);$/m);
+    assert.match(component, /void checkForUpdate\(UPDATE_OPEN_INTERVAL_MS\);/);
+  });
+
   test('downloads nothing when there is nothing new, and follows a rollback', async () => {
     for (const [result, expected] of [
       [{ isAvailable: false }, []],
       [{ isAvailable: false, isRollBackToEmbedded: true }, ['fetch']],
     ]) {
       const updates = source({ checkForUpdateAsync: async () => result });
-      await createUpdateCheck(updates, () => Date.now(), -1)();
+      await createUpdateCheck(updates)(-1);
       assert.deepEqual(updates.calls, expected);
     }
   });
 
   test('a failure stays quiet and the next check tries again', async () => {
     let attempts = 0;
-    const check = createUpdateCheck(source({ checkForUpdateAsync: async () => { attempts += 1; throw new Error('offline'); } }), () => 0, -1);
-    await check();
-    await check();
+    const check = createUpdateCheck(source({ checkForUpdateAsync: async () => { attempts += 1; throw new Error('offline'); } }));
+    await check(-1);
+    await check(-1);
     assert.equal(attempts, 2);
   });
 
   test('never overlaps, and does nothing where updates are off', async () => {
     let release;
     let checks = 0;
-    const check = createUpdateCheck(source({ checkForUpdateAsync: () => { checks += 1; return new Promise((resolve) => { release = resolve; }); } }), () => 0, -1);
-    const first = check();
-    await check();
+    const check = createUpdateCheck(source({ checkForUpdateAsync: () => { checks += 1; return new Promise((resolve) => { release = resolve; }); } }));
+    const first = check(-1);
+    await check(-1);
     assert.equal(checks, 1);
     release({ isAvailable: false });
     await first;
     const off = source({ isEnabled: false });
-    await createUpdateCheck(off, () => 0, -1)();
+    await createUpdateCheck(off)(-1);
     assert.deepEqual(off.calls, []);
   });
 
