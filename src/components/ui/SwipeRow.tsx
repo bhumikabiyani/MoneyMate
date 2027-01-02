@@ -21,7 +21,8 @@ let closeOpen: (() => void) | null = null;
 /**
  * A row that slides left to show `actions` behind it. The same actions are offered
  * to screen readers as accessibility actions, and a tap on an open row closes it.
- * With no actions (or `disabled`) it is the plain row.
+ * With no actions it is the plain row. `disabled` only ignores the swipe: the views stay
+ * the same, because a list that is briefly disabled while saving must not rebuild its rows.
  */
 export function SwipeRow({ actions, disabled = false, background, radius = 0, children }: {
   actions: SwipeAction[]; disabled?: boolean; /** The row's own colour, so it covers the actions. */ background: string;
@@ -33,6 +34,8 @@ export function SwipeRow({ actions, disabled = false, background, radius = 0, ch
   const width = actions.length * ACTION_WIDTH;
   const state = useRef({ open: false, start: 0, armed: false });
   const enabled = !disabled && actions.length > 0;
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
 
   const settleRef = useRef<(open: boolean) => void>(() => undefined);
   // Stable for this row's lifetime, so the shared "open row" slot can be compared and cleared.
@@ -47,13 +50,14 @@ export function SwipeRow({ actions, disabled = false, background, radius = 0, ch
     } else if (closeOpen === close) closeOpen = null;
   };
   useEffect(() => () => { if (closeOpen === close) closeOpen = null; }, [close]);
+  useEffect(() => { if (!enabled && state.current.open) close(); }, [enabled, close]);
 
   const responder = useMemo(() => PanResponder.create({
     // A tap on an open row only closes it.
-    onStartShouldSetPanResponderCapture: () => state.current.open,
+    onStartShouldSetPanResponderCapture: () => enabledRef.current && state.current.open,
     // Capture phase, so the pressable row inside hands over a horizontal drag;
     // vertical drags stay with the list.
-    onMoveShouldSetPanResponderCapture: (_, g) => Math.abs(g.dx) > SLOP && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
+    onMoveShouldSetPanResponderCapture: (_, g) => enabledRef.current && Math.abs(g.dx) > SLOP && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
     onPanResponderGrant: () => {
       state.current.start = state.current.open ? -width : 0;
       state.current.armed = state.current.open;
@@ -82,9 +86,12 @@ export function SwipeRow({ actions, disabled = false, background, radius = 0, ch
     accessibilityActions: actions.map(({ label }) => ({ name: label, label })),
     onAccessibilityAction: (event: AccessibilityActionEvent) => actions.find(({ label }) => label === event.nativeEvent.actionName)?.onPress(),
   } : {});
-  if (!enabled) return child;
+  if (!actions.length) return child;
 
-  return <View style={{ borderRadius: radius, overflow: 'hidden' }}>
+  // The key stops React from turning a plain row's own view into this clipping one. On Android
+  // (RN 0.86) a view that loses its border keeps a NaN border width, and clipping to rounded
+  // corners with it paints nothing: the row is there, but invisible.
+  return <View key="swipe" style={{ borderRadius: radius, overflow: 'hidden' }}>
     <Animated.View style={[{ position: 'absolute', top: 0, bottom: 0, right: 0, width, flexDirection: 'row' }, tray]}
       importantForAccessibility="no-hide-descendants">
       {actions.map((action) => <PressableScale key={action.label} accessible={false}
