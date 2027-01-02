@@ -38,6 +38,7 @@ export type SpaceAdapter = {
   update(accountId: string, spaceId: string, changes: SpaceChanges): Promise<void>;
   leave(accountId: string, args: Functions['leave_space']['Args']): Promise<void>;
   saveBudget(accountId: string, budget: Pick<SpaceBudget, 'category_id' | 'monthly_limit'>): Promise<void>;
+  removeBudget(accountId: string, id: string): Promise<void>;
 };
 
 export class SpaceAccessError extends Error {}

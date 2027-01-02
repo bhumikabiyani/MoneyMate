@@ -340,6 +340,14 @@ export function createFinancialMutations(
         if (!row?.id) throw new FinancialMutationError('uncertain');
       });
     },
+    removeBudget(accountId: string, id: string) {
+      return exclusive(`${accountId}:budget`, async () => {
+        const { request, authorization } = await account(accountId).connect();
+        const rows = await request((signal) => client.from('budgets').delete().eq('user_id', accountId).eq('id', id)
+          .select('id').setHeader('Authorization', authorization).abortSignal(signal));
+        if (rows?.length !== 1 || rows[0].id !== id) throw new FinancialMutationError('not_confirmed');
+      });
+    },
     addSaving(accountId: string, saving: Omit<TablesInsert<'savings'>, 'id' | 'user_id' | 'created_at'>) {
       return exclusive(`${accountId}:saving`, async () => {
         paymentPaise(saving.amount_saved);

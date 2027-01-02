@@ -720,7 +720,7 @@ succeeded. Optional invitations and permissions can be skipped independently.
 | Space details (was GroupScreen) | the space; its members (+ profiles, including left/removed for names); expenses, splits, settlements; categories | `create_expense`, `update_expense`, `create_settlement`, delete expense/settlement, insert category, then `notify-space` |
 | History (all my spaces, filters) | my spaces; their expenses and settlements; members' profiles; categories | — |
 | Analytics (space or all) | expenses in the date range for the selected space(s) + my splits | — |
-| Budgets | own `budgets`; my splits this month across my spaces (joined to expenses for category/date); categories | `budgets` upsert on `(user_id, category_id)` |
+| Budgets | own `budgets`; my splits this month across my spaces (joined to expenses for category/date); categories | `budgets` upsert on `(user_id, category_id)`; delete by `id` |
 | Saved Instead | own `savings`; categories | `savings` insert |
 
 Balances keep the current client-side algorithm (`computeGroupBalances`), fed with
