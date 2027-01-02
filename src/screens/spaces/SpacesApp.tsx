@@ -53,6 +53,7 @@ const adapter = reads && writer && spaceWrites ? {
   load: reads.workspace,
   saveBudget: (id: string, budget: { category_id: string; monthly_limit: number }) =>
     writer.saveBudget(id, budget.category_id, budget.monthly_limit),
+  removeBudget: (id: string, budgetId: string) => writer.removeBudget(id, budgetId),
 } : null;
 
 export function SpacesApp({ accountId, target }: { accountId: string; target: PushTarget | null }) {

@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { Keyboard, ScrollView, View } from 'react-native';
-import { Target } from 'lucide-react-native';
+import { Alert, Keyboard, ScrollView, View } from 'react-native';
+import { Target, Trash2 } from 'lucide-react-native';
 import { AmountInput } from '../components/AmountInput';
 import { AmountKeypad } from '../components/AmountKeypad';
 import { Button } from '../components/Button';
@@ -62,6 +62,27 @@ export const BudgetsScreen: React.FC = () => {
       setFormError(error instanceof Error ? error.message : 'Could not save your budget. Please try again.');
     }
   };
+
+  const existing = budgetsList.find((budget) => budget.category_id === selectedCatId);
+
+  function confirmDelete(id: string) {
+    const name = choices.find((category) => category.id === selectedCatId)?.name ?? index?.categories.get(selectedCatId)?.name;
+    Alert.alert(name ? `Delete the ${name} budget?` : 'Delete this budget?', 'Only the limit is removed. Your expenses stay.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => void deleteBudget(id) },
+    ]);
+  }
+
+  async function deleteBudget(id: string) {
+    setFormError('');
+    try {
+      if (reads) await writeFinancial('budget', null, (writer) => writer.removeBudget(accountId, id));
+      else await mutate(() => adapter.removeBudget(accountId, id));
+      setModalVisible(false);
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Could not delete your budget. Please try again.');
+    }
+  }
 
   function openBudget(categoryId: string, limit?: number) {
     setSelectedCatId(categoryId);
@@ -129,14 +150,18 @@ export const BudgetsScreen: React.FC = () => {
     </SpaceLoadContent>
 
     <Modal visible={modalVisible} onClose={() => setModalVisible(false)} title="Monthly budget"
-      footer={<Button title="Save Budget" size="lg" loading={writing} disabled={!canSave || !!limitError} onPress={handleSaveBudget} />}>
+      footer={<View className="flex-row gap-2">
+        {existing && <Button title="Delete" accessibilityLabel="Delete this budget" variant="outline" size="lg" disabled={!canSave || writing}
+          icon={<Icon icon={Trash2} size={18} color="owe" />} onPress={() => confirmDelete(existing.id)} />}
+        <Button title="Save Budget" size="lg" className="flex-1" loading={writing} disabled={!canSave || !!limitError} onPress={handleSaveBudget} />
+      </View>}>
       <AmountInput value={limitAmount} onChangeText={(value) => { setLimitTouched(true); setLimitAmount(value); }} label="Monthly Limit"
         showSoftInputOnFocus={false} onFocus={() => { Keyboard.dismiss(); setKeys(true); }}
         error={limitTouched ? limitError : undefined} />
       {keys && <AmountKeypad value={limitAmount} amounts={[1000, 2000, 5000, 10000]}
         onChange={(value) => { setLimitTouched(true); setLimitAmount(value); }} />}
       <CategorySelector label="Category" categories={choices} selectedId={selectedCatId} onSelect={setSelectedCatId} />
-      {budgetsList.some((budget) => budget.category_id === selectedCatId) &&
+      {existing &&
         <Text variant="caption" tone="muted" className="mb-3">This replaces the current limit for this category.</Text>}
       {formError !== '' && <Text variant="label" tone="owe" accessibilityRole="alert" className="mb-3">{formError}</Text>}
     </Modal>

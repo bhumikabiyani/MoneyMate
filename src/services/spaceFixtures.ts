@@ -142,5 +142,11 @@ export function createSpaceFixture(accountId: string, today = new Date()): Space
       if (existing) existing.monthly_limit = budget.monthly_limit;
       else data.budgets.push({ id: `sample-budget-${++sequence}`, user_id: requester, ...budget });
     },
+    async removeBudget(requester, id) {
+      requireAccount(requester);
+      const at = data.budgets.findIndex((row) => row.id === id);
+      if (at < 0) throw new Error('This budget was already deleted.');
+      data.budgets.splice(at, 1);
+    },
   };
 }

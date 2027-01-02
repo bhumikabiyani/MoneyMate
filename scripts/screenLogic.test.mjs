@@ -832,6 +832,9 @@ describe('personal and shared spaces', () => {
     await api.saveBudget(account, { category_id: 'food', monthly_limit: 2200 });
     assert.deepEqual((await api.load(account)).budgets, [{ id: 'sample-budget', user_id: account, category_id: 'food', monthly_limit: 2200 }]);
     await assert.rejects(api.saveBudget(account, { category_id: 'food', monthly_limit: Infinity }));
+    await assert.rejects(api.removeBudget(account, 'unknown'));
+    await api.removeBudget(account, 'sample-budget');
+    assert.deepEqual((await api.load(account)).budgets, []);
   });
 
   test('history and CSV use the same scope and filters, with escaped text and account-only savings', async () => {

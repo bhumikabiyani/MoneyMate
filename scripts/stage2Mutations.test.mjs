@@ -36,7 +36,7 @@ function harness() {
     let header;
     return {
       setHeader(key, value) { if (key === 'Authorization') header = value; return this; },
-      eq() { return this; }, select() { return this; }, delete() { return this; },
+      eq(column, value) { (stub.filters ??= []).push([method, column, value]); return this; }, select() { return this; }, delete() { return this; },
       abortSignal() { return this; }, maybeSingle() { return this; }, overrideTypes() { return this; },
       insert(row) { args = row; return this; }, upsert(row) { args = row; return this; }, single() { return this; },
       then(resolve, reject) {
@@ -180,6 +180,23 @@ test('private budget and savings writes keep valid decimal amounts unchanged', a
   await writer.addSaving(actor, { category_id: 'food', amount_saved: 24.99, title: 'Synthetic saving' });
   assert.deepEqual(fake.calls.map(({ method, args }) => [method, args.monthly_limit ?? args.amount_saved]),
     [['budgets', 0.01], ['savings', 24.99]]);
+});
+
+test('deleting a budget targets only my row and reports success only when that row is gone', async () => {
+  const fake = harness();
+  const writer = fake.create();
+  fake.stub.respond = () => ({ status: 200, error: null, data: [{ id: 'budget1' }] });
+  await writer.removeBudget(actor, 'budget1');
+  assert.deepEqual(fake.stub.filters, [['budgets', 'user_id', actor], ['budgets', 'id', 'budget1']]);
+  assert.equal(fake.calls[0].header, 'Bearer token-alice');
+  for (const data of [[], [{ id: 'other' }]]) { // already deleted on another phone, or not mine
+    fake.stub.respond = () => ({ status: 200, error: null, data });
+    await assert.rejects(writer.removeBudget(actor, 'budget1'), { code: 'not_confirmed' });
+  }
+  fake.stub.respond = () => ({ status: 503, error: { code: '' }, data: null });
+  await assert.rejects(writer.removeBudget(actor, 'budget1'), { code: 'uncertain' });
+  fake.stub.account = 'bob';
+  await assert.rejects(writer.removeBudget(actor, 'budget1'), SpaceAccessError);
 });
 
 test('a malformed saved payment journal is retired without attempting a mutation', async () => {
