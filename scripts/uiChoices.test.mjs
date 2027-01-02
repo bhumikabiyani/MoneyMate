@@ -1,5 +1,6 @@
-// Custom category emoji and the space switcher's row.
+// Custom category emoji, the space switcher's row and the swipe row.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 import { categoryIcons, customCategoryIcon } from '../src/utils/categoryIcons.ts';
 import { spaceSwitcherLayout } from '../src/screens/spaces/spaceSwitcher.ts';
@@ -48,5 +49,21 @@ describe('space switcher row', () => {
     assert.equal(layout.archivedLabel, null);
     assert.deepEqual(layout.archived, []);
     assert.equal(layout.chips.length, 4);
+  });
+});
+
+describe('swipe row', () => {
+  // Android paints nothing in a view that had a border, lost it and now clips to rounded
+  // corners. Saving from the Inbox did that to every card. Node can't draw it, so this only
+  // guards the two things that prevent it.
+  const source = readFileSync(new URL('../src/components/ui/SwipeRow.tsx', import.meta.url), 'utf8');
+
+  test('a row disabled while saving keeps its views', () => {
+    assert.match(source, /if \(!actions\.length\) return child;/);
+    assert.doesNotMatch(source, /if \(!enabled\) return/);
+  });
+
+  test('a plain row is never reused as the clipping view', () => {
+    assert.match(source, /return <View key="swipe" style=\{\{ borderRadius: radius, overflow: 'hidden' \}\}>/);
   });
 });
